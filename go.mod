@@ -11,7 +11,7 @@ require (
 	github.com/awnumar/memguard v0.23.0
 	github.com/benbjohnson/litestream v0.5.19
 	github.com/caarlos0/env/v11 v11.4.2
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/fasthttp/websocket v1.5.12
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gorilla/feeds v1.2.0
