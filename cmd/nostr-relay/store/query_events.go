@@ -14,11 +14,22 @@ import (
 	storesqletch "github.com/nakatanakatana/mytools/cmd/nostr-relay/store/sqletch"
 )
 
+type eventQueryMode int
+
+const (
+	eventQueryEmpty eventQueryMode = iota
+	eventQueryDirect
+	eventQueryDeferred
+	eventQuerySingleTag
+	eventQueryMultiTag
+)
+
 type preparedEventQuery struct {
-	empty        bool
-	byTag        bool
-	eventsParams storesqletch.QueryEventsParams
-	byTagParams  storesqletch.QueryEventsByTagParams
+	mode            eventQueryMode
+	eventsParams    storesqletch.QueryEventsParams
+	idsParams       storesqletch.QueryEventIDsParams
+	singleTagParams storesqletch.QueryEventsBySingleTagParams
+	byTagParams     storesqletch.QueryEventsByTagParams
 }
 
 func (s *SQLiteStore) QueryEvents(ctx context.Context, filter nostr.Filter) (iter.Seq[nostr.Event], error) {
@@ -26,12 +37,22 @@ func (s *SQLiteStore) QueryEvents(ctx context.Context, filter nostr.Filter) (ite
 	if err != nil {
 		return nil, err
 	}
-	if prepared.empty {
+	if prepared.mode == eventQueryEmpty {
 		return func(func(nostr.Event) bool) {}, nil
 	}
 
 	var encodedEvents []string
-	if prepared.byTag {
+	switch prepared.mode {
+	case eventQuerySingleTag:
+		rows, err := s.eventQueries.QueryEventsBySingleTag(ctx, prepared.singleTagParams)
+		if err != nil {
+			return nil, err
+		}
+		encodedEvents = make([]string, len(rows))
+		for i, row := range rows {
+			encodedEvents[i] = row.EventJSON
+		}
+	case eventQueryMultiTag:
 		rows, err := s.eventQueries.QueryEventsByTag(ctx, prepared.byTagParams)
 		if err != nil {
 			return nil, err
@@ -40,7 +61,27 @@ func (s *SQLiteStore) QueryEvents(ctx context.Context, filter nostr.Filter) (ite
 		for i, row := range rows {
 			encodedEvents[i] = row.EventJSON
 		}
-	} else {
+	case eventQueryDeferred:
+		idRows, err := s.eventQueries.QueryEventIDs(ctx, prepared.idsParams)
+		if err != nil {
+			return nil, err
+		}
+		if len(idRows) == 0 {
+			return func(func(nostr.Event) bool) {}, nil
+		}
+		ids := make([]string, len(idRows))
+		for i, row := range idRows {
+			ids[i] = row.ID
+		}
+		encodedIDs, err := json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+		encodedEvents, err = s.readQueries.EventsByIDs(ctx, string(encodedIDs))
+		if err != nil {
+			return nil, err
+		}
+	case eventQueryDirect:
 		rows, err := s.eventQueries.QueryEvents(ctx, prepared.eventsParams)
 		if err != nil {
 			return nil, err
@@ -74,21 +115,34 @@ func (s *SQLiteStore) explainEventQuery(ctx context.Context, filter nostr.Filter
 	if err != nil {
 		return "", err
 	}
-	if prepared.empty {
+	switch prepared.mode {
+	case eventQueryEmpty:
 		return "", nil
-	}
-	if prepared.byTag {
+	case eventQuerySingleTag:
+		plan, err := s.eventQueries.ExplainQueryEventsBySingleTag(ctx, prepared.singleTagParams, runtime.ExplainOptions{})
+		if err != nil {
+			return "", err
+		}
+		return plan.Output, nil
+	case eventQueryMultiTag:
 		plan, err := s.eventQueries.ExplainQueryEventsByTag(ctx, prepared.byTagParams, runtime.ExplainOptions{})
 		if err != nil {
 			return "", err
 		}
 		return plan.Output, nil
+	case eventQueryDeferred:
+		plan, err := s.eventQueries.ExplainQueryEventIDs(ctx, prepared.idsParams, runtime.ExplainOptions{})
+		if err != nil {
+			return "", err
+		}
+		return plan.Output, nil
+	default:
+		plan, err := s.eventQueries.ExplainQueryEvents(ctx, prepared.eventsParams, runtime.ExplainOptions{})
+		if err != nil {
+			return "", err
+		}
+		return plan.Output, nil
 	}
-	plan, err := s.eventQueries.ExplainQueryEvents(ctx, prepared.eventsParams, runtime.ExplainOptions{})
-	if err != nil {
-		return "", err
-	}
-	return plan.Output, nil
 }
 
 func prepareEventQuery(filter nostr.Filter) (preparedEventQuery, error) {
@@ -97,32 +151,44 @@ func prepareEventQuery(filter nostr.Filter) (preparedEventQuery, error) {
 		(filter.Authors != nil && len(filter.Authors) == 0) ||
 		(filter.Kinds != nil && len(filter.Kinds) == 0) ||
 		(filter.Since != 0 && filter.Until != 0 && filter.Since > filter.Until) {
-		return preparedEventQuery{empty: true}, nil
+		return preparedEventQuery{mode: eventQueryEmpty}, nil
 	}
 
 	tagNames := slices.Sorted(maps.Keys(filter.Tags))
 	for _, tagName := range tagNames {
 		if len(filter.Tags[tagName]) == 0 {
-			return preparedEventQuery{empty: true}, nil
+			return preparedEventQuery{mode: eventQueryEmpty}, nil
 		}
 	}
 
+	var author sqletch.Omittable[string]
 	var authorsJSON sqletch.Omittable[string]
-	if len(filter.Authors) > 0 {
-		encoded, err := json.Marshal(filter.Authors)
-		if err != nil {
-			return preparedEventQuery{}, err
+	switch len(filter.Authors) {
+	case 1:
+		author = sqletch.Present(filter.Authors[0].Hex())
+	default:
+		if len(filter.Authors) > 1 {
+			encoded, err := json.Marshal(filter.Authors)
+			if err != nil {
+				return preparedEventQuery{}, err
+			}
+			authorsJSON = sqletch.Present(string(encoded))
 		}
-		authorsJSON = sqletch.Present(string(encoded))
 	}
 
+	var kind sqletch.Omittable[int64]
 	var kindsJSON sqletch.Omittable[string]
-	if len(filter.Kinds) > 0 {
-		encoded, err := json.Marshal(filter.Kinds)
-		if err != nil {
-			return preparedEventQuery{}, err
+	switch len(filter.Kinds) {
+	case 1:
+		kind = sqletch.Present(int64(filter.Kinds[0]))
+	default:
+		if len(filter.Kinds) > 1 {
+			encoded, err := json.Marshal(filter.Kinds)
+			if err != nil {
+				return preparedEventQuery{}, err
+			}
+			kindsJSON = sqletch.Present(string(encoded))
 		}
-		kindsJSON = sqletch.Present(string(encoded))
 	}
 
 	var since sqletch.Omittable[int64]
@@ -142,7 +208,30 @@ func prepareEventQuery(filter nostr.Filter) (preparedEventQuery, error) {
 
 	if len(filter.IDs) == 0 && len(tagNames) > 0 {
 		firstTag := tagNames[0]
-		firstValues, err := json.Marshal(filter.Tags[firstTag])
+		firstTagValues := filter.Tags[firstTag]
+		if len(firstTagValues) == 1 {
+			extraTags, err := buildExtraTagTree(tagNames[1:], filter.Tags, storesqletch.QueryEventsBySingleTagTagMatch)
+			if err != nil {
+				return preparedEventQuery{}, err
+			}
+			return preparedEventQuery{
+				mode: eventQuerySingleTag,
+				singleTagParams: storesqletch.QueryEventsBySingleTagParams{
+					TagName:     firstTag,
+					TagValue:    firstTagValues[0],
+					Author:      author,
+					AuthorsJSON: authorsJSON,
+					Kind:        kind,
+					KindsJSON:   kindsJSON,
+					Since:       since,
+					Until:       until,
+					ResultLimit: resultLimit,
+					ExtraTags:   extraTags,
+				},
+			}, nil
+		}
+
+		firstValues, err := json.Marshal(firstTagValues)
 		if err != nil {
 			return preparedEventQuery{}, err
 		}
@@ -151,11 +240,13 @@ func prepareEventQuery(filter nostr.Filter) (preparedEventQuery, error) {
 			return preparedEventQuery{}, err
 		}
 		return preparedEventQuery{
-			byTag: true,
+			mode: eventQueryMultiTag,
 			byTagParams: storesqletch.QueryEventsByTagParams{
 				TagName:       firstTag,
 				TagValuesJSON: string(firstValues),
+				Author:        author,
 				AuthorsJSON:   authorsJSON,
+				Kind:          kind,
 				KindsJSON:     kindsJSON,
 				Since:         since,
 				Until:         until,
@@ -165,13 +256,37 @@ func prepareEventQuery(filter nostr.Filter) (preparedEventQuery, error) {
 		}, nil
 	}
 
+	// When there are no IDs or tags and a LIMIT is present, queries that require
+	// sorting across multiple index ranges (multiple authors/kinds, or author
+	// without kind) benefit from a covering-index ID scan followed by PK fetch.
+	if len(filter.IDs) == 0 && resultLimit > 0 && needsDeferredIDScan(len(filter.Authors), len(filter.Kinds)) {
+		return preparedEventQuery{
+			mode: eventQueryDeferred,
+			idsParams: storesqletch.QueryEventIDsParams{
+				Author:      author,
+				AuthorsJSON: authorsJSON,
+				Kind:        kind,
+				KindsJSON:   kindsJSON,
+				Since:       since,
+				Until:       until,
+				ResultLimit: resultLimit,
+			},
+		}, nil
+	}
+
+	var id sqletch.Omittable[string]
 	var idsJSON sqletch.Omittable[string]
-	if len(filter.IDs) > 0 {
-		encoded, err := json.Marshal(filter.IDs)
-		if err != nil {
-			return preparedEventQuery{}, err
+	switch len(filter.IDs) {
+	case 1:
+		id = sqletch.Present(filter.IDs[0].Hex())
+	default:
+		if len(filter.IDs) > 1 {
+			encoded, err := json.Marshal(filter.IDs)
+			if err != nil {
+				return preparedEventQuery{}, err
+			}
+			idsJSON = sqletch.Present(string(encoded))
 		}
-		idsJSON = sqletch.Present(string(encoded))
 	}
 
 	extraTags, err := buildExtraTagTree(tagNames, filter.Tags, storesqletch.QueryEventsTagMatch)
@@ -180,9 +295,13 @@ func prepareEventQuery(filter nostr.Filter) (preparedEventQuery, error) {
 	}
 
 	return preparedEventQuery{
+		mode: eventQueryDirect,
 		eventsParams: storesqletch.QueryEventsParams{
+			ID:          id,
 			IdsJSON:     idsJSON,
+			Author:      author,
 			AuthorsJSON: authorsJSON,
+			Kind:        kind,
 			KindsJSON:   kindsJSON,
 			Since:       since,
 			Until:       until,
@@ -190,6 +309,16 @@ func prepareEventQuery(filter nostr.Filter) (preparedEventQuery, error) {
 			ExtraTags:   extraTags,
 		},
 	}, nil
+}
+
+func needsDeferredIDScan(authorCount, kindCount int) bool {
+	if authorCount == 0 && kindCount <= 1 {
+		return false
+	}
+	if authorCount == 1 && kindCount == 1 {
+		return false
+	}
+	return true
 }
 
 func buildExtraTagTree(tagNames []string, tags nostr.TagMap, leafFn func(string, string) runtime.Tree) (runtime.Tree, error) {

@@ -77,15 +77,15 @@ func newPrivateSQLiteRelay(cfg Config) (RelayResources, error) {
 	}
 	relay.OnEvent = func(ctx context.Context, event nostr.Event) (bool, string) {
 		ctx = withConnectionTraceContext(ctx)
-		if !event.CheckID() || !event.VerifySignature() {
-			return true, "invalid: event signature is invalid"
-		}
 		allowed, err := store.PublisherAllowed(ctx, event.PubKey)
 		if err != nil {
 			return true, "error: publisher authorization failed"
 		}
 		if !allowed {
 			return true, "restricted: publisher is not allowed"
+		}
+		if !event.CheckID() || !event.VerifySignature() {
+			return true, "invalid: event signature is invalid"
 		}
 		return false, ""
 	}

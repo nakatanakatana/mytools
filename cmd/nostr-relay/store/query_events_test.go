@@ -31,8 +31,8 @@ func TestPrepareEventQuery(t *testing.T) {
 			if err != nil {
 				t.Fatalf("prepareEventQuery(%#v) error = %v", filter, err)
 			}
-			if !got.empty {
-				t.Errorf("prepareEventQuery(%#v) empty = false, want true", filter)
+			if got.mode != eventQueryEmpty {
+				t.Errorf("prepareEventQuery(%#v) mode = %v, want eventQueryEmpty", filter, got.mode)
 			}
 		}
 	})
@@ -43,8 +43,8 @@ func TestPrepareEventQuery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.empty || got.byTag {
-			t.Fatalf("got empty=%v byTag=%v, want false/false", got.empty, got.byTag)
+		if got.mode != eventQueryDirect {
+			t.Fatalf("got mode=%v, want eventQueryDirect", got.mode)
 		}
 		if !got.eventsParams.IdsJSON.IsPresent() {
 			t.Fatal("IdsJSON should be present")
@@ -54,7 +54,7 @@ func TestPrepareEventQuery(t *testing.T) {
 		}
 	})
 
-	t.Run("tag without ids dispatches to QueryEventsByTag with sorted primary tag", func(t *testing.T) {
+	t.Run("multi-value tag without ids dispatches to QueryEventsByTag with sorted primary tag", func(t *testing.T) {
 		t.Parallel()
 		got, err := prepareEventQuery(nostr.Filter{
 			Authors: []nostr.PubKey{pk1},
@@ -68,20 +68,42 @@ func TestPrepareEventQuery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.empty || !got.byTag {
-			t.Fatalf("got empty=%v byTag=%v, want false/true", got.empty, got.byTag)
+		if got.mode != eventQueryMultiTag {
+			t.Fatalf("got mode=%v, want eventQueryMultiTag", got.mode)
 		}
 		if got.byTagParams.TagName != "e" {
 			t.Errorf("TagName = %q, want %q", got.byTagParams.TagName, "e")
 		}
-		if !got.byTagParams.AuthorsJSON.IsPresent() || !got.byTagParams.KindsJSON.IsPresent() {
-			t.Errorf("AuthorsJSON/KindsJSON should be present")
+		if !got.byTagParams.Author.IsPresent() || !got.byTagParams.KindsJSON.IsPresent() {
+			t.Errorf("Author/KindsJSON should be present")
 		}
 		if got.byTagParams.ResultLimit != 50 {
 			t.Errorf("ResultLimit = %d, want 50", got.byTagParams.ResultLimit)
 		}
 		if got.byTagParams.ExtraTags.Encode() == "" {
 			t.Errorf("ExtraTags should contain remaining tag predicate")
+		}
+	})
+
+	t.Run("single-value tag without ids dispatches to QueryEventsBySingleTag", func(t *testing.T) {
+		t.Parallel()
+		got, err := prepareEventQuery(nostr.Filter{
+			Authors: []nostr.PubKey{pk1},
+			Kinds:   []nostr.Kind{7},
+			Tags:    nostr.TagMap{"e": {id1.Hex()}},
+			Limit:   25,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.mode != eventQuerySingleTag {
+			t.Fatalf("got mode=%v, want eventQuerySingleTag", got.mode)
+		}
+		if got.singleTagParams.TagName != "e" || got.singleTagParams.TagValue != id1.Hex() {
+			t.Errorf("Tag = (%q, %q), want (%q, %q)", got.singleTagParams.TagName, got.singleTagParams.TagValue, "e", id1.Hex())
+		}
+		if !got.singleTagParams.Author.IsPresent() || !got.singleTagParams.Kind.IsPresent() {
+			t.Errorf("Author/Kind should be present")
 		}
 	})
 
@@ -94,11 +116,11 @@ func TestPrepareEventQuery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.empty || got.byTag {
-			t.Fatalf("got empty=%v byTag=%v, want false/false", got.empty, got.byTag)
+		if got.mode != eventQueryDirect {
+			t.Fatalf("got mode=%v, want eventQueryDirect", got.mode)
 		}
-		if !got.eventsParams.IdsJSON.IsPresent() || got.eventsParams.ExtraTags.Encode() == "" {
-			t.Errorf("expected IdsJSON present and ExtraTags non-empty")
+		if !got.eventsParams.ID.IsPresent() || got.eventsParams.ExtraTags.Encode() == "" {
+			t.Errorf("expected ID present and ExtraTags non-empty")
 		}
 	})
 }
@@ -141,10 +163,10 @@ func TestQueryEventsExplainQueryPlan(t *testing.T) {
 				"SEARCH events USING",
 				"sqlite_autoindex_events_1",
 			},
-			wantNotContain: []string{"SCAN events"},
+			wantNotContain: []string{"SCAN events", "json_each"},
 		},
 		{
-			name: "e tag with authors and kinds uses event_tags index then events pk",
+			name: "e tag with authors and kinds uses event_tags index then events pk without distinct temp btree",
 			filter: nostr.Filter{
 				Authors: []nostr.PubKey{testPubKey2},
 				Kinds:   []nostr.Kind{6, 7},
@@ -158,26 +180,42 @@ func TestQueryEventsExplainQueryPlan(t *testing.T) {
 			wantNotContain: []string{
 				"SCAN events",
 				"events_pubkey_kind_created_at_idx",
+				"USE TEMP B-TREE FOR DISTINCT",
 			},
 		},
 		{
-			name: "e tag only uses event_tags index",
+			name: "e tag only uses event_tags index without distinct temp btree",
 			filter: nostr.Filter{
 				Tags: nostr.TagMap{"e": {targetID.Hex()}},
 			},
 			wantContains: []string{
 				"event_tags_name_value_event_idx",
 			},
-			wantNotContain: []string{"SCAN events"},
+			wantNotContain: []string{"SCAN events", "USE TEMP B-TREE FOR DISTINCT"},
 		},
 		{
-			name: "authors and kinds uses pubkey kind created_at index",
+			name: "single author and single kind uses index order without temp btree",
 			filter: nostr.Filter{
 				Authors: []nostr.PubKey{testPubKey2},
 				Kinds:   []nostr.Kind{7},
+				Until:   200,
+				Limit:   50,
 			},
 			wantContains: []string{
 				"events_pubkey_kind_created_at_idx",
+			},
+			wantNotContain: []string{"SCAN events", "USE TEMP B-TREE FOR ORDER BY"},
+		},
+		{
+			name: "multiple authors and kinds with until uses covering index deferred scan",
+			filter: nostr.Filter{
+				Authors: []nostr.PubKey{nostr.NUMS, testPubKey2},
+				Kinds:   []nostr.Kind{1, 6, 7},
+				Until:   200,
+				Limit:   50,
+			},
+			wantContains: []string{
+				"USING COVERING INDEX events_pubkey_kind_created_at_idx",
 			},
 			wantNotContain: []string{"SCAN events"},
 		},
@@ -297,6 +335,31 @@ func TestQueryEventsFilterCombinations(t *testing.T) {
 		want := []nostr.Event{e2, e3}
 		if !slices.EqualFunc(got, want, eventsEqual) {
 			t.Fatalf("got %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("deferred id scan with multiple authors kinds and limit", func(t *testing.T) {
+		got := query(t, nostr.Filter{
+			Authors: []nostr.PubKey{nostr.NUMS, testPubKey2},
+			Kinds:   []nostr.Kind{1, 7},
+			Until:   250,
+			Limit:   2,
+		})
+		want := []nostr.Event{e2, e3}
+		if !slices.EqualFunc(got, want, eventsEqual) {
+			t.Fatalf("got %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("deferred id scan returning zero rows", func(t *testing.T) {
+		got := query(t, nostr.Filter{
+			Authors: []nostr.PubKey{nostr.NUMS, testPubKey2},
+			Kinds:   []nostr.Kind{1, 7},
+			Until:   50,
+			Limit:   10,
+		})
+		if len(got) != 0 {
+			t.Fatalf("got %d events, want 0", len(got))
 		}
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"fiatjaf.com/nostr"
@@ -22,25 +23,29 @@ import (
 const eventTagsBackfilledMetaKey = "event_tags_backfilled"
 
 type SQLiteStore struct {
-	writeDB      *sql.DB
-	readDB       *sql.DB
-	writeQueries *storesqlc.Queries
-	readQueries  *storesqlc.Queries
-	eventQueries *storesqletch.Queries
+	writeDB        *sql.DB
+	readDB         *sql.DB
+	writeQueries   *storesqlc.Queries
+	readQueries    *storesqlc.Queries
+	eventQueries   *storesqletch.Queries
+	publisherMu    sync.RWMutex
+	allowedPubkeys map[nostr.PubKey]struct{}
 }
 
 var _ Store = (*SQLiteStore)(nil)
 
 func sqliteDSN(databasePath string, readOnly bool) string {
 	params := url.Values{}
+	params.Add("_pragma", "busy_timeout(5000)")
+	params.Add("_pragma", "cache_size(-65536)")
+	params.Add("_pragma", "temp_store(MEMORY)")
 	if readOnly {
 		params.Add("mode", "ro")
-		params.Add("_pragma", "busy_timeout(5000)")
 		params.Add("_pragma", "query_only(ON)")
 	} else {
+		params.Add("_txlock", "immediate")
 		params.Add("_pragma", "journal_mode(WAL)")
 		params.Add("_pragma", "foreign_keys(ON)")
-		params.Add("_pragma", "busy_timeout(5000)")
 		params.Add("_pragma", "synchronous(NORMAL)")
 	}
 	u := url.URL{
@@ -78,7 +83,7 @@ func Open(databasePath string) (*SQLiteStore, error) {
 		_ = writeDB.Close()
 		return nil, err
 	}
-	poolSize := max(4, runtime.NumCPU())
+	poolSize := min(8, max(4, runtime.NumCPU()))
 	readDB.SetMaxOpenConns(poolSize)
 	readDB.SetMaxIdleConns(poolSize)
 	if err := readDB.PingContext(context.Background()); err != nil {
@@ -87,12 +92,31 @@ func Open(databasePath string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("initialize relay read database: %w", err)
 	}
 
+	readQueries := storesqlc.New(readDB)
+	publisherRows, err := readQueries.ListPublishers(context.Background())
+	if err != nil {
+		_ = readDB.Close()
+		_ = writeDB.Close()
+		return nil, fmt.Errorf("load publisher allowlist: %w", err)
+	}
+	allowedPubkeys := make(map[nostr.PubKey]struct{}, len(publisherRows))
+	for _, row := range publisherRows {
+		pubkey, err := nostr.PubKeyFromHex(row.Pubkey)
+		if err != nil {
+			_ = readDB.Close()
+			_ = writeDB.Close()
+			return nil, fmt.Errorf("decode allowed publisher pubkey: %w", err)
+		}
+		allowedPubkeys[pubkey] = struct{}{}
+	}
+
 	return &SQLiteStore{
-		writeDB:      writeDB,
-		readDB:       readDB,
-		writeQueries: writeQueries,
-		readQueries:  storesqlc.New(readDB),
-		eventQueries: storesqletch.New(readDB),
+		writeDB:        writeDB,
+		readDB:         readDB,
+		writeQueries:   writeQueries,
+		readQueries:    readQueries,
+		eventQueries:   storesqletch.New(readDB),
+		allowedPubkeys: allowedPubkeys,
 	}, nil
 }
 
@@ -139,14 +163,8 @@ func backfillEventTags(ctx context.Context, writeDB *sql.DB, writeQueries *store
 		if err := json.Unmarshal([]byte(row.EventJson), &event); err != nil {
 			return fmt.Errorf("decode stored event %s: %w", row.ID, err)
 		}
-		for _, tag := range indexableTags(event.Tags) {
-			if err := q.InsertEventTag(ctx, storesqlc.InsertEventTagParams{
-				EventID:  row.ID,
-				TagName:  tag[0],
-				TagValue: tag[1],
-			}); err != nil {
-				return err
-			}
+		if err := insertEventTags(ctx, q, row.ID, indexableTags(event.Tags)); err != nil {
+			return err
 		}
 	}
 	if err := q.SetMetaValue(ctx, storesqlc.SetMetaValueParams{
@@ -224,16 +242,32 @@ func saveEventTx(ctx context.Context, queries *storesqlc.Queries, event nostr.Ev
 	}); err != nil {
 		return err
 	}
-	for _, tag := range indexableTags(event.Tags) {
-		if err := queries.InsertEventTag(ctx, storesqlc.InsertEventTagParams{
-			EventID:  eventID,
-			TagName:  tag[0],
-			TagValue: tag[1],
-		}); err != nil {
-			return err
-		}
+	if err := insertEventTags(ctx, queries, eventID, indexableTags(event.Tags)); err != nil {
+		return err
 	}
 	return nil
+}
+
+func insertEventTags(ctx context.Context, queries *storesqlc.Queries, eventID string, tags [][2]string) error {
+	switch len(tags) {
+	case 0:
+		return nil
+	case 1:
+		return queries.InsertEventTag(ctx, storesqlc.InsertEventTagParams{
+			EventID:  eventID,
+			TagName:  tags[0][0],
+			TagValue: tags[0][1],
+		})
+	default:
+		encoded, err := json.Marshal(tags)
+		if err != nil {
+			return err
+		}
+		return queries.InsertEventTags(ctx, storesqlc.InsertEventTagsParams{
+			Column1: eventID,
+			Column2: string(encoded),
+		})
+	}
 }
 
 // SaveEventAndApplyDeletion persists an event and applies its owned kind-5
@@ -292,17 +326,32 @@ func (s *SQLiteStore) Event(ctx context.Context, id nostr.ID) (nostr.Event, erro
 }
 
 func (s *SQLiteStore) AllowPublisher(ctx context.Context, publisher Publisher) error {
-	return s.writeQueries.AllowPublisher(ctx, storesqlc.AllowPublisherParams{
+	if err := s.writeQueries.AllowPublisher(ctx, storesqlc.AllowPublisherParams{
 		Pubkey: publisher.PubKey.Hex(), Reason: publisher.Reason, CreatedAt: publisher.CreatedAt.Unix(),
-	})
+	}); err != nil {
+		return err
+	}
+	s.publisherMu.Lock()
+	s.allowedPubkeys[publisher.PubKey] = struct{}{}
+	s.publisherMu.Unlock()
+	return nil
 }
 
 func (s *SQLiteStore) UnallowPublisher(ctx context.Context, pubkey nostr.PubKey) error {
-	return s.writeQueries.UnallowPublisher(ctx, pubkey.Hex())
+	if err := s.writeQueries.UnallowPublisher(ctx, pubkey.Hex()); err != nil {
+		return err
+	}
+	s.publisherMu.Lock()
+	delete(s.allowedPubkeys, pubkey)
+	s.publisherMu.Unlock()
+	return nil
 }
 
-func (s *SQLiteStore) PublisherAllowed(ctx context.Context, pubkey nostr.PubKey) (bool, error) {
-	return s.readQueries.PublisherAllowed(ctx, pubkey.Hex())
+func (s *SQLiteStore) PublisherAllowed(_ context.Context, pubkey nostr.PubKey) (bool, error) {
+	s.publisherMu.RLock()
+	_, ok := s.allowedPubkeys[pubkey]
+	s.publisherMu.RUnlock()
+	return ok, nil
 }
 
 func (s *SQLiteStore) ListPublishers(ctx context.Context) ([]Publisher, error) {

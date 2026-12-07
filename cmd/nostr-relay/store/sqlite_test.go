@@ -5,12 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -26,9 +30,11 @@ func TestSQLiteStoreUsesGeneratedQueries(t *testing.T) {
 		t.Fatal("locate sqlite_test.go")
 	}
 	dir := filepath.Dir(filename)
-	rawSQL := regexp.MustCompile(`(?i)[\x60\x22][^\x60\x22]*(SELECT|INSERT|UPDATE|DELETE)\b`)
+	rawSQL := regexp.MustCompile(`(?i)\b(SELECT|INSERT|UPDATE|DELETE)\b`)
+	fset := token.NewFileSet()
 	for _, name := range []string{"sqlite.go", "query_events.go"} {
-		source, err := os.ReadFile(filepath.Join(dir, name))
+		path := filepath.Join(dir, name)
+		source, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,9 +43,66 @@ func TestSQLiteStoreUsesGeneratedQueries(t *testing.T) {
 				t.Errorf("%s contains forbidden database call %s", name, forbidden)
 			}
 		}
-		if match := rawSQL.Find(source); match != nil {
-			t.Errorf("%s contains raw SQL string %q", name, match)
+		file, err := parser.ParseFile(fset, path, source, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			val, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return true
+			}
+			if rawSQL.MatchString(val) {
+				t.Errorf("%s contains raw SQL string %q", name, val)
+			}
+			return true
+		})
+	}
+}
+
+func TestSQLiteStorePragmas(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "pragmas.sqlite"))
+
+	var writeCacheSize int
+	if err := s.writeDB.QueryRowContext(ctx, `PRAGMA cache_size`).Scan(&writeCacheSize); err != nil {
+		t.Fatal(err)
+	}
+	if writeCacheSize != -65536 {
+		t.Errorf("writeDB cache_size = %d, want -65536", writeCacheSize)
+	}
+
+	var writeTempStore int
+	if err := s.writeDB.QueryRowContext(ctx, `PRAGMA temp_store`).Scan(&writeTempStore); err != nil {
+		t.Fatal(err)
+	}
+	if writeTempStore != 2 { // 2 = MEMORY
+		t.Errorf("writeDB temp_store = %d, want 2 (MEMORY)", writeTempStore)
+	}
+
+	var readCacheSize int
+	if err := s.readDB.QueryRowContext(ctx, `PRAGMA cache_size`).Scan(&readCacheSize); err != nil {
+		t.Fatal(err)
+	}
+	if readCacheSize != -65536 {
+		t.Errorf("readDB cache_size = %d, want -65536", readCacheSize)
+	}
+
+	var readTempStore int
+	if err := s.readDB.QueryRowContext(ctx, `PRAGMA temp_store`).Scan(&readTempStore); err != nil {
+		t.Fatal(err)
+	}
+	if readTempStore != 2 { // 2 = MEMORY
+		t.Errorf("readDB temp_store = %d, want 2 (MEMORY)", readTempStore)
+	}
+
+	if got := s.readDB.Stats().MaxOpenConnections; got < 4 || got > 8 {
+		t.Errorf("readDB MaxOpenConnections = %d, want in [4, 8]", got)
 	}
 }
 
@@ -276,6 +339,37 @@ func TestSQLiteStorePublisherAllowlist(t *testing.T) {
 	allowed, err = s.PublisherAllowed(ctx, testPubKey2)
 	if err != nil || allowed {
 		t.Fatalf("PublisherAllowed() = %v, %v", allowed, err)
+	}
+}
+
+func TestSQLiteStorePublisherAllowlistUsesMemoryCache(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "allowlist-cache.sqlite"))
+
+	if err := s.AllowPublisher(ctx, Publisher{PubKey: testPubKey2, Reason: "cached", CreatedAt: time.Unix(100, 0).UTC()}); err != nil {
+		t.Fatal(err)
+	}
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+
+	// Cached lookup must succeed without hitting SQLite.
+	allowed, err := s.PublisherAllowed(canceledCtx, testPubKey2)
+	if err != nil || !allowed {
+		t.Fatalf("PublisherAllowed(allowed, canceledCtx) = %v, %v, want true, nil", allowed, err)
+	}
+	allowed, err = s.PublisherAllowed(canceledCtx, nostr.NUMS)
+	if err != nil || allowed {
+		t.Fatalf("PublisherAllowed(unknown, canceledCtx) = %v, %v, want false, nil", allowed, err)
+	}
+
+	if err := s.UnallowPublisher(ctx, testPubKey2); err != nil {
+		t.Fatal(err)
+	}
+	allowed, err = s.PublisherAllowed(canceledCtx, testPubKey2)
+	if err != nil || allowed {
+		t.Fatalf("PublisherAllowed(unallowed, canceledCtx) = %v, %v, want false, nil", allowed, err)
 	}
 }
 
