@@ -1,5 +1,25 @@
 # Changelog
 
+## [v0.16.0](https://github.com/nakatanakatana/mytools/compare/v0.15.1...v0.16.0) - 2026-12-07
+
+### Maintenance & Others
+- Update dependency aquaproj/aqua-registry to v4.595.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/437
+- Update module github.com/sqldef/sqldef/v3 to v3.11.31 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/439
+- Update dependency aquaproj/aqua-registry to v4.596.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/440
+- Update module github.com/moznion/go-sqletch to v0.0.10 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/441
+- Update module github.com/ncruces/go-sqlite3 to v0.38.2 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/442
+- perf(nostr-relay): tune SQLite pragmas, optimize queries, and streamline writes by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/443
+- Update module github.com/benbjohnson/litestream to v0.5.19 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/447
+- Update module github.com/coder/websocket to v1.8.16 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/448
+- Update dependency goreleaser/goreleaser to v2.20.5 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/446
+- Update module go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp to v0.73.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/451
+- Update module github.com/mmcdole/gofeed to v1.7.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/450
+- Update module modernc.org/sqlite to v1.64.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/453
+- Update golang:1.27 Docker digest to 6c84d96 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/444
+- Update module github.com/moznion/go-sqletch to v0.0.11 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/449
+- Update module golang.org/x/crypto to v0.60.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/452
+- Update k8s.io/utils digest to 229abab by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/445
+
 ## [v0.15.1](https://github.com/nakatanakatana/mytools/compare/v0.15.0...v0.15.1) - 2026-11-26
 
 ### Maintenance & Others
