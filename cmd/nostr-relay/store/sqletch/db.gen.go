@@ -165,8 +165,10 @@ func (q *Queries) explain(ctx context.Context, query, shapeKey string, opts runt
 // exist (@filter-tree structure; @in arity on expanding dialects) —
 // under which used-vs-reachable coverage is a floor, never a ratio.
 var ShapeSpace = map[string]runtime.ShapeSpaceInfo{
-	"QueryEvents":      {Enumerable: 32, Exact: true, Unbounded: true},
-	"QueryEventsByTag": {Enumerable: 16, Exact: true, Unbounded: true},
+	"QueryEventIDs":          {Enumerable: 64, Exact: true, Unbounded: true},
+	"QueryEvents":            {Enumerable: 256, Exact: true, Unbounded: true},
+	"QueryEventsBySingleTag": {Enumerable: 64, Exact: true, Unbounded: true},
+	"QueryEventsByTag":       {Enumerable: 64, Exact: true, Unbounded: true},
 }
 
 // And / Or combine @filter-tree predicates built with the generated

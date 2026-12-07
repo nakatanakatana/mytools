@@ -104,6 +104,36 @@ func (q *Queries) EventTombstoned(ctx context.Context, arg EventTombstonedParams
 	return exists, err
 }
 
+const eventsByIDs = `-- name: EventsByIDs :many
+SELECT event_json
+FROM events
+WHERE id IN (SELECT value FROM json_each(CAST(? AS TEXT)))
+ORDER BY created_at DESC, id ASC
+`
+
+func (q *Queries) EventsByIDs(ctx context.Context, dollar_1 string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, eventsByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var event_json string
+		if err := rows.Scan(&event_json); err != nil {
+			return nil, err
+		}
+		items = append(items, event_json)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const eventsByPubKeyAndKind = `-- name: EventsByPubKeyAndKind :many
 SELECT id, event_json
 FROM events
@@ -203,6 +233,22 @@ type InsertEventTagParams struct {
 
 func (q *Queries) InsertEventTag(ctx context.Context, arg InsertEventTagParams) error {
 	_, err := q.db.ExecContext(ctx, insertEventTag, arg.EventID, arg.TagName, arg.TagValue)
+	return err
+}
+
+const insertEventTags = `-- name: InsertEventTags :exec
+INSERT OR IGNORE INTO event_tags (event_id, tag_name, tag_value)
+SELECT CAST(? AS TEXT), CAST(json_extract(value, '$[0]') AS TEXT), CAST(json_extract(value, '$[1]') AS TEXT)
+FROM json_each(CAST(? AS TEXT))
+`
+
+type InsertEventTagsParams struct {
+	Column1 string
+	Column2 string
+}
+
+func (q *Queries) InsertEventTags(ctx context.Context, arg InsertEventTagsParams) error {
+	_, err := q.db.ExecContext(ctx, insertEventTags, arg.Column1, arg.Column2)
 	return err
 }
 

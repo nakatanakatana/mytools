@@ -28,6 +28,12 @@ DELETE FROM events WHERE id = ? AND pubkey = ?;
 -- name: EventByID :one
 SELECT event_json FROM events WHERE id = ?;
 
+-- name: EventsByIDs :many
+SELECT event_json
+FROM events
+WHERE id IN (SELECT value FROM json_each(CAST(? AS TEXT)))
+ORDER BY created_at DESC, id ASC;
+
 -- name: AllowPublisher :exec
 INSERT INTO publisher_allowlist (pubkey, reason, created_at)
 VALUES (?, ?, ?)
@@ -54,6 +60,11 @@ INSERT OR IGNORE INTO nip98_seen_events(event_id, seen_at) VALUES(?, ?);
 -- name: InsertEventTag :exec
 INSERT OR IGNORE INTO event_tags (event_id, tag_name, tag_value)
 VALUES (?, ?, ?);
+
+-- name: InsertEventTags :exec
+INSERT OR IGNORE INTO event_tags (event_id, tag_name, tag_value)
+SELECT CAST(? AS TEXT), CAST(json_extract(value, '$[0]') AS TEXT), CAST(json_extract(value, '$[1]') AS TEXT)
+FROM json_each(CAST(? AS TEXT));
 
 -- name: MetaValue :one
 SELECT value FROM relay_meta WHERE key = ?;

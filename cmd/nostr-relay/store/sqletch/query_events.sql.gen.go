@@ -11,8 +11,11 @@ import (
 )
 
 type QueryEventsParams struct {
+	ID          sqletch.Omittable[string] // zero value omits the guarded fragment(s)
 	IdsJSON     sqletch.Omittable[string] // zero value omits the guarded fragment(s)
+	Author      sqletch.Omittable[string] // zero value omits the guarded fragment(s)
 	AuthorsJSON sqletch.Omittable[string] // zero value omits the guarded fragment(s)
+	Kind        sqletch.Omittable[int64]  // zero value omits the guarded fragment(s)
 	KindsJSON   sqletch.Omittable[string] // zero value omits the guarded fragment(s)
 	Since       sqletch.Omittable[int64]  // zero value omits the guarded fragment(s)
 	Until       sqletch.Omittable[int64]  // zero value omits the guarded fragment(s)
@@ -25,21 +28,27 @@ type QueryEventsRow struct {
 }
 
 var queryEventsFrags = []runtime.Frag{
-	{Kind: runtime.Skel, Text: "\n-- @param ids_json: text\n-- @param authors_json: text\n-- @param kinds_json: text\n-- @param since: integer\n-- @param until: integer\n-- @param extra_tag_name: text\n-- @param extra_tag_values_json: text\n-- @param result_limit: integer\nSELECT events.event_json\nFROM events\nWHERE TRUE\n"},
-	{Kind: runtime.Guarded, GuardMask: 0x1, Sep: runtime.SepAnd, Text: "events.id IN (SELECT value FROM json_each(:ids_json))", ParamSpans: []runtime.Span{{Start: 42, End: 51}}, ParamIdx: []int16{0}},
+	{Kind: runtime.Skel, Text: "\n-- @param id: text\n-- @param ids_json: text\n-- @param author: text\n-- @param authors_json: text\n-- @param kind: integer\n-- @param kinds_json: text\n-- @param since: integer\n-- @param until: integer\n-- @param extra_tag_name: text\n-- @param extra_tag_values_json: text\n-- @param result_limit: integer\nSELECT events.event_json\nFROM events\nWHERE TRUE\n"},
+	{Kind: runtime.Guarded, GuardMask: 0x1, Sep: runtime.SepAnd, Text: "events.id = :id", ParamSpans: []runtime.Span{{Start: 12, End: 15}}, ParamIdx: []int16{0}},
 	{Kind: runtime.Skel, Text: "\n"},
-	{Kind: runtime.Guarded, GuardMask: 0x2, Sep: runtime.SepAnd, Text: "events.pubkey IN (SELECT value FROM json_each(:authors_json))", ParamSpans: []runtime.Span{{Start: 46, End: 59}}, ParamIdx: []int16{1}},
+	{Kind: runtime.Guarded, GuardMask: 0x2, Sep: runtime.SepAnd, Text: "events.id IN (SELECT value FROM json_each(:ids_json))", ParamSpans: []runtime.Span{{Start: 42, End: 51}}, ParamIdx: []int16{1}},
 	{Kind: runtime.Skel, Text: "\n"},
-	{Kind: runtime.Guarded, GuardMask: 0x4, Sep: runtime.SepAnd, Text: "events.kind IN (SELECT value FROM json_each(:kinds_json))", ParamSpans: []runtime.Span{{Start: 44, End: 55}}, ParamIdx: []int16{2}},
+	{Kind: runtime.Guarded, GuardMask: 0x4, Sep: runtime.SepAnd, Text: "events.pubkey = :author", ParamSpans: []runtime.Span{{Start: 16, End: 23}}, ParamIdx: []int16{2}},
 	{Kind: runtime.Skel, Text: "\n"},
-	{Kind: runtime.Guarded, GuardMask: 0x8, Sep: runtime.SepAnd, Text: "events.created_at >= :since", ParamSpans: []runtime.Span{{Start: 21, End: 27}}, ParamIdx: []int16{3}},
+	{Kind: runtime.Guarded, GuardMask: 0x8, Sep: runtime.SepAnd, Text: "events.pubkey IN (SELECT value FROM json_each(:authors_json))", ParamSpans: []runtime.Span{{Start: 46, End: 59}}, ParamIdx: []int16{3}},
 	{Kind: runtime.Skel, Text: "\n"},
-	{Kind: runtime.Guarded, GuardMask: 0x10, Sep: runtime.SepAnd, Text: "events.created_at <= :until", ParamSpans: []runtime.Span{{Start: 21, End: 27}}, ParamIdx: []int16{4}},
+	{Kind: runtime.Guarded, GuardMask: 0x10, Sep: runtime.SepAnd, Text: "events.kind = :kind", ParamSpans: []runtime.Span{{Start: 14, End: 19}}, ParamIdx: []int16{4}},
+	{Kind: runtime.Skel, Text: "\n"},
+	{Kind: runtime.Guarded, GuardMask: 0x20, Sep: runtime.SepAnd, Text: "events.kind IN (SELECT value FROM json_each(:kinds_json))", ParamSpans: []runtime.Span{{Start: 44, End: 55}}, ParamIdx: []int16{5}},
+	{Kind: runtime.Skel, Text: "\n"},
+	{Kind: runtime.Guarded, GuardMask: 0x40, Sep: runtime.SepAnd, Text: "events.created_at >= :since", ParamSpans: []runtime.Span{{Start: 21, End: 27}}, ParamIdx: []int16{6}},
+	{Kind: runtime.Skel, Text: "\n"},
+	{Kind: runtime.Guarded, GuardMask: 0x80, Sep: runtime.SepAnd, Text: "events.created_at <= :until", ParamSpans: []runtime.Span{{Start: 21, End: 27}}, ParamIdx: []int16{7}},
 	{Kind: runtime.Skel, Text: "\n  AND "},
 	{Kind: runtime.FilterTree, Cases: []runtime.Case{
 		{Text: "events.id IN (\n      SELECT event_id\n      FROM event_tags\n      WHERE tag_name = :extra_tag_name\n        AND tag_value IN (SELECT value FROM json_each(:extra_tag_values_json))\n  )", ParamSpans: []runtime.Span{{Start: 82, End: 97}, {Start: 152, End: 174}}, ParamIdx: []int16{0, 1}},
 	}},
-	{Kind: runtime.Skel, Text: "\nORDER BY events.created_at DESC, events.id ASC\nLIMIT :result_limit;\n\n", ParamSpans: []runtime.Span{{Start: 54, End: 67}}, ParamIdx: []int16{7}},
+	{Kind: runtime.Skel, Text: "\nORDER BY events.created_at DESC, events.id ASC\nLIMIT :result_limit;\n\n", ParamSpans: []runtime.Span{{Start: 54, End: 67}}, ParamIdx: []int16{10}},
 }
 
 // QueryEventsTagMatch builds the "tag_match" predicate of @filter-tree(extra_tags).
@@ -52,27 +61,36 @@ func QueryEventsUnscoped() runtime.Tree { return runtime.Unscoped() }
 
 func (q *Queries) QueryEvents(ctx context.Context, arg QueryEventsParams) ([]QueryEventsRow, error) {
 	var key runtime.ShapeKey
-	if arg.IdsJSON.IsPresent() {
+	if arg.ID.IsPresent() {
 		key.Guards |= 1 << 0
 	}
-	if arg.AuthorsJSON.IsPresent() {
+	if arg.IdsJSON.IsPresent() {
 		key.Guards |= 1 << 1
 	}
-	if arg.KindsJSON.IsPresent() {
+	if arg.Author.IsPresent() {
 		key.Guards |= 1 << 2
 	}
-	if arg.Since.IsPresent() {
+	if arg.AuthorsJSON.IsPresent() {
 		key.Guards |= 1 << 3
 	}
-	if arg.Until.IsPresent() {
+	if arg.Kind.IsPresent() {
 		key.Guards |= 1 << 4
+	}
+	if arg.KindsJSON.IsPresent() {
+		key.Guards |= 1 << 5
+	}
+	if arg.Since.IsPresent() {
+		key.Guards |= 1 << 6
+	}
+	if arg.Until.IsPresent() {
+		key.Guards |= 1 << 7
 	}
 	sqlText, binds, err := q.cache.GetTreeStyle(runtime.StyleQuestion, "QueryEvents", queryEventsFrags, key, arg.ExtraTags, runtime.TreeCaps{MaxNodes: 32, MaxDepth: 8})
 	if err != nil {
 		q.observeReject(ctx, "QueryEvents", err)
 		return nil, err
 	}
-	args := runtime.ResolveArgs(binds, []any{arg.IdsJSON.Ptr(), arg.AuthorsJSON.Ptr(), arg.KindsJSON.Ptr(), arg.Since.Ptr(), arg.Until.Ptr(), nil /* predicate arg */, nil /* predicate arg */, arg.ResultLimit}, runtime.TreeArgs(arg.ExtraTags))
+	args := runtime.ResolveArgs(binds, []any{arg.ID.Ptr(), arg.IdsJSON.Ptr(), arg.Author.Ptr(), arg.AuthorsJSON.Ptr(), arg.Kind.Ptr(), arg.KindsJSON.Ptr(), arg.Since.Ptr(), arg.Until.Ptr(), nil /* predicate arg */, nil /* predicate arg */, arg.ResultLimit}, runtime.TreeArgs(arg.ExtraTags))
 	q.hookTree(key, arg.ExtraTags, sqlText)
 	var execStart time.Time
 	if q.obs.Load() != nil {
@@ -102,26 +120,35 @@ func (q *Queries) QueryEvents(ctx context.Context, arg QueryEventsParams) ([]Que
 // opts.Analyze it runs inside a transaction that is rolled back.
 func (q *Queries) ExplainQueryEvents(ctx context.Context, arg QueryEventsParams, opts runtime.ExplainOptions) (runtime.Plan, error) {
 	var key runtime.ShapeKey
-	if arg.IdsJSON.IsPresent() {
+	if arg.ID.IsPresent() {
 		key.Guards |= 1 << 0
 	}
-	if arg.AuthorsJSON.IsPresent() {
+	if arg.IdsJSON.IsPresent() {
 		key.Guards |= 1 << 1
 	}
-	if arg.KindsJSON.IsPresent() {
+	if arg.Author.IsPresent() {
 		key.Guards |= 1 << 2
 	}
-	if arg.Since.IsPresent() {
+	if arg.AuthorsJSON.IsPresent() {
 		key.Guards |= 1 << 3
 	}
-	if arg.Until.IsPresent() {
+	if arg.Kind.IsPresent() {
 		key.Guards |= 1 << 4
+	}
+	if arg.KindsJSON.IsPresent() {
+		key.Guards |= 1 << 5
+	}
+	if arg.Since.IsPresent() {
+		key.Guards |= 1 << 6
+	}
+	if arg.Until.IsPresent() {
+		key.Guards |= 1 << 7
 	}
 	sqlText, binds, err := q.cache.GetTreeStyle(runtime.StyleQuestion, "QueryEvents", queryEventsFrags, key, arg.ExtraTags, runtime.TreeCaps{MaxNodes: 32, MaxDepth: 8})
 	if err != nil {
 		return runtime.Plan{}, err
 	}
-	args := runtime.ResolveArgs(binds, []any{arg.IdsJSON.Ptr(), arg.AuthorsJSON.Ptr(), arg.KindsJSON.Ptr(), arg.Since.Ptr(), arg.Until.Ptr(), nil /* predicate arg */, nil /* predicate arg */, arg.ResultLimit}, runtime.TreeArgs(arg.ExtraTags))
+	args := runtime.ResolveArgs(binds, []any{arg.ID.Ptr(), arg.IdsJSON.Ptr(), arg.Author.Ptr(), arg.AuthorsJSON.Ptr(), arg.Kind.Ptr(), arg.KindsJSON.Ptr(), arg.Since.Ptr(), arg.Until.Ptr(), nil /* predicate arg */, nil /* predicate arg */, arg.ResultLimit}, runtime.TreeArgs(arg.ExtraTags))
 	key.Trees = []string{arg.ExtraTags.Encode()}
 	return q.explain(ctx, "QueryEvents", key.String(), opts, sqlText, args)
 }

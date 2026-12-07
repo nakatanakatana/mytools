@@ -8,7 +8,9 @@ import (
 
 // Querier lets user code mock the generated queries.
 type Querier interface {
+	QueryEventIDs(ctx context.Context, arg QueryEventIDsParams) ([]QueryEventIDsRow, error)
 	QueryEvents(ctx context.Context, arg QueryEventsParams) ([]QueryEventsRow, error)
+	QueryEventsBySingleTag(ctx context.Context, arg QueryEventsBySingleTagParams) ([]QueryEventsBySingleTagRow, error)
 	QueryEventsByTag(ctx context.Context, arg QueryEventsByTagParams) ([]QueryEventsByTagRow, error)
 }
 
