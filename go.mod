@@ -9,7 +9,7 @@ require (
 	github.com/XSAM/otelsql v0.44.0
 	github.com/arl/gitstatus v0.7.0
 	github.com/awnumar/memguard v0.23.0
-	github.com/benbjohnson/litestream v0.5.19
+	github.com/benbjohnson/litestream v0.5.20
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/coder/websocket v1.8.16
 	github.com/fasthttp/websocket v1.5.12
