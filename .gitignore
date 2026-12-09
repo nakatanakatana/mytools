@@ -44,3 +44,7 @@ docs/superpowers/specs/
 # .idea/
 # .vscode/
 /wsl-keyring
+
+# OpenTelemetry compile-time instrumentation (otelc)
+.otelc-build/
+.otelc-build.lock

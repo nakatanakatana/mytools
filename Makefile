@@ -1,4 +1,4 @@
-.PHONY: build test lint clean gen-sqlc check-sqlc gen-sqletch check-sqletch generate manifests check-litestream-manifests
+.PHONY: build build-otel test lint clean gen-sqlc check-sqlc gen-sqletch check-sqletch generate manifests check-litestream-manifests
 
 BINARY_NAME=mytools
 BUILD_DIR=dist
@@ -9,6 +9,10 @@ SQLETCH ?= go run github.com/moznion/go-sqletch/cmd/sqletch@v0.0.9
 build:
 	mkdir -p $(BUILD_DIR)
 	go build -o ./$(BUILD_DIR)/ ./cmd/...
+
+build-otel:
+	mkdir -p $(BUILD_DIR)
+	otelc go build -o ./$(BUILD_DIR)/ ./cmd/nostr-relay ./cmd/nostr-bridge
 
 test:
 	go test -v ./...
