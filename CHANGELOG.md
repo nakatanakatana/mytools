@@ -1,5 +1,19 @@
 # Changelog
 
+## [v0.17.0](https://github.com/nakatanakatana/mytools/compare/v0.16.0...v0.17.0) - 2026-12-09
+
+### Maintenance & Others
+- Update aquaproj/aqua-installer action to v4.2.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/454
+- Update opentelemetry-go monorepo to v1.48.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/456
+- Update dependency aquaproj/aqua-registry to v4.597.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/455
+- Update dependency aquaproj/aqua-registry to v4.598.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/458
+- Update module github.com/benbjohnson/litestream to v0.5.20 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/461
+- Update module golang.org/x/net to v0.64.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/462
+- Update dependency golang/go to v1.27.5 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/460
+- Update dependency aquaproj/aqua-registry to v4.599.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/463
+- Update kubernetes monorepo to v0.37.4 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/465
+- refactor(otel): migrate manual instrumentation to otelc by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/464
+
 ## [v0.16.0](https://github.com/nakatanakatana/mytools/compare/v0.15.1...v0.16.0) - 2026-12-07
 
 ### Maintenance & Others
