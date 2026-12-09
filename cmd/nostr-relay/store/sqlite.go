@@ -16,7 +16,6 @@ import (
 	schema "github.com/nakatanakatana/mytools/cmd/nostr-relay/store/sql"
 	storesqlc "github.com/nakatanakatana/mytools/cmd/nostr-relay/store/sqlc"
 	storesqletch "github.com/nakatanakatana/mytools/cmd/nostr-relay/store/sqletch"
-	appotel "github.com/nakatanakatana/mytools/internal/otel"
 	_ "modernc.org/sqlite"
 )
 
@@ -61,7 +60,7 @@ func Open(databasePath string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("migrate relay database: %w", err)
 	}
 
-	writeDB, err := appotel.OpenSQLite(sqliteDSN(databasePath, false))
+	writeDB, err := sql.Open("sqlite", sqliteDSN(databasePath, false))
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +77,7 @@ func Open(databasePath string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("backfill event tags: %w", err)
 	}
 
-	readDB, err := appotel.OpenSQLite(sqliteDSN(databasePath, true))
+	readDB, err := sql.Open("sqlite", sqliteDSN(databasePath, true))
 	if err != nil {
 		_ = writeDB.Close()
 		return nil, err

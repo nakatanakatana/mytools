@@ -11,9 +11,9 @@ import (
 
 	"fiatjaf.com/nostr"
 	"github.com/coder/websocket"
-	appotel "github.com/nakatanakatana/mytools/internal/otel"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -62,7 +62,7 @@ func (p *WebSocketPublisher) Publish(ctx context.Context, event nostr.Event) (pu
 	if dial == nil {
 		dial = func(ctx context.Context, relayURL string) (Conn, error) {
 			headers := make(http.Header)
-			appotel.InjectHeaders(ctx, headers)
+			otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(headers))
 			conn, _, err := websocket.Dial(ctx, relayURL, &websocket.DialOptions{HTTPHeader: headers})
 			return conn, err
 		}

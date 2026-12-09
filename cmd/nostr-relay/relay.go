@@ -12,7 +12,6 @@ import (
 	"fiatjaf.com/nostr/eventstore/slicestore"
 	"fiatjaf.com/nostr/khatru"
 	relaystore "github.com/nakatanakatana/mytools/cmd/nostr-relay/store"
-	appotel "github.com/nakatanakatana/mytools/internal/otel"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -44,8 +43,7 @@ func newPublicMemoryRelay(cfg Config) (RelayResources, error) {
 	}
 	relay := configuredRelay(cfg, []int{1, 11})
 	relay.UseEventstore(store, cfg.MaxQueryLimit)
-	instrumented := appotel.NewHTTPHandler(relay, "nostr-relay")
-	return RelayResources{Relay: relay, Handler: instrumented, ProtocolHandler: instrumented, Close: func() error { store.Close(); return nil }}, nil
+	return RelayResources{Relay: relay, Handler: relay, ProtocolHandler: relay, Close: func() error { store.Close(); return nil }}, nil
 }
 
 func newPrivateSQLiteRelay(cfg Config) (RelayResources, error) {
@@ -107,9 +105,8 @@ func newPrivateSQLiteRelay(cfg Config) (RelayResources, error) {
 		}
 		return events
 	}
-	protocolHandler := appotel.NewHTTPHandler(relay, "nostr-relay")
 	if cfg.AdminPubkey == "" {
-		return RelayResources{Relay: relay, Handler: protocolHandler, ProtocolHandler: protocolHandler, Close: store.Close}, nil
+		return RelayResources{Relay: relay, Handler: relay, ProtocolHandler: relay, Close: store.Close}, nil
 	}
 	admin, err := nostr.PubKeyFromHex(cfg.AdminPubkey)
 	if err != nil {
@@ -117,9 +114,9 @@ func newPrivateSQLiteRelay(cfg Config) (RelayResources, error) {
 		return RelayResources{}, fmt.Errorf("decode admin pubkey: %w", err)
 	}
 	auth := NIP98Validator{AdminPubKey: admin, ExpectedURL: cfg.ServiceURL, ReplayStore: store}
-	handler := appotel.NewHTTPHandler(NewManagementHandler(relay, store, auth), "nostr-relay")
-	management := appotel.NewHTTPHandler(NewManagementHandler(http.NotFoundHandler(), store, auth), "nostr-relay-management")
-	return RelayResources{Relay: relay, Handler: handler, ProtocolHandler: protocolHandler, ManagementHandler: management, Close: store.Close}, nil
+	handler := NewManagementHandler(relay, store, auth)
+	management := NewManagementHandler(http.NotFoundHandler(), store, auth)
+	return RelayResources{Relay: relay, Handler: handler, ProtocolHandler: relay, ManagementHandler: management, Close: store.Close}, nil
 }
 
 func configuredRelay(cfg Config, nips []int) *khatru.Relay {

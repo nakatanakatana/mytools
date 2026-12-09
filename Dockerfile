@@ -3,6 +3,8 @@ FROM golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11
 
 WORKDIR /app/source
 
+RUN go install go.opentelemetry.io/otelc/tool/cmd/otelc@v1.3.0
+
 COPY go.* ./
 RUN mkdir /app/output
 RUN go mod download
@@ -12,6 +14,7 @@ COPY ./ /app/source
 ARG CGO_ENABLED=0
 
 RUN go build -o /app/output ./cmd/...
+RUN otelc go build -o /app/output/ ./cmd/nostr-relay ./cmd/nostr-bridge
 
 FROM ${BUILDER} AS builder-from
 
@@ -41,11 +44,13 @@ ENTRYPOINT ["/app/ff"]
 # nostr-relay image
 FROM base AS nostr-relay
 COPY --from=builder-from /app/output/nostr-relay /app/
+ENV OTEL_SERVICE_NAME=nostr-relay
 ENTRYPOINT ["/app/nostr-relay"]
 
 # nostr-bridge image
 FROM base AS nostr-bridge
 COPY --from=builder-from /app/output/nostr-bridge /app/
+ENV OTEL_SERVICE_NAME=nostr-bridge
 ENTRYPOINT ["/app/nostr-bridge"]
 
 # litestream-controller image
