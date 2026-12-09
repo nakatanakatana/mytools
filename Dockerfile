@@ -3,7 +3,9 @@ FROM golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11
 
 WORKDIR /app/source
 
-RUN go install go.opentelemetry.io/otelc/tool/cmd/otelc@v1.3.0
+# renovate: datasource=go depName=go.opentelemetry.io/otelc
+ARG OTELC_VERSION=v1.3.0
+RUN go install go.opentelemetry.io/otelc/tool/cmd/otelc@${OTELC_VERSION}
 
 COPY go.* ./
 RUN mkdir /app/output
