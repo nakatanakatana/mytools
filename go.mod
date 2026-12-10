@@ -16,7 +16,6 @@ require (
 	github.com/gorilla/feeds v1.2.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/mmcdole/gofeed v1.7.0
-	github.com/mmcdole/gofeed/v2 v2.0.0
 	github.com/moznion/go-sqletch v0.0.11
 	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/sqldef/sqldef/v3 v3.11.31
