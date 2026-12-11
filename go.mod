@@ -16,7 +16,7 @@ require (
 	github.com/gorilla/feeds v1.2.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/mmcdole/gofeed v1.7.0
-	github.com/moznion/go-sqletch v0.0.11
+	github.com/moznion/go-sqletch v0.0.12
 	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/sqldef/sqldef/v3 v3.11.31
 	github.com/stretchr/testify v1.12.1
@@ -98,7 +98,7 @@ require (
 	github.com/jalaali/go-jalaali v0.0.0-20210801064154-80525e88d958 // indirect
 	github.com/josharian/intern v1.0.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
-	github.com/klauspost/compress v1.20.2 // indirect
+	github.com/klauspost/compress v1.20.3 // indirect
 	github.com/lmittmann/tint v1.1.3 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/magefile/mage v1.14.0 // indirect
