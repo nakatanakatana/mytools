@@ -1,5 +1,19 @@
 # Changelog
 
+## [v0.17.1](https://github.com/nakatanakatana/mytools/compare/v0.17.0...v0.17.1) - 2026-12-12
+
+### Maintenance & Others
+- Update aquaproj/aqua-installer action to v4.2.1 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/467
+- Update module github.com/ncruces/go-sqlite3 to v0.39.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/469
+- Update dependency golangci/golangci-lint to v2.16.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/468
+- Update module golang.org/x/net to v0.65.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/471
+- Update dependency goreleaser/goreleaser to v2.20.6 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/474
+- Update dependency aquaproj/aqua-registry to v4.600.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/475
+- Update dependency aquaproj/aqua-registry to v4.601.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/477
+- Update dependency aquaproj/aqua-renovate-config to v2.16.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/479
+- Update module github.com/moznion/go-sqletch to v0.0.12 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/478
+- Update dependency aquaproj/aqua-registry to v4.602.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/480
+
 ## [v0.17.0](https://github.com/nakatanakatana/mytools/compare/v0.16.0...v0.17.0) - 2026-12-09
 
 ### Maintenance & Others
