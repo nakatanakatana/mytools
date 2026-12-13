@@ -113,42 +113,58 @@ type fakeGWService struct {
 	cpSandbox     string
 	execSandbox   string
 	execCommand   []string
+	lastOwner     string
+	execOwner     string
 }
 
 func (f *fakeGWService) Config() config.Config { return f.cfg }
 func (f *fakeGWService) Overview(context.Context) (*service.DashboardData, error) {
 	return f.overview, nil
 }
+func (f *fakeGWService) OverviewFor(_ context.Context, requester string) (*service.DashboardData, error) {
+	f.lastOwner = requester
+	return f.overview, nil
+}
 func (f *fakeGWService) Create(_ context.Context, req service.CreateRequest) (*service.CreateResult, error) {
 	f.createdReq = &req
+	f.lastOwner = req.Owner
 	return &service.CreateResult{Name: req.Name, Kind: "Sandbox", Template: req.Template}, nil
 }
-func (f *fakeGWService) Suspend(_ context.Context, name string) error {
+func (f *fakeGWService) Suspend(_ context.Context, requester, name string) error {
 	f.suspendedName = name
+	f.lastOwner = requester
 	return nil
 }
-func (f *fakeGWService) Resume(_ context.Context, name string) error {
+func (f *fakeGWService) Resume(_ context.Context, requester, name string) error {
 	f.resumedName = name
+	f.lastOwner = requester
 	return nil
 }
-func (f *fakeGWService) EnsureRunningAndReady(_ context.Context, name string) (*k8s.SandboxInfo, error) {
+func (f *fakeGWService) EnsureRunningAndReady(_ context.Context, requester, name string) (*k8s.SandboxInfo, error) {
 	f.waitedName = name
+	f.lastOwner = requester
 	return &k8s.SandboxInfo{Name: name, Ready: true}, nil
 }
-func (f *fakeGWService) CreateCheckpoint(_ context.Context, sb, cp string) (string, error) {
+func (f *fakeGWService) CreateCheckpoint(_ context.Context, requester, sb, cp string) (string, error) {
 	f.cpSandbox = sb
+	f.lastOwner = requester
 	if cp == "" {
 		return sb + "-cp", nil
 	}
 	return cp, nil
 }
-func (f *fakeGWService) DeleteCheckpoint(context.Context, string) error { return nil }
-func (f *fakeGWService) Delete(_ context.Context, name string) error {
-	f.deletedName = name
+func (f *fakeGWService) DeleteCheckpoint(_ context.Context, requester, _ string) error {
+	f.lastOwner = requester
 	return nil
 }
-func (f *fakeGWService) Exec(_ context.Context, sb string, opts k8s.ExecOptions) error {
+func (f *fakeGWService) Delete(_ context.Context, requester, name string) error {
+	f.deletedName = name
+	f.lastOwner = requester
+	return nil
+}
+func (f *fakeGWService) Exec(_ context.Context, requester, sb string, opts k8s.ExecOptions) error {
 	f.execSandbox = sb
+	f.execOwner = requester
 	f.execCommand = opts.Command
 	if opts.Stdout != nil {
 		_, _ = opts.Stdout.Write([]byte("attached:" + sb + "\n"))
@@ -159,6 +175,7 @@ func (f *fakeGWService) Exec(_ context.Context, sb string, opts k8s.ExecOptions)
 func TestServer_ManagementCommands(t *testing.T) {
 	cfg := config.Default()
 	cfg.InsecureAllowAnySSHKey = true
+	cfg.SSHOwner = "alice"
 	fsvc := &fakeGWService{
 		cfg: cfg,
 		overview: &service.DashboardData{
@@ -179,44 +196,46 @@ func TestServer_ManagementCommands(t *testing.T) {
 	require.NoError(t, err)
 
 	var buf bytes.Buffer
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), []string{"ls"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"ls"}, &buf))
 	assert.Contains(t, buf.String(), "opencode-ephemeral-pool")
 	assert.Contains(t, buf.String(), "dev-1")
 	assert.Contains(t, buf.String(), "cp-1")
+	assert.Equal(t, "alice", fsvc.lastOwner)
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), []string{"new", "--template=opencode-persistent", "--ttl=2h", "--from=cp-1", "fork-1"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"new", "--template=opencode-persistent", "--ttl=2h", "--from=cp-1", "fork-1"}, &buf))
 	require.NotNil(t, fsvc.createdReq)
 	assert.Equal(t, "fork-1", fsvc.createdReq.Name)
 	assert.Equal(t, "cp-1", fsvc.createdReq.Checkpoint)
+	assert.Equal(t, "alice", fsvc.createdReq.Owner)
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), []string{"checkpoint", "dev-1", "cp-2"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"checkpoint", "dev-1", "cp-2"}, &buf))
 	assert.Equal(t, "dev-1", fsvc.cpSandbox)
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), []string{"suspend", "dev-1"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"suspend", "dev-1"}, &buf))
 	assert.Equal(t, "dev-1", fsvc.suspendedName)
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), []string{"resume", "--wait", "dev-1"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"resume", "--wait", "dev-1"}, &buf))
 	assert.Equal(t, "dev-1", fsvc.waitedName)
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), []string{"rm", "dev-1"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"rm", "dev-1"}, &buf))
 	assert.Equal(t, "dev-1", fsvc.deletedName)
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), []string{"github", "status"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"github", "status"}, &buf))
 	assert.Contains(t, buf.String(), "mode: app_installation")
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), []string{"github", "login"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"github", "login"}, &buf))
 	assert.Contains(t, buf.String(), "SSH1-2345")
 	assert.Contains(t, buf.String(), "GitHub authentication completed")
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), []string{"github", "logout"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"github", "logout"}, &buf))
 	assert.True(t, gh.logoutCalled)
 	assert.Contains(t, buf.String(), "mode: app_installation")
 }
@@ -241,6 +260,7 @@ func TestServer_EndToEndSSHAuthAndRouting(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.SSHAddr = "127.0.0.1:0"
+	cfg.SSHOwner = "alice"
 	cfg.SSHAuthorizedKeys = string(gossh.MarshalAuthorizedKey(allowedSSHPub))
 
 	fsvc := &fakeGWService{
@@ -307,6 +327,7 @@ func TestServer_EndToEndSSHAuthAndRouting(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "attached:dev-1\n", string(out2))
 	assert.Equal(t, "dev-1", fsvc.execSandbox)
+	assert.Equal(t, "alice", fsvc.execOwner)
 	_ = sess2.Close()
 	_ = client2.Close()
 }

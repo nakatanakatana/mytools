@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -32,6 +33,7 @@ const (
 	AnnotationAssignedSandboxName = "agents.x-k8s.io/sandbox-name"
 	LabelCheckpointSourceSandbox  = "sandbox-control.nakatanakatana.app/sandbox"
 	LabelTemplate                 = "sandbox.nakatanakatana.app/template"
+	LabelOwner                    = owner.Label
 )
 
 var (
@@ -83,6 +85,7 @@ type ClaimInfo struct {
 	Name         string     `json:"name"`
 	WarmPoolName string     `json:"warmPoolName"`
 	SandboxName  string     `json:"sandboxName"`
+	Owner        string     `json:"owner,omitempty"`
 	Ready        bool       `json:"ready"`
 	Reason       string     `json:"reason"`
 	ShutdownTime *time.Time `json:"shutdownTime,omitempty"`
@@ -92,6 +95,8 @@ type ClaimInfo struct {
 // SandboxInfo summarizes a Sandbox resource.
 type SandboxInfo struct {
 	Name                string     `json:"name"`
+	UID                 string     `json:"uid,omitempty"`
+	Owner               string     `json:"owner,omitempty"`
 	TemplateName        string     `json:"templateName"`
 	ClaimName           string     `json:"claimName,omitempty"`
 	OperatingMode       string     `json:"operatingMode"`
@@ -113,6 +118,7 @@ type SandboxInfo struct {
 // CheckpointInfo summarizes a VolumeSnapshot resource.
 type CheckpointInfo struct {
 	Name              string    `json:"name"`
+	Owner             string    `json:"owner,omitempty"`
 	SourcePVC         string    `json:"sourcePvc"`
 	SandboxName       string    `json:"sandboxName,omitempty"`
 	SnapshotClassName string    `json:"snapshotClassName"`
@@ -125,6 +131,7 @@ type CheckpointInfo struct {
 type CreateSandboxOptions struct {
 	Name                string
 	TemplateName        string
+	Owner               string
 	WorkspaceVolumeName string
 	CheckpointName      string
 	ShutdownTime        *time.Time
@@ -150,7 +157,7 @@ type Client interface {
 	ListTemplates(ctx context.Context) ([]TemplateInfo, error)
 	GetTemplate(ctx context.Context, name string) (*TemplateInfo, error)
 	ListClaims(ctx context.Context) ([]ClaimInfo, error)
-	CreateClaim(ctx context.Context, name, warmPoolName string, shutdownTime *time.Time) error
+	CreateClaim(ctx context.Context, name, warmPoolName, owner string, shutdownTime *time.Time) error
 	DeleteClaim(ctx context.Context, name string) error
 	ListSandboxes(ctx context.Context) ([]SandboxInfo, error)
 	GetSandbox(ctx context.Context, name string) (*SandboxInfo, error)
@@ -158,7 +165,7 @@ type Client interface {
 	SetSandboxOperatingMode(ctx context.Context, name, mode string) error
 	DeleteSandbox(ctx context.Context, name string) error
 	ListCheckpoints(ctx context.Context) ([]CheckpointInfo, error)
-	CreateCheckpoint(ctx context.Context, name, pvcName, snapshotClass, sandboxName string) error
+	CreateCheckpoint(ctx context.Context, name, pvcName, snapshotClass, sandboxName, owner string) error
 	DeleteCheckpoint(ctx context.Context, name string) error
 	ResolvePodName(ctx context.Context, sandbox *SandboxInfo) (string, error)
 	GetPodLogs(ctx context.Context, podName, container string, tailLines int64) (string, error)
@@ -277,7 +284,7 @@ func (c *KubeClient) ListClaims(ctx context.Context) ([]ClaimInfo, error) {
 	return out, nil
 }
 
-func (c *KubeClient) CreateClaim(ctx context.Context, name, warmPoolName string, shutdownTime *time.Time) error {
+func (c *KubeClient) CreateClaim(ctx context.Context, name, warmPoolName, owner string, shutdownTime *time.Time) error {
 	spec := map[string]any{
 		"warmPoolRef": map[string]any{
 			"name": warmPoolName,
@@ -296,6 +303,7 @@ func (c *KubeClient) CreateClaim(ctx context.Context, name, warmPoolName string,
 			"metadata": map[string]any{
 				"name":      name,
 				"namespace": c.namespace,
+				"labels":    ownerLabels(owner),
 			},
 			"spec": spec,
 		},
@@ -394,6 +402,9 @@ func (c *KubeClient) CreateSandboxFromTemplate(ctx context.Context, opts CreateS
 		annotations["sandbox-control.nakatanakatana.app/forked-from"] = opts.CheckpointName
 	}
 
+	labels := ownerLabels(opts.Owner)
+	labels[LabelTemplate] = opts.TemplateName
+
 	obj := &unstructured.Unstructured{
 		Object: map[string]any{
 			"apiVersion": "agents.x-k8s.io/v1beta1",
@@ -402,9 +413,7 @@ func (c *KubeClient) CreateSandboxFromTemplate(ctx context.Context, opts CreateS
 				"name":        opts.Name,
 				"namespace":   c.namespace,
 				"annotations": annotations,
-				"labels": map[string]any{
-					LabelTemplate: opts.TemplateName,
-				},
+				"labels":      labels,
 			},
 			"spec": sandboxSpec,
 		},
@@ -459,8 +468,8 @@ func (c *KubeClient) ListCheckpoints(ctx context.Context) ([]CheckpointInfo, err
 	return out, nil
 }
 
-func (c *KubeClient) CreateCheckpoint(ctx context.Context, name, pvcName, snapshotClass, sandboxName string) error {
-	labels := map[string]any{}
+func (c *KubeClient) CreateCheckpoint(ctx context.Context, name, pvcName, snapshotClass, sandboxName, owner string) error {
+	labels := ownerLabels(owner)
 	if sandboxName != "" {
 		labels[LabelCheckpointSourceSandbox] = sandboxName
 	}
@@ -622,6 +631,7 @@ func parseClaim(item *unstructured.Unstructured) ClaimInfo {
 		Name:         item.GetName(),
 		WarmPoolName: warmPool,
 		SandboxName:  sandboxName,
+		Owner:        item.GetLabels()[LabelOwner],
 		Ready:        ready == "True",
 		Reason:       reason,
 		ShutdownTime: parseTimePtr(shutdownStr),
@@ -682,6 +692,8 @@ func parseSandbox(item *unstructured.Unstructured) SandboxInfo {
 
 	return SandboxInfo{
 		Name:                item.GetName(),
+		UID:                 string(item.GetUID()),
+		Owner:               item.GetLabels()[LabelOwner],
 		TemplateName:        tmplName,
 		OperatingMode:       opMode,
 		Phase:               phase,
@@ -711,6 +723,7 @@ func parseCheckpoint(item *unstructured.Unstructured) CheckpointInfo {
 	}
 	return CheckpointInfo{
 		Name:              item.GetName(),
+		Owner:             item.GetLabels()[LabelOwner],
 		SourcePVC:         pvcName,
 		SandboxName:       sandboxName,
 		SnapshotClassName: className,
@@ -745,6 +758,14 @@ func parseTimePtr(raw string) *time.Time {
 		return nil
 	}
 	return &t
+}
+
+func ownerLabels(identity string) map[string]any {
+	labels := map[string]any{}
+	if value := owner.LabelValue(identity); value != "" {
+		labels[LabelOwner] = value
+	}
+	return labels
 }
 
 func deepCopyMap(in map[string]any) map[string]any {

@@ -49,6 +49,33 @@ func TestParse_EnvOverrides(t *testing.T) {
 	assert.Equal(t, "http://egress-proxy-admin.proxy.svc:3129", cfg.EgressProxyAdminURL)
 }
 
+func TestParse_OwnerAndRouterScopedTokenSettings(t *testing.T) {
+	t.Setenv("SSH_OWNER", "alice@example.com")
+	t.Setenv("SANDBOX_ROUTER_SCOPED_TOKEN_PRIVATE_KEY_PATH", "/etc/sandbox-control/router-ed25519.pem")
+	t.Setenv("SANDBOX_ROUTER_SCOPED_TOKEN_KEY_ID", "control-2026")
+	t.Setenv("SANDBOX_ROUTER_SCOPED_TOKEN_TTL", "90s")
+	t.Setenv("DISABLE_POD_EXEC", "true")
+
+	cfg, err := Parse([]string{"--ssh-github-users=nakatanakatana"})
+	require.NoError(t, err)
+
+	assert.Equal(t, "alice@example.com", cfg.SSHOwner)
+	assert.Equal(t, "/etc/sandbox-control/router-ed25519.pem", cfg.RouterScopedTokenPrivateKeyPath)
+	assert.Equal(t, "control-2026", cfg.RouterScopedTokenKeyID)
+	assert.Equal(t, 90*time.Second, cfg.RouterScopedTokenTTL)
+	assert.True(t, cfg.DisablePodExec)
+}
+
+func TestParse_DerivesSSHOwnerFromSingleConfiguredUser(t *testing.T) {
+	cfg, err := Parse([]string{"--ssh-github-users=nakatanakatana"})
+	require.NoError(t, err)
+	assert.Equal(t, "nakatanakatana", cfg.SSHOwner)
+
+	cfg, err = Parse([]string{"--ssh-github-users=alice,bob"})
+	require.NoError(t, err)
+	assert.Empty(t, cfg.SSHOwner)
+}
+
 func TestParse_ValidationErrors(t *testing.T) {
 	tests := []struct {
 		name string
@@ -85,6 +112,14 @@ func TestParse_ValidationErrors(t *testing.T) {
 		{
 			name: "non-positive resume timeout",
 			args: []string{"--resume-timeout=0s", "--insecure-allow-any-ssh-key"},
+		},
+		{
+			name: "invalid router scoped-token key id",
+			args: []string{"--insecure-allow-any-ssh-key", "--router-scoped-token-key-id=bad key"},
+		},
+		{
+			name: "router scoped-token ttl too short",
+			args: []string{"--insecure-allow-any-ssh-key", "--router-scoped-token-ttl=500ms"},
 		},
 	}
 

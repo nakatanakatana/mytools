@@ -14,6 +14,7 @@ import (
 
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/proxy"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
 )
@@ -27,13 +28,14 @@ type ControlService interface {
 	Config() config.Config
 	Ping(ctx context.Context) error
 	Overview(ctx context.Context) (*service.DashboardData, error)
+	OverviewFor(ctx context.Context, requester string) (*service.DashboardData, error)
 	Create(ctx context.Context, req service.CreateRequest) (*service.CreateResult, error)
-	Suspend(ctx context.Context, name string) error
-	Resume(ctx context.Context, name string) error
-	Delete(ctx context.Context, name string) error
-	CreateCheckpoint(ctx context.Context, sandboxName, checkpointName string) (string, error)
-	DeleteCheckpoint(ctx context.Context, name string) error
-	GetLogs(ctx context.Context, sandboxName string, tailLines int64) (string, error)
+	Suspend(ctx context.Context, requester, name string) error
+	Resume(ctx context.Context, requester, name string) error
+	Delete(ctx context.Context, requester, name string) error
+	CreateCheckpoint(ctx context.Context, requester, sandboxName, checkpointName string) (string, error)
+	DeleteCheckpoint(ctx context.Context, requester, name string) error
+	GetLogs(ctx context.Context, requester, sandboxName string, tailLines int64) (string, error)
 }
 
 // GitHubAuthService abstracts GitHub App Device Flow and egress-proxy-admin status operations.
@@ -67,13 +69,14 @@ type dashboardView struct {
 }
 
 // NewServer creates the HTTP handler tree for sandbox-control.
-func NewServer(svc ControlService, ghAuth GitHubAuthService) (*Server, error) {
+func NewServer(svc ControlService, ghAuth GitHubAuthService, tokenMinter proxy.SandboxTokenMinter) (*Server, error) {
 	cfg := svc.Config()
 	previewHandler, err := proxy.NewPreviewHandler(
 		cfg.RouterURL,
 		cfg.Namespace,
 		cfg.AllowUnauthenticatedPreview,
 		svc,
+		tokenMinter,
 	)
 	if err != nil {
 		return nil, err
@@ -138,7 +141,11 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	data, err := s.svc.Overview(r.Context())
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	data, err := s.svc.OverviewFor(r.Context(), requester)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("failed to load overview: %v", err), http.StatusInternalServerError)
 		return
@@ -146,7 +153,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	cfg := s.svc.Config()
 	view := dashboardView{
 		Data:               data,
-		UserLogin:          r.Header.Get(proxy.HeaderTailscaleUserLogin),
+		UserLogin:          requester,
 		EphemeralTemplate:  cfg.EphemeralTemplate,
 		PersistentTemplate: cfg.PersistentTemplate,
 		OpenCodePort:       cfg.OpenCodePort,
@@ -172,7 +179,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOverviewJSON(w http.ResponseWriter, r *http.Request) {
-	data, err := s.svc.Overview(r.Context())
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	data, err := s.svc.OverviewFor(r.Context(), requester)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -248,6 +259,10 @@ func wantsJSON(r *http.Request) bool {
 }
 
 func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		redirectWithError(w, r, fmt.Sprintf("invalid form: %v", err))
 		return
@@ -264,6 +279,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.svc.Create(r.Context(), service.CreateRequest{
 		Name:       r.FormValue("name"),
+		Owner:      requester,
 		Template:   r.FormValue("template"),
 		TTL:        ttl,
 		Checkpoint: r.FormValue("checkpoint"),
@@ -276,47 +292,67 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSuspend(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
 	name := r.PathValue("name")
-	if err := s.svc.Suspend(r.Context(), name); err != nil {
-		redirectWithError(w, r, err.Error())
+	if err := s.svc.Suspend(r.Context(), requester, name); err != nil {
+		handleActionError(w, r, err)
 		return
 	}
 	redirectWithMessage(w, r, fmt.Sprintf("Suspended sandbox %q", name))
 }
 
 func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
 	name := r.PathValue("name")
-	if err := s.svc.Resume(r.Context(), name); err != nil {
-		redirectWithError(w, r, err.Error())
+	if err := s.svc.Resume(r.Context(), requester, name); err != nil {
+		handleActionError(w, r, err)
 		return
 	}
 	redirectWithMessage(w, r, fmt.Sprintf("Resuming sandbox %q", name))
 }
 
 func (s *Server) handleDeleteSandbox(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
 	name := r.PathValue("name")
-	if err := s.svc.Delete(r.Context(), name); err != nil {
-		redirectWithError(w, r, err.Error())
+	if err := s.svc.Delete(r.Context(), requester, name); err != nil {
+		handleActionError(w, r, err)
 		return
 	}
 	redirectWithMessage(w, r, fmt.Sprintf("Deleted %q", name))
 }
 
 func (s *Server) handleCreateCheckpoint(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
 	name := r.PathValue("name")
 	_ = r.ParseForm()
-	cpName, err := s.svc.CreateCheckpoint(r.Context(), name, r.FormValue("checkpoint"))
+	cpName, err := s.svc.CreateCheckpoint(r.Context(), requester, name, r.FormValue("checkpoint"))
 	if err != nil {
-		redirectWithError(w, r, err.Error())
+		handleActionError(w, r, err)
 		return
 	}
 	redirectWithMessage(w, r, fmt.Sprintf("Created checkpoint %q from %q", cpName, name))
 }
 
 func (s *Server) handleDeleteCheckpoint(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
 	name := r.PathValue("name")
-	if err := s.svc.DeleteCheckpoint(r.Context(), name); err != nil {
-		redirectWithError(w, r, err.Error())
+	if err := s.svc.DeleteCheckpoint(r.Context(), requester, name); err != nil {
+		handleActionError(w, r, err)
 		return
 	}
 	redirectWithMessage(w, r, fmt.Sprintf("Deleted checkpoint %q", name))
@@ -328,6 +364,10 @@ func (s *Server) handleClearPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
 	name := r.PathValue("name")
 	tail := int64(200)
 	if rawTail := r.URL.Query().Get("tail"); rawTail != "" {
@@ -335,9 +375,13 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 			tail = n
 		}
 	}
-	logs, err := s.svc.GetLogs(r.Context(), name, tail)
+	logs, err := s.svc.GetLogs(r.Context(), requester, name, tail)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to fetch logs: %v", err), http.StatusBadGateway)
+		status := http.StatusBadGateway
+		if owner.IsForbidden(err) {
+			status = http.StatusForbidden
+		}
+		http.Error(w, fmt.Sprintf("failed to fetch logs: %v", err), status)
 		return
 	}
 	if r.URL.Query().Get("format") == "text" {
@@ -352,6 +396,23 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		url.PathEscape(name), tail,
 		template.HTMLEscapeString(logs),
 	)
+}
+
+func requireOwner(w http.ResponseWriter, r *http.Request) (string, bool) {
+	requester := owner.FromRequest(r)
+	if requester == "" {
+		http.Error(w, "unauthorized: missing Tailscale-User-Login header", http.StatusUnauthorized)
+		return "", false
+	}
+	return requester, true
+}
+
+func handleActionError(w http.ResponseWriter, r *http.Request, err error) {
+	if owner.IsForbidden(err) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	redirectWithError(w, r, err.Error())
 }
 
 func redirectWithMessage(w http.ResponseWriter, r *http.Request, msg string) {

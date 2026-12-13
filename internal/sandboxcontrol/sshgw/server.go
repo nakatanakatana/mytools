@@ -28,14 +28,15 @@ import (
 type GatewayService interface {
 	Config() config.Config
 	Overview(ctx context.Context) (*service.DashboardData, error)
+	OverviewFor(ctx context.Context, requester string) (*service.DashboardData, error)
 	Create(ctx context.Context, req service.CreateRequest) (*service.CreateResult, error)
-	Suspend(ctx context.Context, name string) error
-	Resume(ctx context.Context, name string) error
-	EnsureRunningAndReady(ctx context.Context, name string) (*k8s.SandboxInfo, error)
-	CreateCheckpoint(ctx context.Context, sandboxName, checkpointName string) (string, error)
-	DeleteCheckpoint(ctx context.Context, name string) error
-	Delete(ctx context.Context, name string) error
-	Exec(ctx context.Context, sandboxName string, opts k8s.ExecOptions) error
+	Suspend(ctx context.Context, requester, name string) error
+	Resume(ctx context.Context, requester, name string) error
+	EnsureRunningAndReady(ctx context.Context, requester, name string) (*k8s.SandboxInfo, error)
+	CreateCheckpoint(ctx context.Context, requester, sandboxName, checkpointName string) (string, error)
+	DeleteCheckpoint(ctx context.Context, requester, name string) error
+	Delete(ctx context.Context, requester, name string) error
+	Exec(ctx context.Context, requester, sandboxName string, opts k8s.ExecOptions) error
 }
 
 // GitHubAuthService abstracts GitHub Device Flow and egress-proxy-admin operations for SSH commands.
@@ -112,14 +113,21 @@ func (s *Server) routeMiddleware(next ssh.Handler) ssh.Handler {
 		cmd := sess.Command()
 		user := sess.User()
 
+		requester := strings.TrimSpace(s.svc.Config().SSHOwner)
+		if requester == "" {
+			_, _ = fmt.Fprintln(sess.Stderr(), "sandbox-control: ssh-owner is not configured; refusing owner-scoped access")
+			_ = sess.Exit(1)
+			return
+		}
+
 		if isManagementSession(user, cmd) {
-			code := s.runManagementCommand(sess.Context(), cmd, sess)
+			code := s.runManagementCommand(sess.Context(), requester, cmd, sess)
 			_ = sess.Exit(code)
 			return
 		}
 
 		// Direct shell attach: ssh <sandbox>@sandbox-ctl [optional command...]
-		code := s.runDirectExec(sess, user, cmd)
+		code := s.runDirectExec(sess, requester, user, cmd)
 		_ = sess.Exit(code)
 		_ = next
 	}
@@ -132,7 +140,7 @@ func isManagementSession(user string, cmd []string) bool {
 	return slices.Contains(managementUsers, user)
 }
 
-func (s *Server) runManagementCommand(ctx context.Context, args []string, out io.Writer) int {
+func (s *Server) runManagementCommand(ctx context.Context, requester string, args []string, out io.Writer) int {
 	if len(args) == 0 {
 		printHelp(out)
 		return 0
@@ -145,17 +153,17 @@ func (s *Server) runManagementCommand(ctx context.Context, args []string, out io
 		printHelp(out)
 		return 0
 	case "ls", "list":
-		return s.cmdList(ctx, out)
+		return s.cmdList(ctx, requester, out)
 	case "new", "create":
-		return s.cmdNew(ctx, rest, out)
+		return s.cmdNew(ctx, requester, rest, out)
 	case "checkpoint", "cp":
-		return s.cmdCheckpoint(ctx, rest, out)
+		return s.cmdCheckpoint(ctx, requester, rest, out)
 	case "suspend":
-		return s.cmdSuspend(ctx, rest, out)
+		return s.cmdSuspend(ctx, requester, rest, out)
 	case "resume":
-		return s.cmdResume(ctx, rest, out)
+		return s.cmdResume(ctx, requester, rest, out)
 	case "rm", "delete":
-		return s.cmdRemove(ctx, rest, out)
+		return s.cmdRemove(ctx, requester, rest, out)
 	case "github":
 		return s.cmdGitHub(ctx, rest, out)
 	default:
@@ -165,8 +173,8 @@ func (s *Server) runManagementCommand(ctx context.Context, args []string, out io
 	}
 }
 
-func (s *Server) cmdList(ctx context.Context, out io.Writer) int {
-	data, err := s.svc.Overview(ctx)
+func (s *Server) cmdList(ctx context.Context, requester string, out io.Writer) int {
+	data, err := s.svc.OverviewFor(ctx, requester)
 	if err != nil {
 		_, _ = fmt.Fprintf(out, "error: %v\n", err)
 		return 1
@@ -194,7 +202,7 @@ func (s *Server) cmdList(ctx context.Context, out io.Writer) int {
 	return 0
 }
 
-func (s *Server) cmdNew(ctx context.Context, args []string, out io.Writer) int {
+func (s *Server) cmdNew(ctx context.Context, requester string, args []string, out io.Writer) int {
 	cfg := s.svc.Config()
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -222,6 +230,7 @@ func (s *Server) cmdNew(ctx context.Context, args []string, out io.Writer) int {
 
 	res, err := s.svc.Create(ctx, service.CreateRequest{
 		Name:       name,
+		Owner:      requester,
 		Template:   *tmpl,
 		TTL:        ttl,
 		Checkpoint: *fromCP,
@@ -234,7 +243,7 @@ func (s *Server) cmdNew(ctx context.Context, args []string, out io.Writer) int {
 	return 0
 }
 
-func (s *Server) cmdCheckpoint(ctx context.Context, args []string, out io.Writer) int {
+func (s *Server) cmdCheckpoint(ctx context.Context, requester string, args []string, out io.Writer) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprintln(out, "usage: checkpoint <sandbox> [checkpoint-name] | checkpoint rm <name>")
 		return 2
@@ -244,7 +253,7 @@ func (s *Server) cmdCheckpoint(ctx context.Context, args []string, out io.Writer
 			_, _ = fmt.Fprintln(out, "usage: checkpoint rm <name>")
 			return 2
 		}
-		if err := s.svc.DeleteCheckpoint(ctx, args[1]); err != nil {
+		if err := s.svc.DeleteCheckpoint(ctx, requester, args[1]); err != nil {
 			_, _ = fmt.Fprintf(out, "error: %v\n", err)
 			return 1
 		}
@@ -255,7 +264,7 @@ func (s *Server) cmdCheckpoint(ctx context.Context, args []string, out io.Writer
 	if len(args) > 1 {
 		cpName = args[1]
 	}
-	created, err := s.svc.CreateCheckpoint(ctx, args[0], cpName)
+	created, err := s.svc.CreateCheckpoint(ctx, requester, args[0], cpName)
 	if err != nil {
 		_, _ = fmt.Fprintf(out, "error: %v\n", err)
 		return 1
@@ -264,12 +273,12 @@ func (s *Server) cmdCheckpoint(ctx context.Context, args []string, out io.Writer
 	return 0
 }
 
-func (s *Server) cmdSuspend(ctx context.Context, args []string, out io.Writer) int {
+func (s *Server) cmdSuspend(ctx context.Context, requester string, args []string, out io.Writer) int {
 	if len(args) < 1 {
 		_, _ = fmt.Fprintln(out, "usage: suspend <sandbox>")
 		return 2
 	}
-	if err := s.svc.Suspend(ctx, args[0]); err != nil {
+	if err := s.svc.Suspend(ctx, requester, args[0]); err != nil {
 		_, _ = fmt.Fprintf(out, "error: %v\n", err)
 		return 1
 	}
@@ -277,7 +286,7 @@ func (s *Server) cmdSuspend(ctx context.Context, args []string, out io.Writer) i
 	return 0
 }
 
-func (s *Server) cmdResume(ctx context.Context, args []string, out io.Writer) int {
+func (s *Server) cmdResume(ctx context.Context, requester string, args []string, out io.Writer) int {
 	fs := flag.NewFlagSet("resume", flag.ContinueOnError)
 	fs.SetOutput(out)
 	wait := fs.Bool("wait", false, "wait until sandbox reports Ready")
@@ -290,14 +299,14 @@ func (s *Server) cmdResume(ctx context.Context, args []string, out io.Writer) in
 	}
 	name := fs.Arg(0)
 	if *wait {
-		if _, err := s.svc.EnsureRunningAndReady(ctx, name); err != nil {
+		if _, err := s.svc.EnsureRunningAndReady(ctx, requester, name); err != nil {
 			_, _ = fmt.Fprintf(out, "error: %v\n", err)
 			return 1
 		}
 		_, _ = fmt.Fprintf(out, "resumed and ready: %s\n", name)
 		return 0
 	}
-	if err := s.svc.Resume(ctx, name); err != nil {
+	if err := s.svc.Resume(ctx, requester, name); err != nil {
 		_, _ = fmt.Fprintf(out, "error: %v\n", err)
 		return 1
 	}
@@ -305,12 +314,12 @@ func (s *Server) cmdResume(ctx context.Context, args []string, out io.Writer) in
 	return 0
 }
 
-func (s *Server) cmdRemove(ctx context.Context, args []string, out io.Writer) int {
+func (s *Server) cmdRemove(ctx context.Context, requester string, args []string, out io.Writer) int {
 	if len(args) < 1 {
 		_, _ = fmt.Fprintln(out, "usage: rm <sandbox>")
 		return 2
 	}
-	if err := s.svc.Delete(ctx, args[0]); err != nil {
+	if err := s.svc.Delete(ctx, requester, args[0]); err != nil {
 		_, _ = fmt.Fprintf(out, "error: %v\n", err)
 		return 1
 	}
@@ -385,7 +394,7 @@ func (s *Server) cmdGitHub(ctx context.Context, args []string, out io.Writer) in
 	}
 }
 
-func (s *Server) runDirectExec(sess ssh.Session, sandboxName string, cmd []string) int {
+func (s *Server) runDirectExec(sess ssh.Session, requester, sandboxName string, cmd []string) int {
 	ptyReq, winCh, isPty := sess.Pty()
 	var sizeQueue remotecommand.TerminalSizeQueue
 	if isPty {
@@ -393,7 +402,7 @@ func (s *Server) runDirectExec(sess ssh.Session, sandboxName string, cmd []strin
 		sizeQueue = q
 	}
 
-	err := s.svc.Exec(sess.Context(), sandboxName, k8s.ExecOptions{
+	err := s.svc.Exec(sess.Context(), requester, sandboxName, k8s.ExecOptions{
 		Command:      cmd,
 		TTY:          isPty,
 		Stdin:        sess,
