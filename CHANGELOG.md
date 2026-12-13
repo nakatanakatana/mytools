@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.18.7](https://github.com/nakatanakatana/mytools/compare/v0.18.6...v0.18.7) - 2026-12-13
+
+### Maintenance & Others
+- feat(agent-sandbox): filter mcp.json by active grants and auto-reload pi on sync by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/507
+
 ## [v0.18.6](https://github.com/nakatanakatana/mytools/compare/v0.18.5...v0.18.6) - 2026-12-13
 
 ### Maintenance & Others
