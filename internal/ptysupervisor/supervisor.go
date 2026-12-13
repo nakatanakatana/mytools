@@ -69,6 +69,8 @@ type Supervisor struct {
 
 	mu             sync.Mutex
 	profile        ProfileConfig
+	enabledMCP     []string
+	pendingReload  bool
 	ptmx           *os.File
 	cmd            *exec.Cmd
 	osc7577Token   string
@@ -297,7 +299,16 @@ func (s *Supervisor) handleOSC(code int, body string) {
 			s.msg = ev.Msg
 		}
 		s.stateUpdatedAt = now
+		shouldReload := s.pendingReload && s.state != StateWorking
+		var reloadCmd *exec.Cmd
+		if shouldReload {
+			s.pendingReload = false
+			reloadCmd = s.cmd
+		}
 		s.mu.Unlock()
+		if shouldReload {
+			terminateProcessGroup(reloadCmd)
+		}
 	case 7577:
 		s.mu.Lock()
 		token := s.osc7577Token
@@ -454,11 +465,63 @@ func (s *Supervisor) ApplyProfile(cfg ProfileConfig, restart bool) error {
 		return err
 	}
 	if restart && cmd != nil && cmd.Process != nil {
-		pid := cmd.Process.Pid
-		_ = syscall.Kill(-pid, syscall.SIGTERM)
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		terminateProcessGroup(cmd)
 	}
 	return nil
+}
+
+// SyncMCP updates the granted MCP server list in ~/.pi/agent/mcp.json and
+// softly reloads the supervised process when idle (or defers reload until
+// OSC 7501 leaves the working state).
+func (s *Supervisor) SyncMCP(enabled []string) (reloaded bool, deferred bool, err error) {
+	cleaned := make([]string, 0, len(enabled))
+	seen := make(map[string]struct{}, len(enabled))
+	for _, raw := range enabled {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if err := validateIdentifier("mcp", name); err != nil {
+			return false, false, err
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		cleaned = append(cleaned, name)
+	}
+
+	s.mu.Lock()
+	s.enabledMCP = cleaned
+	isWorking := s.state == StateWorking
+	cmd := s.cmd
+	if isWorking {
+		s.pendingReload = true
+	} else {
+		s.pendingReload = false
+	}
+	s.mu.Unlock()
+
+	if err := s.syncAgentConfig(); err != nil {
+		return false, false, err
+	}
+	if isWorking {
+		return false, true, nil
+	}
+	if cmd != nil && cmd.Process != nil {
+		terminateProcessGroup(cmd)
+		return true, false, nil
+	}
+	return false, false, nil
+}
+
+func terminateProcessGroup(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	pid := cmd.Process.Pid
+	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	_ = cmd.Process.Signal(syscall.SIGTERM)
 }
 
 func (s *Supervisor) syncAgentConfig() error {
@@ -469,7 +532,7 @@ func (s *Supervisor) syncAgentConfig() error {
 	if err := os.MkdirAll(agentDir, 0o755); err != nil {
 		return err
 	}
-	for _, name := range []string{"models.json", "mcp.json", "settings.json"} {
+	for _, name := range []string{"models.json", "settings.json"} {
 		src := filepath.Join(s.configDir, name)
 		data, err := os.ReadFile(src)
 		if errors.Is(err, os.ErrNotExist) {
@@ -489,7 +552,16 @@ func (s *Supervisor) syncAgentConfig() error {
 
 	s.mu.Lock()
 	prof := s.profile
+	enabledMCP := append([]string(nil), s.enabledMCP...)
 	s.mu.Unlock()
+
+	if mcpData, err := filterMCPConfig(filepath.Join(s.configDir, "mcp.json"), enabledMCP); err != nil {
+		return err
+	} else if len(mcpData) > 0 {
+		if err := os.WriteFile(filepath.Join(agentDir, "mcp.json"), mcpData, 0o600); err != nil {
+			return err
+		}
+	}
 
 	var sections []string
 	if baseRaw, err := os.ReadFile(filepath.Join(s.configDir, "AGENTS.md")); err == nil {

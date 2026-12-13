@@ -152,6 +152,7 @@ func (f *fakeService) DeleteGrant(_ context.Context, requester, sandboxName, pro
 	f.deletedGrant = providerName
 	return f.grantErr
 }
+func (f *fakeService) SyncSandboxMCP(context.Context, string) {}
 
 func withOwner(req *http.Request) *http.Request {
 	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")

@@ -33,6 +33,11 @@ type ProfileApplier interface {
 	ApplyProfile(ctx context.Context, sandboxName, sandboxUID string, cfg ptysupervisor.ProfileConfig) error
 }
 
+// MCPSyncer pushes granted MCP server lists to a running sandbox's pty-supervisor.
+type MCPSyncer interface {
+	SyncMCP(ctx context.Context, sandboxName, sandboxUID string, enabledMCP []string) error
+}
+
 // CreateRequest specifies parameters to create or fork a sandbox.
 type CreateRequest struct {
 	Name            string
@@ -66,6 +71,7 @@ type Service struct {
 	client         k8s.Client
 	broker         GrantBroker
 	profileApplier ProfileApplier
+	mcpSyncer      MCPSyncer
 	logger         *slog.Logger
 	now          func() time.Time
 	pollInterval time.Duration
@@ -97,6 +103,11 @@ func (s *Service) SetLogger(logger *slog.Logger) {
 // SetProfileApplier configures runtime profile application for warm-pool sandboxes.
 func (s *Service) SetProfileApplier(applier ProfileApplier) {
 	s.profileApplier = applier
+}
+
+// SetMCPSyncer configures runtime MCP config sync and reload after grant changes.
+func (s *Service) SetMCPSyncer(syncer MCPSyncer) {
+	s.mcpSyncer = syncer
 }
 
 // Config returns the active configuration.
@@ -231,7 +242,12 @@ func (s *Service) PutGrant(ctx context.Context, requester, sandboxName, provider
 		return nil, errors.New("credential-broker is not configured")
 	}
 	req.Owner = owner.LabelValue(requester)
-	return s.broker.PutGrant(ctx, sb.Name, provider, req)
+	grant, err := s.broker.PutGrant(ctx, sb.Name, provider, req)
+	if err != nil {
+		return nil, err
+	}
+	s.SyncSandboxMCP(ctx, sb.Name)
+	return grant, nil
 }
 
 // DeleteGrant revokes one credential grant for an owned sandbox.
@@ -246,7 +262,39 @@ func (s *Service) DeleteGrant(ctx context.Context, requester, sandboxName, provi
 	if s.broker == nil {
 		return errors.New("credential-broker is not configured")
 	}
-	return s.broker.DeleteGrant(ctx, sb.Name, provider)
+	if err := s.broker.DeleteGrant(ctx, sb.Name, provider); err != nil {
+		return err
+	}
+	s.SyncSandboxMCP(ctx, sb.Name)
+	return nil
+}
+
+// SyncSandboxMCP is best-effort: reads the sandbox's active grants from credential-broker
+// and pushes them to pty-supervisor so ~/.pi/agent/mcp.json and pi reload automatically.
+func (s *Service) SyncSandboxMCP(ctx context.Context, sandboxName string) {
+	if s.mcpSyncer == nil || s.broker == nil || sandboxName == "" {
+		return
+	}
+	syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	grants, err := s.broker.ListGrants(syncCtx, sandboxName)
+	if err != nil {
+		s.logger.Warn("mcp sync: list grants failed", "sandbox", sandboxName, "error", err)
+		return
+	}
+	sb, err := s.client.GetSandbox(syncCtx, sandboxName)
+	if err != nil || sb == nil || !sb.Ready || sb.Suspended {
+		return
+	}
+	enabled := make([]string, 0, len(grants))
+	for _, g := range grants {
+		if g.Provider != "" {
+			enabled = append(enabled, g.Provider)
+		}
+	}
+	if err := s.mcpSyncer.SyncMCP(syncCtx, sb.Name, sb.UID, enabled); err != nil {
+		s.logger.Warn("mcp sync: push to pty-supervisor failed", "sandbox", sb.Name, "error", err)
+	}
 }
 
 func validCredentialProvider(provider string) bool {

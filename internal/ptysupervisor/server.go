@@ -46,6 +46,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /status", s.handleStatus)
 	s.mux.HandleFunc("GET /profile", s.handleGetProfile)
 	s.mux.HandleFunc("POST /profile", s.handlePostProfile)
+	s.mux.HandleFunc("POST /mcp/sync", s.handleMCPSync)
 	s.mux.HandleFunc("GET /ws/pty", s.handleWSPty)
 	if s.staticDir != "" {
 		if info, err := os.Stat(s.staticDir); err == nil && info.IsDir() {
@@ -100,6 +101,25 @@ func (s *Server) handlePostProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(s.sup.ProfileCatalog())
+}
+
+func (s *Server) handleMCPSync(w http.ResponseWriter, r *http.Request) {
+	var req MCPSyncRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		http.Error(w, "invalid mcp sync JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	reloaded, deferred, err := s.sup.SyncMCP(req.EnabledMCP)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"reloaded":    reloaded,
+		"deferred":    deferred,
+		"enabled_mcp": req.EnabledMCP,
+	})
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {

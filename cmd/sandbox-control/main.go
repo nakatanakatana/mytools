@@ -82,6 +82,7 @@ func run(args []string, logger *slog.Logger) error {
 
 	statusCli := statusclient.New(cfg.RouterURL, cfg.Namespace, cfg.OpenCodePort, tokenMinter, nil)
 	svc.SetProfileApplier(statusCli)
+	svc.SetMCPSyncer(statusCli)
 
 	webHandler, err := web.NewServer(svc, ghAuth, tokenMinter)
 	if err != nil {

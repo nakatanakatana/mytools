@@ -1,6 +1,7 @@
 package ptysupervisor
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -222,6 +223,48 @@ func syncSkills(configDir, agentDir string, selected []string) error {
 		}
 	}
 	return nil
+}
+
+// MCPSyncRequest updates the set of granted MCP servers written to ~/.pi/agent/mcp.json.
+type MCPSyncRequest struct {
+	EnabledMCP []string `json:"enabled_mcp"`
+}
+
+// filterMCPConfig reads the catalog mcp.json from srcPath and emits a JSON document
+// containing only servers listed in enabled. When enabled is empty, {"mcpServers":{}}
+// is returned so ungranted MCP servers do not emit 403 startup warnings.
+func filterMCPConfig(srcPath string, enabled []string) ([]byte, error) {
+	raw, err := os.ReadFile(srcPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("parse catalog mcp.json: %w", err)
+	}
+	allow := make(map[string]struct{}, len(enabled))
+	for _, name := range enabled {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			allow[trimmed] = struct{}{}
+		}
+	}
+	filtered := map[string]any{}
+	if servers, ok := doc["mcpServers"].(map[string]any); ok {
+		for name, cfg := range servers {
+			if _, permitted := allow[name]; permitted {
+				filtered[name] = cfg
+			}
+		}
+	}
+	doc["mcpServers"] = filtered
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
 }
 
 func copyDir(src, dst string) error {
