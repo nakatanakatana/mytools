@@ -109,6 +109,9 @@ docker build --target litestream-controller -t litestream-controller .
 
 # For sandbox-control only
 docker build --target sandbox-control -t sandbox-control .
+
+# For credential-broker only
+docker build --target credential-broker -t credential-broker .
 ```
 
 ### Build All Tools Image

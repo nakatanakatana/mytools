@@ -107,6 +107,9 @@ jobs:
           - name: sandbox-control
             context: .
             target: sandbox-control
+          - name: credential-broker
+            context: .
+            target: credential-broker
     runs-on: ${{ matrix.platform.runner }}
     steps:
       - name: Prepare
@@ -170,6 +173,7 @@ jobs:
           - ff
           - litestream-controller
           - sandbox-control
+          - credential-broker
     runs-on: ubuntu-latest
     steps:
       - name: Download digests

@@ -66,6 +66,12 @@ COPY --from=builder-from /app/output/sandbox-control /app/
 USER 1000:1000
 ENTRYPOINT ["/app/sandbox-control"]
 
+# credential-broker image
+FROM base AS credential-broker
+COPY --from=builder-from /app/output/credential-broker /app/
+USER 1000:1000
+ENTRYPOINT ["/app/credential-broker"]
+
 # all apps image
 FROM base AS mytools
 COPY --from=builder-from /app/output /app
