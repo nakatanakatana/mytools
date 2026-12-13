@@ -113,3 +113,45 @@ func (c *Client) ApplyProfile(ctx context.Context, sandboxName, sandboxUID strin
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return nil
 }
+
+// SyncMCP pushes the list of granted MCP servers to pty-supervisor via sandbox-router
+// so ~/.pi/agent/mcp.json is updated and pi reloads cleanly without manual /mcp reconnect.
+func (c *Client) SyncMCP(ctx context.Context, sandboxName, sandboxUID string, enabledMCP []string) error {
+	if enabledMCP == nil {
+		enabledMCP = []string{}
+	}
+	payload, err := json.Marshal(ptysupervisor.MCPSyncRequest{EnabledMCP: enabledMCP})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.routerURL+"/mcp/sync", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Sandbox-ID", sandboxName)
+	req.Header.Set("X-Sandbox-Namespace", c.namespace)
+	req.Header.Set("X-Sandbox-Port", strconv.Itoa(c.port))
+	if sandboxUID != "" {
+		req.Header.Set("X-Sandbox-UID", sandboxUID)
+	}
+	if c.minter != nil {
+		tok, err := c.minter.MintScopedToken(c.namespace, sandboxName, sandboxUID, c.port, http.MethodPost, "/mcp/sync")
+		if err != nil {
+			return fmt.Errorf("mint mcp sync token: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("mcp sync endpoint returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return nil
+}

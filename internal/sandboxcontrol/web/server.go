@@ -44,6 +44,7 @@ type ControlService interface {
 	ListGrants(ctx context.Context, requester, sandboxName string) ([]brokerclient.Grant, error)
 	PutGrant(ctx context.Context, requester, sandboxName, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error)
 	DeleteGrant(ctx context.Context, requester, sandboxName, provider string) error
+	SyncSandboxMCP(ctx context.Context, sandboxName string)
 }
 
 // GitHubAuthService abstracts GitHub App Device Flow and credential-broker GitHub grant operations.
@@ -355,6 +356,7 @@ func (s *Server) handleSlackCallback(w http.ResponseWriter, r *http.Request) {
 		redirectWithError(w, r, fmt.Sprintf("Slack authorization failed: %v", err))
 		return
 	}
+	s.svc.SyncSandboxMCP(r.Context(), sandboxID)
 	redirectWithMessage(w, r, fmt.Sprintf("Slack MCP authorized for %s", sandboxID))
 }
 
@@ -500,7 +502,7 @@ func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
 		redirectWithError(w, r, err.Error())
 		return
 	}
-	flow, _, err := s.ghAuth.StartDeviceFlow(r.Context(), sandboxID, requester)
+	flow, done, err := s.ghAuth.StartDeviceFlow(r.Context(), sandboxID, requester)
 	if err != nil {
 		if wantsJSON(r) {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -508,6 +510,17 @@ func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		redirectWithError(w, r, err.Error())
 		return
+	}
+	if done != nil {
+		go func(sb string, ch <-chan githubauth.FlowStatus) {
+			res, ok := <-ch
+			if !ok || res.State != githubauth.FlowStateCompleted {
+				return
+			}
+			syncCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			s.svc.SyncSandboxMCP(syncCtx, sb)
+		}(sandboxID, done)
 	}
 	if wantsJSON(r) {
 		w.Header().Set("Content-Type", "application/json")
@@ -556,6 +569,7 @@ func (s *Server) handleGitHubLogout(w http.ResponseWriter, r *http.Request) {
 		redirectWithError(w, r, err.Error())
 		return
 	}
+	s.svc.SyncSandboxMCP(r.Context(), sandboxID)
 	if wantsJSON(r) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)

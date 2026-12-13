@@ -233,3 +233,74 @@ func TestSupervisorProfileCompositionAndSkills(t *testing.T) {
 	_, err = os.Stat(filepath.Join(homeDir, ".pi", "agent", "skills", "k8s-debug"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func TestSupervisorMCPSyncFilteringAndDeferredReload(t *testing.T) {
+	cfgDir := t.TempDir()
+	homeDir := t.TempDir()
+
+	mcpTemplate := `{
+  "mcpServers": {
+    "github": {"url": "http://agentgateway:8080/mcp/github"},
+    "grafana": {"url": "http://agentgateway:8080/mcp/grafana"},
+    "slack": {"url": "http://agentgateway:8080/mcp/slack"}
+  }
+}`
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "mcp.json"), []byte(mcpTemplate), 0o600))
+
+	sup, err := New(Options{
+		Command:     []string{"sh", "-c", "printf 'READY\\n'; cat"},
+		AllowedBins: []string{"sh"},
+		WorkDir:     t.TempDir(),
+		ConfigDir:   cfgDir,
+		HomeDir:     homeDir,
+	})
+	require.NoError(t, err)
+	require.NoError(t, sup.syncAgentConfig())
+
+	readMCPKeys := func() []string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(homeDir, ".pi", "agent", "mcp.json"))
+		require.NoError(t, err)
+		var parsed struct {
+			MCPServers map[string]json.RawMessage `json:"mcpServers"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &parsed))
+		keys := make([]string, 0, len(parsed.MCPServers))
+		for k := range parsed.MCPServers {
+			keys = append(keys, k)
+		}
+		return keys
+	}
+
+	// Initially no MCP servers are enabled.
+	assert.Empty(t, readMCPKeys())
+
+	// Enable grafana while idle (no running cmd yet -> config written, no reload needed).
+	reloaded, deferred, err := sup.SyncMCP([]string{"grafana"})
+	require.NoError(t, err)
+	assert.False(t, reloaded)
+	assert.False(t, deferred)
+	assert.ElementsMatch(t, []string{"grafana"}, readMCPKeys())
+
+	// While working -> mcp.json updated, reload deferred until done.
+	sup.handleOSC(7501, "state=working:app=pi")
+	reloaded, deferred, err = sup.SyncMCP([]string{"grafana", "slack"})
+	require.NoError(t, err)
+	assert.False(t, reloaded)
+	assert.True(t, deferred)
+	assert.ElementsMatch(t, []string{"grafana", "slack"}, readMCPKeys())
+
+	// Leaving working state clears pendingReload.
+	sup.handleOSC(7501, "state=done:app=pi")
+	sup.mu.Lock()
+	pending := sup.pendingReload
+	sup.mu.Unlock()
+	assert.False(t, pending)
+
+	// Revoking all grants leaves mcpServers empty.
+	reloaded, deferred, err = sup.SyncMCP(nil)
+	require.NoError(t, err)
+	assert.False(t, reloaded)
+	assert.False(t, deferred)
+	assert.Empty(t, readMCPKeys())
+}
