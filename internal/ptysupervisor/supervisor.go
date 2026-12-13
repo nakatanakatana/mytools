@@ -39,6 +39,7 @@ type Options struct {
 	AllowedBins    []string
 	WorkDir        string
 	ConfigDir      string
+	RuntimeDir     string
 	HomeDir        string
 	ResumePath     string
 	IdleThreshold  time.Duration
@@ -58,6 +59,7 @@ type Supervisor struct {
 	allowedBins   []string
 	workDir       string
 	configDir     string
+	runtimeDir    string
 	homeDir       string
 	resumeStore   *ResumeStore
 	idleThreshold time.Duration
@@ -66,6 +68,7 @@ type Supervisor struct {
 	now           func() time.Time
 
 	mu             sync.Mutex
+	profile        ProfileConfig
 	ptmx           *os.File
 	cmd            *exec.Cmd
 	osc7577Token   string
@@ -113,17 +116,24 @@ func New(opts Options) (*Supervisor, error) {
 	st, err := rs.Load()
 	hasResume := err == nil && st != nil
 
+	if opts.RuntimeDir == "" {
+		opts.RuntimeDir = "/etc/pi-runtime"
+	}
+	initProfile := loadRuntimeProfile(opts.RuntimeDir)
+
 	return &Supervisor{
 		defaultArgv:    append([]string(nil), opts.Command...),
 		allowedBins:    append([]string(nil), opts.AllowedBins...),
 		workDir:        opts.WorkDir,
 		configDir:      opts.ConfigDir,
+		runtimeDir:     opts.RuntimeDir,
 		homeDir:        opts.HomeDir,
 		resumeStore:    rs,
 		idleThreshold:  opts.IdleThreshold,
 		ring:           NewRingBuffer(opts.ScrollbackSize),
 		logger:         opts.Logger,
 		now:            opts.Now,
+		profile:        initProfile,
 		state:          StateIdle,
 		stateUpdatedAt: now,
 		hasResume:      hasResume,
@@ -402,6 +412,55 @@ func (s *Supervisor) Status() StatusSnapshot {
 	}
 }
 
+// ProfileCatalog returns the active profile along with available presets and skills.
+func (s *Supervisor) ProfileCatalog() ProfileCatalog {
+	s.mu.Lock()
+	active := s.profile
+	s.mu.Unlock()
+	return ProfileCatalog{
+		Active:           active,
+		AvailablePresets: listAvailablePresets(s.configDir),
+		AvailableSkills:  listAvailableSkills(s.configDir),
+	}
+}
+
+// ApplyProfile updates the active AGENTS.md/skills profile, re-syncs ~/.pi/agent/,
+// and optionally restarts the supervised child process so the new profile takes effect.
+func (s *Supervisor) ApplyProfile(cfg ProfileConfig, restart bool) error {
+	cfg.Preset = strings.TrimSpace(cfg.Preset)
+	cfg.ExtraAgentsMD = strings.TrimSpace(cfg.ExtraAgentsMD)
+	if cfg.Preset != "" && cfg.Preset != "default" {
+		if _, err := readPresetAgentsMD(s.configDir, cfg.Preset); err != nil {
+			return err
+		}
+	}
+	cleanedSkills := make([]string, 0, len(cfg.Skills))
+	for _, raw := range cfg.Skills {
+		if name := strings.TrimSpace(raw); name != "" {
+			if err := validateIdentifier("skill", name); err != nil {
+				return err
+			}
+			cleanedSkills = append(cleanedSkills, name)
+		}
+	}
+	cfg.Skills = cleanedSkills
+
+	s.mu.Lock()
+	s.profile = cfg
+	cmd := s.cmd
+	s.mu.Unlock()
+
+	if err := s.syncAgentConfig(); err != nil {
+		return err
+	}
+	if restart && cmd != nil && cmd.Process != nil {
+		pid := cmd.Process.Pid
+		_ = syscall.Kill(-pid, syscall.SIGTERM)
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+	}
+	return nil
+}
+
 func (s *Supervisor) syncAgentConfig() error {
 	if s.configDir == "" || s.homeDir == "" {
 		return nil
@@ -426,6 +485,36 @@ func (s *Supervisor) syncAgentConfig() error {
 		if err := os.WriteFile(dst, data, 0o600); err != nil {
 			return err
 		}
+	}
+
+	s.mu.Lock()
+	prof := s.profile
+	s.mu.Unlock()
+
+	var sections []string
+	if baseRaw, err := os.ReadFile(filepath.Join(s.configDir, "AGENTS.md")); err == nil {
+		if trimmed := strings.TrimSpace(string(baseRaw)); trimmed != "" {
+			sections = append(sections, trimmed)
+		}
+	}
+	if presetMD, err := readPresetAgentsMD(s.configDir, prof.Preset); err != nil {
+		s.logger.Warn("failed to load AGENTS.md preset", "preset", prof.Preset, "error", err)
+	} else if presetMD != "" {
+		sections = append(sections, presetMD)
+	}
+	if prof.ExtraAgentsMD != "" {
+		sections = append(sections, prof.ExtraAgentsMD)
+	}
+	agentsDst := filepath.Join(agentDir, "AGENTS.md")
+	if len(sections) > 0 {
+		combined := strings.Join(sections, "\n\n---\n\n") + "\n"
+		if err := os.WriteFile(agentsDst, []byte(combined), 0o600); err != nil {
+			return err
+		}
+	}
+
+	if err := syncSkills(s.configDir, agentDir, prof.Skills); err != nil {
+		return err
 	}
 	return nil
 }

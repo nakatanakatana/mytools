@@ -21,9 +21,10 @@ import (
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/proxy"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
+	"github.com/nakatanakatana/mytools/internal/webpush"
 )
 
-//go:embed templates/index.html
+//go:embed templates/index.html templates/sw.js templates/manifest.json
 var templateFS embed.FS
 
 // ControlService is the subset of service.Service needed by the HTTP layer.
@@ -58,11 +59,19 @@ type StatusFetcher interface {
 	GetStatus(ctx context.Context, sandboxName, sandboxUID string) (*ptysupervisor.StatusSnapshot, error)
 }
 
+// PushService manages Web Push VAPID keys and per-owner subscriptions.
+type PushService interface {
+	PublicKey() string
+	Subscribe(userOwner string, sub webpush.Subscription) error
+	Unsubscribe(userOwner, endpoint string) error
+}
+
 // Server serves the Web UI, health probes, JSON API, and preview reverse proxy.
 type Server struct {
 	svc           ControlService
 	ghAuth        GitHubAuthService
 	statusFetcher StatusFetcher
+	pushSvc       PushService
 	preview       *proxy.PreviewHandler
 	tmpl          *template.Template
 	mux           *http.ServeMux
@@ -73,10 +82,16 @@ func (s *Server) SetStatusFetcher(f StatusFetcher) {
 	s.statusFetcher = f
 }
 
+// SetPushService configures optional Web Push subscription endpoints.
+func (s *Server) SetPushService(p PushService) {
+	s.pushSvc = p
+}
+
 type dashboardView struct {
 	Data               *service.DashboardData
 	AgentStatuses      map[string]*ptysupervisor.StatusSnapshot
 	SandboxGrants      map[string][]brokerclient.Grant
+	PushEnabled        bool
 	GitHubAuth         *githubauth.StatusSnapshot
 	GitHubTokenExpires string
 	ActivePreview      string
@@ -120,9 +135,14 @@ func NewServer(svc ControlService, ghAuth GitHubAuthService, tokenMinter proxy.S
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
+	s.mux.HandleFunc("GET /sw.js", s.handleServiceWorker)
+	s.mux.HandleFunc("GET /manifest.json", s.handleManifest)
 	s.mux.HandleFunc("GET /_control", s.handleDashboard)
 	s.mux.HandleFunc("GET /_control/{$}", s.handleDashboard)
 	s.mux.HandleFunc("GET /_control/api/overview", s.handleOverviewJSON)
+	s.mux.HandleFunc("GET /_control/api/push/vapid-public-key", s.handleVAPIDPublicKey)
+	s.mux.HandleFunc("POST /_control/api/push/subscribe", s.handlePushSubscribe)
+	s.mux.HandleFunc("POST /_control/api/push/unsubscribe", s.handlePushUnsubscribe)
 	s.mux.HandleFunc("GET /_control/api/github/status", s.handleGitHubStatus)
 	s.mux.HandleFunc("POST /_control/github/login", s.handleGitHubLogin)
 	s.mux.HandleFunc("POST /_control/github/logout", s.handleGitHubLogout)
@@ -163,6 +183,87 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`{"status":"ready"}`))
 }
 
+func (s *Server) handleServiceWorker(w http.ResponseWriter, _ *http.Request) {
+	data, err := templateFS.ReadFile("templates/sw.js")
+	if err != nil {
+		http.Error(w, "missing service worker", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Service-Worker-Allowed", "/")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleManifest(w http.ResponseWriter, _ *http.Request) {
+	data, err := templateFS.ReadFile("templates/manifest.json")
+	if err != nil {
+		http.Error(w, "missing manifest", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleVAPIDPublicKey(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.pushSvc == nil {
+		http.Error(w, "web push is not enabled", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"public_key": s.pushSvc.PublicKey()})
+}
+
+func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.pushSvc == nil {
+		http.Error(w, "web push is not enabled", http.StatusNotFound)
+		return
+	}
+	var sub webpush.Subscription
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&sub); err != nil {
+		http.Error(w, "invalid push subscription: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.pushSvc.Subscribe(requester, sub); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write([]byte(`{"status":"subscribed"}`))
+}
+
+func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.pushSvc == nil {
+		http.Error(w, "web push is not enabled", http.StatusNotFound)
+		return
+	}
+	var body struct {
+		Endpoint string `json:"endpoint"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
+		http.Error(w, "invalid request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.pushSvc.Unsubscribe(requester, body.Endpoint); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"status":"unsubscribed"}`))
+}
+
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	requester, ok := requireOwner(w, r)
 	if !ok {
@@ -178,6 +279,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		Data:               data,
 		AgentStatuses:      s.fetchAgentStatuses(r.Context(), data.Sandboxes),
 		SandboxGrants:      s.fetchSandboxGrants(r.Context(), requester, data.Sandboxes),
+		PushEnabled:        s.pushSvc != nil,
 		UserLogin:          requester,
 		EphemeralTemplate:  cfg.EphemeralTemplate,
 		PersistentTemplate: cfg.PersistentTemplate,
@@ -424,12 +526,22 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request) {
 		ttl = d
 	}
 
+	var piSkills []string
+	for _, rawSkill := range strings.Split(r.FormValue("pi_skills"), ",") {
+		if sk := strings.TrimSpace(rawSkill); sk != "" {
+			piSkills = append(piSkills, sk)
+		}
+	}
+
 	res, err := s.svc.Create(r.Context(), service.CreateRequest{
-		Name:       r.FormValue("name"),
-		Owner:      requester,
-		Template:   r.FormValue("template"),
-		TTL:        ttl,
-		Checkpoint: r.FormValue("checkpoint"),
+		Name:            r.FormValue("name"),
+		Owner:           requester,
+		Template:        r.FormValue("template"),
+		TTL:             ttl,
+		Checkpoint:      r.FormValue("checkpoint"),
+		PiPreset:        strings.TrimSpace(r.FormValue("pi_preset")),
+		PiSkills:        piSkills,
+		PiExtraAgentsMD: strings.TrimSpace(r.FormValue("pi_extra_agents_md")),
 	})
 	if err != nil {
 		redirectWithError(w, r, err.Error())

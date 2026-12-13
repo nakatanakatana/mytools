@@ -180,3 +180,56 @@ func TestSupervisorStatusAndWebSocketRelay(t *testing.T) {
 		assert.ErrorIs(t, err, context.Canceled)
 	}
 }
+
+func TestSupervisorProfileCompositionAndSkills(t *testing.T) {
+	cfgDir := t.TempDir()
+	homeDir := t.TempDir()
+	runtimeDir := t.TempDir()
+
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "AGENTS.md"), []byte("Base rule"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "preset-infra-ops.md"), []byte("Infra preset"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "skill-k8s-debug.md"), []byte("# k8s-debug"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "skill-git-review.md"), []byte("# git-review"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(runtimeDir, "pi-preset"), []byte("infra-ops"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(runtimeDir, "pi-skills"), []byte("k8s-debug"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(runtimeDir, "pi-extra-agents-md"), []byte("Task specific note"), 0o600))
+
+	sup, err := New(Options{
+		Command:     []string{"sh"},
+		AllowedBins: []string{"sh"},
+		WorkDir:     t.TempDir(),
+		ConfigDir:   cfgDir,
+		RuntimeDir:  runtimeDir,
+		HomeDir:     homeDir,
+	})
+	require.NoError(t, err)
+	require.NoError(t, sup.syncAgentConfig())
+
+	agentsRaw, err := os.ReadFile(filepath.Join(homeDir, ".pi", "agent", "AGENTS.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(agentsRaw), "Base rule")
+	assert.Contains(t, string(agentsRaw), "Infra preset")
+	assert.Contains(t, string(agentsRaw), "Task specific note")
+
+	k8sSkill, err := os.ReadFile(filepath.Join(homeDir, ".pi", "agent", "skills", "k8s-debug", "SKILL.md"))
+	require.NoError(t, err)
+	assert.Equal(t, "# k8s-debug", string(k8sSkill))
+	_, err = os.Stat(filepath.Join(homeDir, ".pi", "agent", "skills", "git-review"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+
+	// Runtime ApplyProfile switches skills cleanly.
+	require.NoError(t, sup.ApplyProfile(ProfileConfig{
+		Preset:        "default",
+		Skills:        []string{"git-review"},
+		ExtraAgentsMD: "Review PR carefully",
+	}, false))
+	agentsRaw, err = os.ReadFile(filepath.Join(homeDir, ".pi", "agent", "AGENTS.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(agentsRaw), "Base rule")
+	assert.NotContains(t, string(agentsRaw), "Infra preset")
+	assert.Contains(t, string(agentsRaw), "Review PR carefully")
+	_, err = os.Stat(filepath.Join(homeDir, ".pi", "agent", "skills", "git-review", "SKILL.md"))
+	assert.NoError(t, err)
+	_, err = os.Stat(filepath.Join(homeDir, ".pi", "agent", "skills", "k8s-debug"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}

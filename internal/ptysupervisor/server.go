@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -43,6 +44,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
 	s.mux.HandleFunc("GET /status", s.handleStatus)
+	s.mux.HandleFunc("GET /profile", s.handleGetProfile)
+	s.mux.HandleFunc("POST /profile", s.handlePostProfile)
 	s.mux.HandleFunc("GET /ws/pty", s.handleWSPty)
 	if s.staticDir != "" {
 		if info, err := os.Stat(s.staticDir); err == nil && info.IsDir() {
@@ -78,6 +81,25 @@ func (s *Server) handleReadyz(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(s.sup.Status())
+}
+
+func (s *Server) handleGetProfile(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.sup.ProfileCatalog())
+}
+
+func (s *Server) handlePostProfile(w http.ResponseWriter, r *http.Request) {
+	var cfg ProfileConfig
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&cfg); err != nil {
+		http.Error(w, "invalid profile JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.sup.ApplyProfile(cfg, true); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.sup.ProfileCatalog())
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {

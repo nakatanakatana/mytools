@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="manifest" href="/manifest.json">
   <title>sandbox-control</title>
   <style>
     :root {
@@ -77,6 +78,9 @@
       <div class="muted">Namespace: <code>{{.Data.Namespace}}</code>{{if .UserLogin}} · User: <code>{{.UserLogin}}</code>{{end}}</div>
     </div>
     <div class="actions">
+      {{if .PushEnabled}}
+      <button type="button" id="push-toggle-btn" onclick="togglePushNotifications()">Enable Push</button>
+      {{end}}
       <a class="btn" href="/_control">Refresh</a>
       <a class="btn" href="/_control/api/overview">JSON</a>
     </div>
@@ -164,6 +168,22 @@
         <option value="{{.Name}}">{{.Name}}{{if .SandboxName}} (from {{.SandboxName}}){{end}}</option>
         {{end}}
       </select>
+    </label>
+    <label>
+      Pi Preset (AGENTS.md)
+      <select name="pi_preset">
+        <option value="">default</option>
+        <option value="infra-ops">infra-ops</option>
+        <option value="code-review">code-review</option>
+      </select>
+    </label>
+    <label>
+      Pi Skills (comma-separated, empty = all)
+      <input name="pi_skills" placeholder="e.g. k8s-debug,git-review">
+    </label>
+    <label style="grid-column: 1 / -1;">
+      Extra AGENTS.md instructions (optional)
+      <textarea name="pi_extra_agents_md" rows="2" placeholder="Task-specific instructions appended to ~/.pi/agent/AGENTS.md" style="font:inherit;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);"></textarea>
     </label>
     <button type="submit" class="primary">Create</button>
   </form>
@@ -525,6 +545,72 @@
     }
   }
   toggleGrantFields();
+  function urlBase64ToUint8Array(base64String) {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  async function refreshPushButton() {
+    const btn = document.getElementById("push-toggle-btn");
+    if (!btn) return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      btn.textContent = "Push Unsupported";
+      btn.disabled = true;
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
+      btn.textContent = sub ? "Push: ON (Disable)" : "Enable Push";
+    } catch (_) {}
+  }
+  async function togglePushNotifications() {
+    const btn = document.getElementById("push-toggle-btn");
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      alert("Web Push is not supported in this browser.");
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+      await navigator.serviceWorker.ready;
+      const existing = await reg.pushManager.getSubscription();
+      if (existing) {
+        await fetch("/_control/api/push/unsubscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: existing.endpoint })
+        });
+        await existing.unsubscribe();
+        await refreshPushButton();
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        alert("Notification permission was not granted.");
+        return;
+      }
+      const keyRes = await fetch("/_control/api/push/vapid-public-key", { headers: { Accept: "application/json" } });
+      if (!keyRes.ok) throw new Error("failed to fetch VAPID key: HTTP " + keyRes.status);
+      const { public_key: pubKey } = await keyRes.json();
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(pubKey)
+      });
+      const subRes = await fetch("/_control/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sub.toJSON())
+      });
+      if (!subRes.ok) throw new Error("failed to register push subscription: HTTP " + subRes.status);
+      await refreshPushButton();
+    } catch (err) {
+      alert("Push setup error: " + err);
+    }
+  }
+  refreshPushButton();
   {{if and .GitHubAuth (eq .GitHubAuth.Flow.State "pending")}}
   pollGitHubDeviceFlow();
   {{end}}

@@ -31,6 +31,9 @@ const (
 	AnnotationPodName             = "agents.x-k8s.io/pod-name"
 	AnnotationSandboxTemplateRef  = "agents.x-k8s.io/sandbox-template-ref"
 	AnnotationAssignedSandboxName = "agents.x-k8s.io/sandbox-name"
+	AnnotationPiPreset            = "sandbox.nakatanakatana.app/pi-preset"
+	AnnotationPiSkills            = "sandbox.nakatanakatana.app/pi-skills"
+	AnnotationPiExtraAgentsMD     = "sandbox.nakatanakatana.app/pi-extra-agents-md"
 	LabelCheckpointSourceSandbox  = "sandbox-control.nakatanakatana.app/sandbox"
 	LabelTemplate                 = "sandbox.nakatanakatana.app/template"
 	LabelOwner                    = owner.Label
@@ -135,6 +138,9 @@ type CreateSandboxOptions struct {
 	WorkspaceVolumeName string
 	CheckpointName      string
 	ShutdownTime        *time.Time
+	PiPreset            string
+	PiSkills            []string
+	PiExtraAgentsMD     string
 }
 
 // ExecOptions configures a pods/exec session.
@@ -400,6 +406,33 @@ func (c *KubeClient) CreateSandboxFromTemplate(ctx context.Context, opts CreateS
 	}
 	if opts.CheckpointName != "" {
 		annotations["sandbox-control.nakatanakatana.app/forked-from"] = opts.CheckpointName
+	}
+	if opts.PiPreset != "" {
+		annotations[AnnotationPiPreset] = opts.PiPreset
+	}
+	if len(opts.PiSkills) > 0 {
+		annotations[AnnotationPiSkills] = strings.Join(opts.PiSkills, ",")
+	}
+	if opts.PiExtraAgentsMD != "" {
+		annotations[AnnotationPiExtraAgentsMD] = opts.PiExtraAgentsMD
+	}
+
+	// Propagate Pi profile annotations into podTemplate.metadata.annotations for Downward API mounts.
+	if opts.PiPreset != "" || len(opts.PiSkills) > 0 || opts.PiExtraAgentsMD != "" {
+		podAnns, _, _ := unstructured.NestedStringMap(sandboxSpec, "podTemplate", "metadata", "annotations")
+		if podAnns == nil {
+			podAnns = map[string]string{}
+		}
+		if opts.PiPreset != "" {
+			podAnns[AnnotationPiPreset] = opts.PiPreset
+		}
+		if len(opts.PiSkills) > 0 {
+			podAnns[AnnotationPiSkills] = strings.Join(opts.PiSkills, ",")
+		}
+		if opts.PiExtraAgentsMD != "" {
+			podAnns[AnnotationPiExtraAgentsMD] = opts.PiExtraAgentsMD
+		}
+		_ = unstructured.SetNestedStringMap(sandboxSpec, podAnns, "podTemplate", "metadata", "annotations")
 	}
 
 	labels := ownerLabels(opts.Owner)

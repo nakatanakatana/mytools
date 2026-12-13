@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nakatanakatana/mytools/internal/ptysupervisor"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
@@ -27,13 +28,21 @@ type DashboardData struct {
 	Templates   []k8s.TemplateInfo   `json:"templates"`
 }
 
+// ProfileApplier applies AGENTS.md/skills profile settings to a running sandbox.
+type ProfileApplier interface {
+	ApplyProfile(ctx context.Context, sandboxName, sandboxUID string, cfg ptysupervisor.ProfileConfig) error
+}
+
 // CreateRequest specifies parameters to create or fork a sandbox.
 type CreateRequest struct {
-	Name       string
-	Owner      string
-	Template   string
-	TTL        time.Duration
-	Checkpoint string
+	Name            string
+	Owner           string
+	Template        string
+	TTL             time.Duration
+	Checkpoint      string
+	PiPreset        string
+	PiSkills        []string
+	PiExtraAgentsMD string
 }
 
 // CreateResult describes the created resource.
@@ -54,9 +63,10 @@ type GrantBroker interface {
 // Service coordinates sandbox lifecycle operations across Web UI, Preview Proxy, and SSH Gateway.
 type Service struct {
 	cfg          config.Config
-	client       k8s.Client
-	broker       GrantBroker
-	logger       *slog.Logger
+	client         k8s.Client
+	broker         GrantBroker
+	profileApplier ProfileApplier
+	logger         *slog.Logger
 	now          func() time.Time
 	pollInterval time.Duration
 }
@@ -82,6 +92,11 @@ func (s *Service) SetLogger(logger *slog.Logger) {
 	if logger != nil {
 		s.logger = logger
 	}
+}
+
+// SetProfileApplier configures runtime profile application for warm-pool sandboxes.
+func (s *Service) SetProfileApplier(applier ProfileApplier) {
+	s.profileApplier = applier
 }
 
 // Config returns the active configuration.
@@ -310,6 +325,14 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*CreateResult,
 		if err := s.client.CreateClaim(ctx, name, s.cfg.EphemeralWarmPool, requester, shutdownTime); err != nil {
 			return nil, err
 		}
+		if s.profileApplier != nil && (req.PiPreset != "" || len(req.PiSkills) > 0 || req.PiExtraAgentsMD != "") {
+			prof := ptysupervisor.ProfileConfig{
+				Preset:        strings.TrimSpace(req.PiPreset),
+				Skills:        append([]string(nil), req.PiSkills...),
+				ExtraAgentsMD: strings.TrimSpace(req.PiExtraAgentsMD),
+			}
+			go s.applyProfileWhenClaimReady(context.WithoutCancel(ctx), name, prof)
+		}
 		return &CreateResult{
 			Name:     name,
 			Kind:     "SandboxClaim",
@@ -324,6 +347,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*CreateResult,
 		WorkspaceVolumeName: s.cfg.WorkspaceVolumeName,
 		CheckpointName:      checkpoint,
 		ShutdownTime:        shutdownTime,
+		PiPreset:            strings.TrimSpace(req.PiPreset),
+		PiSkills:            req.PiSkills,
+		PiExtraAgentsMD:     strings.TrimSpace(req.PiExtraAgentsMD),
 	}); err != nil {
 		return nil, err
 	}
@@ -332,6 +358,36 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*CreateResult,
 		Kind:     "Sandbox",
 		Template: tmpl,
 	}, nil
+}
+
+func (s *Service) applyProfileWhenClaimReady(ctx context.Context, claimName string, prof ptysupervisor.ProfileConfig) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+	for {
+		claims, err := s.client.ListClaims(ctx)
+		if err == nil {
+			for _, c := range claims {
+				if c.Name == claimName && c.SandboxName != "" {
+					if sb, sbErr := s.client.GetSandbox(ctx, c.SandboxName); sbErr == nil && sb != nil && sb.Ready {
+						if applyErr := s.profileApplier.ApplyProfile(ctx, sb.Name, sb.UID, prof); applyErr != nil {
+							s.logger.Warn("apply pi profile to warm-pool sandbox failed", "sandbox", sb.Name, "error", applyErr)
+						} else {
+							s.logger.Info("applied pi profile to warm-pool sandbox", "sandbox", sb.Name, "preset", prof.Preset)
+						}
+						return
+					}
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			s.logger.Warn("timed out waiting for warm-pool sandbox to apply pi profile", "claim", claimName)
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // Suspend transitions a Sandbox into Suspended operatingMode.

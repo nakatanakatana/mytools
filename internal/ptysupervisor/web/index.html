@@ -160,6 +160,9 @@
         badgeEl.textContent = st.state || 'unknown';
         badgeEl.className = 'badge ' + (st.state || '');
         msgEl.textContent = st.msg || '';
+        const icons = { working: '⏳', blocked: '🔴', done: '✅', error: '❌', idle: '🟢' };
+        const icon = icons[st.state] || '';
+        document.title = (icon ? icon + ' [' + st.state + '] ' : '') + 'Pi Sandbox';
       } catch (_) {}
     }
 
