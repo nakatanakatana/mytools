@@ -522,3 +522,22 @@ func TestFileOIDCTokenSource(t *testing.T) {
 		t.Fatalf("token = %q, %v", tok, err)
 	}
 }
+
+func TestBaseMetadataEmptyAllowedToolsMarshalsAsArray(t *testing.T) {
+	meta := BaseMetadata(&store.Grant{
+		SandboxID: "sb-1",
+		Owner:     "alice",
+		Provider:  GrafanaName,
+		Profile:   "read-only",
+	})
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatalf("marshal metadata: %v", err)
+	}
+	if !strings.Contains(string(raw), `"grafana_allowed_tools":[]`) {
+		t.Fatalf("expected empty JSON array for grafana_allowed_tools, got %s", string(raw))
+	}
+	if !strings.Contains(string(raw), `"allowed_tools":[]`) {
+		t.Fatalf("expected empty JSON array for allowed_tools, got %s", string(raw))
+	}
+}
