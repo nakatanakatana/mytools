@@ -79,7 +79,7 @@ ARG PI_VERSION=1.9.0
 # renovate: datasource=npm depName=@xterm/xterm
 ARG XTERM_VERSION=5.5.0
 # renovate: datasource=npm depName=@xterm/addon-fit
-ARG XTERM_FIT_VERSION=0.10.0
+ARG XTERM_FIT_VERSION=0.11.0
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
