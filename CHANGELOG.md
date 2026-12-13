@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.18.2](https://github.com/nakatanakatana/mytools/compare/v0.18.1...v0.18.2) - 2026-12-13
+
+### Maintenance & Others
+- feat(sandbox-control): migrate GitHub Device Flow to credential-broker by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/491
+- ci: reduce workflow execution time and avoid cache eviction by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/490
+
 ## [v0.18.1](https://github.com/nakatanakatana/mytools/compare/v0.18.0...v0.18.1) - 2026-12-13
 
 ### Maintenance & Others
