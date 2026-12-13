@@ -33,6 +33,8 @@ const (
 	DefaultRouterTokenKeyID         = "sandbox-control"
 	DefaultRouterTokenTTL           = 5 * time.Minute
 	DefaultIdleSuspendInterval      = time.Minute
+	DefaultPushPollInterval         = 10 * time.Second
+	DefaultVAPIDSubject             = "mailto:sandbox-control@example.com"
 )
 
 var (
@@ -75,6 +77,12 @@ type Config struct {
 	DisablePodExec                  bool
 	IdleSuspendEnabled              bool
 	IdleSuspendInterval             time.Duration
+	PushEnabled                     bool
+	PushDataDir                     string
+	PushPollInterval                time.Duration
+	VAPIDPublicKey                  string
+	VAPIDPrivateKey                 string
+	VAPIDSubject                    string
 	Kubeconfig                      string
 }
 
@@ -113,6 +121,12 @@ func Default() Config {
 		DisablePodExec:                  envBoolOrDefault("DISABLE_POD_EXEC", true),
 		IdleSuspendEnabled:              envBoolOrDefault("IDLE_SUSPEND_ENABLED", true),
 		IdleSuspendInterval:             envDurationOrDefault("IDLE_SUSPEND_INTERVAL", DefaultIdleSuspendInterval),
+		PushEnabled:                     envBoolOrDefault("PUSH_ENABLED", true),
+		PushDataDir:                     os.Getenv("PUSH_DATA_DIR"),
+		PushPollInterval:                envDurationOrDefault("PUSH_POLL_INTERVAL", DefaultPushPollInterval),
+		VAPIDPublicKey:                  os.Getenv("VAPID_PUBLIC_KEY"),
+		VAPIDPrivateKey:                 os.Getenv("VAPID_PRIVATE_KEY"),
+		VAPIDSubject:                    envOrDefault("VAPID_SUBJECT", DefaultVAPIDSubject),
 		Kubeconfig:                      os.Getenv("KUBECONFIG"),
 	}
 	return cfg

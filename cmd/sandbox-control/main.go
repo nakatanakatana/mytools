@@ -19,6 +19,7 @@ import (
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/idlesuspend"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/proxy"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/pushnotify"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/routerauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/statusclient"
@@ -79,12 +80,31 @@ func run(args []string, logger *slog.Logger) error {
 	}
 
 	statusCli := statusclient.New(cfg.RouterURL, cfg.Namespace, cfg.OpenCodePort, tokenMinter, nil)
+	svc.SetProfileApplier(statusCli)
 
 	webHandler, err := web.NewServer(svc, ghAuth, tokenMinter)
 	if err != nil {
 		return fmt.Errorf("init web server: %w", err)
 	}
 	webHandler.SetStatusFetcher(statusCli)
+
+	var pushSvc *pushnotify.Service
+	if cfg.PushEnabled {
+		ps, err := pushnotify.New(pushnotify.Options{
+			DataDir:         cfg.PushDataDir,
+			VAPIDPublicKey:  cfg.VAPIDPublicKey,
+			VAPIDPrivateKey: cfg.VAPIDPrivateKey,
+			VAPIDSubject:    cfg.VAPIDSubject,
+			Logger:          logger,
+		})
+		if err != nil {
+			logger.Warn("web push notifications disabled due to init error", "error", err)
+		} else {
+			pushSvc = ps
+			webHandler.SetPushService(pushSvc)
+			logger.Info("web push notifications enabled", "data_dir", cfg.PushDataDir)
+		}
+	}
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -107,6 +127,15 @@ func run(args []string, logger *slog.Logger) error {
 		g.Go(func() error {
 			logger.Info("starting automatic idle-suspend monitor", "interval", cfg.IdleSuspendInterval)
 			return monitor.Run(gCtx)
+		})
+	}
+
+	if pushSvc != nil {
+		pushMonitor := pushnotify.NewMonitor(kubeClient, statusCli, pushSvc, cfg.OpenCodePort, cfg.PushPollInterval, logger)
+		g.Go(func() error {
+			logger.Info("starting web push status monitor", "interval", cfg.PushPollInterval)
+			pushMonitor.Run(gCtx)
+			return nil
 		})
 	}
 
