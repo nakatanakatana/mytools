@@ -11,7 +11,7 @@ require (
 	github.com/benbjohnson/litestream v0.5.20
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/coder/websocket v1.8.16
-	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261014170222-9c4befd3c419
+	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261212214834-d967856f0784
 	github.com/fasthttp/websocket v1.5.12
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gorilla/feeds v1.2.0
