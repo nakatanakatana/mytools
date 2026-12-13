@@ -43,12 +43,12 @@ type GatewayService interface {
 	DeleteGrant(ctx context.Context, requester, sandboxName, provider string) error
 }
 
-// GitHubAuthService abstracts GitHub Device Flow and egress-proxy-admin operations for SSH commands.
+// GitHubAuthService abstracts GitHub Device Flow and credential-broker operations for SSH commands.
 type GitHubAuthService interface {
 	Enabled() bool
-	Status(ctx context.Context) githubauth.StatusSnapshot
-	StartDeviceFlow(ctx context.Context) (githubauth.FlowStatus, <-chan githubauth.FlowStatus, error)
-	Logout(ctx context.Context) (*githubauth.ProxyStatus, error)
+	Status(ctx context.Context, sandboxID string) githubauth.StatusSnapshot
+	StartDeviceFlow(ctx context.Context, sandboxID, owner string) (githubauth.FlowStatus, <-chan githubauth.FlowStatus, error)
+	Logout(ctx context.Context, sandboxID string) (*githubauth.ProxyStatus, error)
 }
 
 // Server wraps a charmbracelet/wish SSH server for sandbox management and direct shell attach.
@@ -171,7 +171,7 @@ func (s *Server) runManagementCommand(ctx context.Context, requester string, arg
 	case "grant":
 		return s.cmdGrant(ctx, requester, rest, out)
 	case "github":
-		return s.cmdGitHub(ctx, rest, out)
+		return s.cmdGitHub(ctx, requester, rest, out)
 	default:
 		_, _ = fmt.Fprintf(out, "unknown command %q\n\n", sub)
 		printHelp(out)
@@ -454,23 +454,29 @@ func parsePermissionList(raw string) (map[string]string, error) {
 	return perms, nil
 }
 
-func (s *Server) cmdGitHub(ctx context.Context, args []string, out io.Writer) int {
+func (s *Server) cmdGitHub(ctx context.Context, requester string, args []string, out io.Writer) int {
 	if s.ghAuth == nil {
 		_, _ = fmt.Fprintln(out, "error: github auth is not configured")
 		return 1
 	}
-	if len(args) < 1 {
-		_, _ = fmt.Fprintln(out, "usage: github status | login | logout")
+	if len(args) < 2 {
+		_, _ = fmt.Fprintln(out, "usage: github status <sandbox> | github login <sandbox> | github logout <sandbox>")
 		return 2
+	}
+	sandboxID := args[1]
+	if _, err := s.svc.ListGrants(ctx, requester, sandboxID); err != nil {
+		_, _ = fmt.Fprintf(out, "error: %v\n", err)
+		return 1
 	}
 	switch args[0] {
 	case "status":
-		snap := s.ghAuth.Status(ctx)
+		snap := s.ghAuth.Status(ctx, sandboxID)
 		if snap.ProxyError != "" {
 			_, _ = fmt.Fprintf(out, "error: %s\n", snap.ProxyError)
 			return 1
 		}
 		if snap.Proxy != nil {
+			_, _ = fmt.Fprintf(out, "sandbox: %s\n", sandboxID)
 			_, _ = fmt.Fprintf(out, "mode: %s\n", snap.Proxy.Mode)
 			_, _ = fmt.Fprintf(out, "app_configured: %t\n", snap.Proxy.AppConfigured)
 			if snap.Proxy.UserTokenExpiresAt != nil {
@@ -485,7 +491,7 @@ func (s *Server) cmdGitHub(ctx context.Context, args []string, out io.Writer) in
 			_, _ = fmt.Fprintln(out, "error: github device flow is disabled (GITHUB_APP_CLIENT_ID is not set)")
 			return 1
 		}
-		flow, done, err := s.ghAuth.StartDeviceFlow(ctx)
+		flow, done, err := s.ghAuth.StartDeviceFlow(ctx, sandboxID, requester)
 		if err != nil {
 			_, _ = fmt.Fprintf(out, "error: %v\n", err)
 			return 1
@@ -501,22 +507,22 @@ func (s *Server) cmdGitHub(ctx context.Context, args []string, out io.Writer) in
 				_, _ = fmt.Fprintf(out, "error: %s\n", errMsg)
 				return 1
 			}
-			_, _ = fmt.Fprintln(out, "GitHub authentication completed (mode: user_oauth)")
+			_, _ = fmt.Fprintf(out, "GitHub authentication completed for %s (mode: user_oauth)\n", sandboxID)
 			return 0
 		case <-ctx.Done():
 			_, _ = fmt.Fprintln(out, "cancelled waiting for GitHub authorization")
 			return 1
 		}
 	case "logout":
-		st, err := s.ghAuth.Logout(ctx)
+		st, err := s.ghAuth.Logout(ctx, sandboxID)
 		if err != nil {
 			_, _ = fmt.Fprintf(out, "error: %v\n", err)
 			return 1
 		}
-		_, _ = fmt.Fprintf(out, "logged out (mode: %s)\n", st.Mode)
+		_, _ = fmt.Fprintf(out, "logged out %s (mode: %s)\n", sandboxID, st.Mode)
 		return 0
 	default:
-		_, _ = fmt.Fprintf(out, "unknown github subcommand %q\nusage: github status | login | logout\n", args[0])
+		_, _ = fmt.Fprintf(out, "unknown github subcommand %q\nusage: github status <sandbox> | github login <sandbox> | github logout <sandbox>\n", args[0])
 		return 2
 	}
 }

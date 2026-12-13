@@ -43,12 +43,12 @@ type ControlService interface {
 	DeleteGrant(ctx context.Context, requester, sandboxName, provider string) error
 }
 
-// GitHubAuthService abstracts GitHub App Device Flow and egress-proxy-admin status operations.
+// GitHubAuthService abstracts GitHub App Device Flow and credential-broker GitHub grant operations.
 type GitHubAuthService interface {
 	Enabled() bool
-	Status(ctx context.Context) githubauth.StatusSnapshot
-	StartDeviceFlow(ctx context.Context) (githubauth.FlowStatus, <-chan githubauth.FlowStatus, error)
-	Logout(ctx context.Context) (*githubauth.ProxyStatus, error)
+	Status(ctx context.Context, sandboxID string) githubauth.StatusSnapshot
+	StartDeviceFlow(ctx context.Context, sandboxID, owner string) (githubauth.FlowStatus, <-chan githubauth.FlowStatus, error)
+	Logout(ctx context.Context, sandboxID string) (*githubauth.ProxyStatus, error)
 }
 
 // Server serves the Web UI, health probes, JSON API, and preview reverse proxy.
@@ -174,7 +174,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.ghAuth != nil {
-		snap := s.ghAuth.Status(r.Context())
+		snap := s.ghAuth.Status(r.Context(), "")
 		view.GitHubAuth = &snap
 		if snap.Proxy != nil && snap.Proxy.UserTokenExpiresAt != nil {
 			view.GitHubTokenExpires = time.Unix(*snap.Proxy.UserTokenExpiresAt, 0).UTC().Format("2006-01-02 15:04 UTC")
@@ -205,12 +205,27 @@ func (s *Server) handleGitHubStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "github auth not configured", http.StatusNotFound)
 		return
 	}
-	snap := s.ghAuth.Status(r.Context())
+	sandboxID := strings.TrimSpace(r.URL.Query().Get("sandbox"))
+	if sandboxID != "" {
+		requester, ok := requireOwner(w, r)
+		if !ok {
+			return
+		}
+		if _, err := s.svc.ListGrants(r.Context(), requester, sandboxID); err != nil {
+			writeOwnerOrBadRequestError(w, err)
+			return
+		}
+	}
+	snap := s.ghAuth.Status(r.Context(), sandboxID)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(snap)
 }
 
 func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
 	if s.ghAuth == nil || !s.ghAuth.Enabled() {
 		if wantsJSON(r) {
 			http.Error(w, "github device flow is disabled", http.StatusBadRequest)
@@ -219,7 +234,24 @@ func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
 		redirectWithError(w, r, "GitHub Device Flow is disabled (GITHUB_APP_CLIENT_ID is not set)")
 		return
 	}
-	flow, _, err := s.ghAuth.StartDeviceFlow(r.Context())
+	sandboxID := extractGitHubSandboxID(r)
+	if sandboxID == "" {
+		if wantsJSON(r) {
+			http.Error(w, "sandbox is required", http.StatusBadRequest)
+			return
+		}
+		redirectWithError(w, r, "Select a sandbox before starting GitHub Device Flow")
+		return
+	}
+	if _, err := s.svc.ListGrants(r.Context(), requester, sandboxID); err != nil {
+		if wantsJSON(r) {
+			writeOwnerOrBadRequestError(w, err)
+			return
+		}
+		redirectWithError(w, r, err.Error())
+		return
+	}
+	flow, _, err := s.ghAuth.StartDeviceFlow(r.Context(), sandboxID, requester)
 	if err != nil {
 		if wantsJSON(r) {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -233,10 +265,14 @@ func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(flow)
 		return
 	}
-	redirectWithMessage(w, r, fmt.Sprintf("GitHub Device Flow started. Enter code %s at %s", flow.UserCode, flow.VerificationURI))
+	redirectWithMessage(w, r, fmt.Sprintf("GitHub Device Flow started for %s. Enter code %s at %s", sandboxID, flow.UserCode, flow.VerificationURI))
 }
 
 func (s *Server) handleGitHubLogout(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
 	if s.ghAuth == nil {
 		if wantsJSON(r) {
 			http.Error(w, "github auth not configured", http.StatusNotFound)
@@ -245,7 +281,24 @@ func (s *Server) handleGitHubLogout(w http.ResponseWriter, r *http.Request) {
 		redirectWithError(w, r, "GitHub auth is not configured")
 		return
 	}
-	st, err := s.ghAuth.Logout(r.Context())
+	sandboxID := extractGitHubSandboxID(r)
+	if sandboxID == "" {
+		if wantsJSON(r) {
+			http.Error(w, "sandbox is required", http.StatusBadRequest)
+			return
+		}
+		redirectWithError(w, r, "Select a sandbox before revoking GitHub auth")
+		return
+	}
+	if _, err := s.svc.ListGrants(r.Context(), requester, sandboxID); err != nil {
+		if wantsJSON(r) {
+			writeOwnerOrBadRequestError(w, err)
+			return
+		}
+		redirectWithError(w, r, err.Error())
+		return
+	}
+	st, err := s.ghAuth.Logout(r.Context(), sandboxID)
 	if err != nil {
 		if wantsJSON(r) {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -259,7 +312,41 @@ func (s *Server) handleGitHubLogout(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(st)
 		return
 	}
-	redirectWithMessage(w, r, fmt.Sprintf("Logged out GitHub user token (mode: %s)", st.Mode))
+	redirectWithMessage(w, r, fmt.Sprintf("Revoked GitHub grant for %s (mode: %s)", sandboxID, st.Mode))
+}
+
+func extractGitHubSandboxID(r *http.Request) string {
+	if v := strings.TrimSpace(r.URL.Query().Get("sandbox")); v != "" {
+		return v
+	}
+	if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		var body struct {
+			Sandbox   string `json:"sandbox"`
+			SandboxID string `json:"sandbox_id"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<16)).Decode(&body); err == nil {
+			if v := strings.TrimSpace(body.SandboxID); v != "" {
+				return v
+			}
+			if v := strings.TrimSpace(body.Sandbox); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	_ = r.ParseForm()
+	if v := strings.TrimSpace(r.FormValue("sandbox_id")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(r.FormValue("sandbox"))
+}
+
+func writeOwnerOrBadRequestError(w http.ResponseWriter, err error) {
+	if errors.Is(err, owner.ErrForbidden) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	http.Error(w, err.Error(), http.StatusBadRequest)
 }
 
 func wantsJSON(r *http.Request) bool {

@@ -23,28 +23,35 @@ import (
 )
 
 type fakeSSHGHAuth struct {
-	enabled      bool
-	snap         githubauth.StatusSnapshot
-	logoutCalled bool
+	enabled       bool
+	snap          githubauth.StatusSnapshot
+	loginSandbox  string
+	loginOwner    string
+	logoutCalled  bool
+	logoutSandbox string
 }
 
 func (f *fakeSSHGHAuth) Enabled() bool { return f.enabled }
-func (f *fakeSSHGHAuth) Status(context.Context) githubauth.StatusSnapshot {
+func (f *fakeSSHGHAuth) Status(_ context.Context, _ string) githubauth.StatusSnapshot {
 	return f.snap
 }
-func (f *fakeSSHGHAuth) StartDeviceFlow(context.Context) (githubauth.FlowStatus, <-chan githubauth.FlowStatus, error) {
+func (f *fakeSSHGHAuth) StartDeviceFlow(_ context.Context, sandboxID, owner string) (githubauth.FlowStatus, <-chan githubauth.FlowStatus, error) {
+	f.loginSandbox = sandboxID
+	f.loginOwner = owner
 	ch := make(chan githubauth.FlowStatus, 1)
-	ch <- githubauth.FlowStatus{State: githubauth.FlowStateCompleted}
+	ch <- githubauth.FlowStatus{State: githubauth.FlowStateCompleted, SandboxID: sandboxID}
 	close(ch)
 	return githubauth.FlowStatus{
 		State:           githubauth.FlowStatePending,
+		SandboxID:       sandboxID,
 		UserCode:        "SSH1-2345",
 		VerificationURI: "https://github.com/login/device",
 	}, ch, nil
 }
-func (f *fakeSSHGHAuth) Logout(context.Context) (*githubauth.ProxyStatus, error) {
+func (f *fakeSSHGHAuth) Logout(_ context.Context, sandboxID string) (*githubauth.ProxyStatus, error) {
 	f.logoutCalled = true
-	return &githubauth.ProxyStatus{Mode: "app_installation", AppConfigured: true}, nil
+	f.logoutSandbox = sandboxID
+	return &githubauth.ProxyStatus{SandboxID: sandboxID, Mode: "none", AppConfigured: true}, nil
 }
 
 func generateTestKeyPair(t *testing.T) (gossh.PublicKey, []byte) {
@@ -276,18 +283,21 @@ func TestServer_ManagementCommands(t *testing.T) {
 	assert.Equal(t, "alice", fsvc.lastOwner)
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"github", "status"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"github", "status", "dev-1"}, &buf))
 	assert.Contains(t, buf.String(), "mode: app_installation")
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"github", "login"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"github", "login", "dev-1"}, &buf))
 	assert.Contains(t, buf.String(), "SSH1-2345")
 	assert.Contains(t, buf.String(), "GitHub authentication completed")
+	assert.Equal(t, "dev-1", gh.loginSandbox)
+	assert.Equal(t, "alice", gh.loginOwner)
 
 	buf.Reset()
-	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"github", "logout"}, &buf))
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"github", "logout", "dev-1"}, &buf))
 	assert.True(t, gh.logoutCalled)
-	assert.Contains(t, buf.String(), "mode: app_installation")
+	assert.Equal(t, "dev-1", gh.logoutSandbox)
+	assert.Contains(t, buf.String(), "mode: none")
 }
 
 func TestServer_EndToEndSSHAuthAndRouting(t *testing.T) {
