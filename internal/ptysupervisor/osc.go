@@ -90,24 +90,26 @@ func (s *OSCScanner) Write(p []byte) {
 				s.state = scanNormal
 			}
 		case scanOSC:
-			if b == 0x07 {
+			switch b {
+			case 0x07:
 				s.emit()
 				s.state = scanNormal
-			} else if b == 0x1b {
+			case 0x1b:
 				s.state = scanOSCESC
-			} else {
+			default:
 				if len(s.buf) <= maxOSCBytes {
 					s.buf = append(s.buf, b)
 				}
 			}
 		case scanOSCESC:
-			if b == '\\' {
+			switch b {
+			case '\\':
 				s.emit()
 				s.state = scanNormal
-			} else if b == ']' {
+			case ']':
 				s.buf = s.buf[:0]
 				s.state = scanOSC
-			} else {
+			default:
 				s.state = scanNormal
 			}
 		}

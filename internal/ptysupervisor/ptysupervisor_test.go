@@ -176,5 +176,7 @@ func TestSupervisorStatusAndWebSocketRelay(t *testing.T) {
 	assert.Contains(t, combined.String(), "PING_TEST")
 
 	cancel()
-	<-runErr
+	if err := <-runErr; err != nil {
+		assert.ErrorIs(t, err, context.Canceled)
+	}
 }

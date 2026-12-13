@@ -223,7 +223,17 @@ func (s *Supervisor) runOnce(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			if cmd.Process != nil {
+				pid := cmd.Process.Pid
+				// pty.StartWithSize sets Setsid, so pid is also the process group ID.
+				_ = syscall.Kill(-pid, syscall.SIGTERM)
 				_ = cmd.Process.Signal(syscall.SIGTERM)
+				select {
+				case <-stopDone:
+					return
+				case <-time.After(3 * time.Second):
+					_ = syscall.Kill(-pid, syscall.SIGKILL)
+					_ = cmd.Process.Kill()
+				}
 			}
 		case <-stopDone:
 		}
