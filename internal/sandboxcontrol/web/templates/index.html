@@ -191,6 +191,13 @@
           <strong><code>{{.Name}}</code></strong>
           {{if .ClaimName}}<div class="muted">Claim: <code>{{.ClaimName}}</code></div>{{end}}
           {{if .ShutdownTime}}<div class="muted">TTL until: {{.ShutdownTime.Format "2006-01-02 15:04 UTC"}}</div>{{end}}
+          {{if $.SandboxGrants}}{{with index $.SandboxGrants .Name}}
+          <div class="actions" style="margin-top:0.35rem;">
+            {{range .}}
+            <span class="badge Ready">{{.Provider}}{{if .Profile}} ({{.Profile}}){{end}} <button type="button" style="border:none;background:none;padding:0 0 0 0.25rem;color:inherit;font-size:inherit;" title="Revoke {{.Provider}}" onclick="revokeMCPGrant('{{.SandboxID}}','{{.Provider}}')">×</button></span>
+            {{end}}
+          </div>
+          {{end}}{{end}}
         </td>
         <td>
           <span class="badge {{.Phase}}">{{.Phase}}</span>
@@ -232,6 +239,55 @@
     {{end}}
     </tbody>
   </table>
+
+  <h2>MCP Grants (credential-broker)</h2>
+  <form class="create" id="mcp-grant-form" onsubmit="submitMCPGrant(event)">
+    <label>
+      Sandbox
+      <select id="grant-sandbox-select" required>
+        {{range .Data.Sandboxes}}
+        <option value="{{.Name}}">{{.Name}}</option>
+        {{else}}
+        <option value="">(no sandbox)</option>
+        {{end}}
+      </select>
+    </label>
+    <label>
+      Provider
+      <select id="grant-provider-select" onchange="toggleGrantFields()">
+        <option value="grafana">grafana (keyless read-only)</option>
+        <option value="github">github (App / Device Flow)</option>
+        <option value="gcp">gcp (WIF)</option>
+        <option value="slack">slack (OAuth)</option>
+      </select>
+    </label>
+    <label>
+      Profile
+      <select id="grant-profile-select">
+        <option value="read-only">read-only</option>
+        <option value="default">default</option>
+        <option value="write">write</option>
+      </select>
+    </label>
+    <label id="grant-repos-field" style="display:none;">
+      Repositories (comma-separated, optional)
+      <input id="grant-repos-input" placeholder="owner/repo1,owner/repo2">
+    </label>
+    <label id="grant-gcp-sa-field" style="display:none;">
+      GCP Service Account (optional)
+      <input id="grant-gcp-sa-input" placeholder="sa@project.iam.gserviceaccount.com">
+    </label>
+    <label id="grant-oauth-refresh-field" style="display:none;">
+      OAuth Refresh Token (Slack)
+      <input id="grant-oauth-refresh-input" type="password" placeholder="xoxe-1-...">
+    </label>
+    <label id="grant-oauth-access-field" style="display:none;">
+      OAuth Access Token (optional)
+      <input id="grant-oauth-access-input" type="password" placeholder="xoxe.xoxp-...">
+    </label>
+    <button type="submit" class="primary">Grant MCP</button>
+    <div id="mcp-grant-status" class="muted" style="grid-column: 1 / -1;"></div>
+  </form>
 
   <h2>SandboxClaims</h2>
   <table>
@@ -407,6 +463,73 @@
       renderDeviceFlowStatus(box, { state: "failed", error: String(err) });
     }
   }
+  function toggleGrantFields() {
+    const provider = document.getElementById("grant-provider-select")?.value || "";
+    document.getElementById("grant-repos-field").style.display = provider === "github" ? "" : "none";
+    document.getElementById("grant-gcp-sa-field").style.display = provider === "gcp" ? "" : "none";
+    document.getElementById("grant-oauth-refresh-field").style.display = provider === "slack" ? "" : "none";
+    document.getElementById("grant-oauth-access-field").style.display = provider === "slack" ? "" : "none";
+  }
+  async function submitMCPGrant(ev) {
+    ev.preventDefault();
+    const status = document.getElementById("mcp-grant-status");
+    const sandbox = document.getElementById("grant-sandbox-select")?.value || "";
+    const provider = document.getElementById("grant-provider-select")?.value || "";
+    const profile = document.getElementById("grant-profile-select")?.value || "read-only";
+    if (!sandbox || !provider) {
+      if (status) status.textContent = "Select a sandbox and provider first.";
+      return;
+    }
+    const body = { profile };
+    if (provider === "github") {
+      const reposRaw = (document.getElementById("grant-repos-input")?.value || "").trim();
+      if (reposRaw) body.repositories = reposRaw.split(",").map((s) => s.trim()).filter(Boolean);
+    } else if (provider === "gcp") {
+      const sa = (document.getElementById("grant-gcp-sa-input")?.value || "").trim();
+      if (sa) body.gcp_sa = sa;
+    } else if (provider === "slack") {
+      const refresh = (document.getElementById("grant-oauth-refresh-input")?.value || "").trim();
+      const access = (document.getElementById("grant-oauth-access-input")?.value || "").trim();
+      if (refresh || access) {
+        body.oauth = {};
+        if (refresh) body.oauth.refresh_token = refresh;
+        if (access) body.oauth.access_token = access;
+      }
+    }
+    if (status) status.textContent = `Granting ${provider} to ${sandbox}...`;
+    try {
+      const res = await fetch(`/_control/api/sandboxes/${encodeURIComponent(sandbox)}/grants/${encodeURIComponent(provider)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) {
+        const txt = await res.text();
+        if (status) status.textContent = `Error: ${txt.trim() || "HTTP " + res.status}`;
+        return;
+      }
+      window.location.reload();
+    } catch (err) {
+      if (status) status.textContent = `Error: ${err}`;
+    }
+  }
+  async function revokeMCPGrant(sandbox, provider) {
+    if (!confirm(`Revoke ${provider} grant for ${sandbox}?`)) return;
+    try {
+      const res = await fetch(`/_control/api/sandboxes/${encodeURIComponent(sandbox)}/grants/${encodeURIComponent(provider)}`, {
+        method: "DELETE",
+        headers: { Accept: "application/json" }
+      });
+      if (!res.ok) {
+        alert(`Failed to revoke ${provider}: HTTP ${res.status}`);
+        return;
+      }
+      window.location.reload();
+    } catch (err) {
+      alert(`Failed to revoke ${provider}: ${err}`);
+    }
+  }
+  toggleGrantFields();
   {{if and .GitHubAuth (eq .GitHubAuth.Flow.State "pending")}}
   pollGitHubDeviceFlow();
   {{end}}
