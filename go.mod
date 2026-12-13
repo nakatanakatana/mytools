@@ -11,7 +11,7 @@ require (
 	github.com/benbjohnson/litestream v0.5.20
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/coder/websocket v1.8.16
-	github.com/envoyproxy/go-control-plane/envoy v1.39.1-0.20260819172001-e6e3fd93e4be
+	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261014170222-9c4befd3c419
 	github.com/fasthttp/websocket v1.5.12
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gorilla/feeds v1.2.0
@@ -28,7 +28,7 @@ require (
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	gotest.tools/v3 v3.5.2
