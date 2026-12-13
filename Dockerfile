@@ -72,6 +72,40 @@ COPY --from=builder-from /app/output/credential-broker /app/
 USER 1000:1000
 ENTRYPOINT ["/app/credential-broker"]
 
+# pi-sandbox image (Node.js + pi-coding-agent + pty-supervisor + bundled xterm.js)
+FROM docker.io/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS pi-sandbox
+# renovate: datasource=npm depName=@earendil-works/pi-coding-agent
+ARG PI_VERSION=1.7.0
+# renovate: datasource=npm depName=@xterm/xterm
+ARG XTERM_VERSION=5.5.0
+# renovate: datasource=npm depName=@xterm/addon-fit
+ARG XTERM_FIT_VERSION=0.10.0
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    jq \
+    openssh-client \
+    ripgrep \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_VERSION} \
+    && mkdir -p /opt/pty-supervisor/static /tmp/xterm-bundle \
+    && npm --prefix /tmp/xterm-bundle install --no-save --ignore-scripts @xterm/xterm@${XTERM_VERSION} @xterm/addon-fit@${XTERM_FIT_VERSION} \
+    && cp /tmp/xterm-bundle/node_modules/@xterm/xterm/lib/xterm.js /opt/pty-supervisor/static/xterm.js \
+    && cp /tmp/xterm-bundle/node_modules/@xterm/xterm/css/xterm.css /opt/pty-supervisor/static/xterm.css \
+    && cp /tmp/xterm-bundle/node_modules/@xterm/addon-fit/lib/addon-fit.js /opt/pty-supervisor/static/addon-fit.js \
+    && rm -rf /tmp/xterm-bundle /root/.npm \
+    && usermod -l pi -d /home/pi -m node \
+    && groupmod -n pi node \
+    && mkdir -p /workspace /home/pi/.pi/agent /home/pi/.local/state/pty-supervisor \
+    && chown -R 1000:1000 /workspace /home/pi
+COPY --from=builder-from /app/output/pty-supervisor /usr/local/bin/pty-supervisor
+USER 1000:1000
+WORKDIR /workspace
+ENV HOME=/home/pi
+ENTRYPOINT ["/usr/local/bin/pty-supervisor"]
+CMD ["--", "pi"]
+
 # all apps image
 FROM base AS mytools
 COPY --from=builder-from /app/output /app

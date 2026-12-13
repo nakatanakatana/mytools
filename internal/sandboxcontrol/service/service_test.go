@@ -317,6 +317,7 @@ func TestService_GrantOperationsWithoutBroker(t *testing.T) {
 	fc.sandboxes["dev-1"] = k8s.SandboxInfo{Name: "dev-1", Owner: "alice", Ready: true}
 	cfg := config.Default()
 	cfg.InsecureAllowAnySSHKey = true
+	cfg.DisablePodExec = false
 	svc := New(cfg, fc)
 
 	_, err := svc.ListGrants(t.Context(), "alice", "dev-1")
@@ -328,6 +329,7 @@ func TestService_CreateModesAndCheckpoint(t *testing.T) {
 	fc := newFakeClient()
 	cfg := config.Default()
 	cfg.InsecureAllowAnySSHKey = true
+	cfg.DisablePodExec = false
 	svc := New(cfg, fc)
 	svc.pollInterval = 5 * time.Millisecond
 
@@ -388,6 +390,7 @@ func TestService_AutoResumeAndExec(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.InsecureAllowAnySSHKey = true
+	cfg.DisablePodExec = false
 	cfg.ResumeTimeout = 2 * time.Second
 	svc := New(cfg, fc)
 	svc.pollInterval = 5 * time.Millisecond
@@ -395,7 +398,7 @@ func TestService_AutoResumeAndExec(t *testing.T) {
 	require.NoError(t, svc.Exec(t.Context(), "alice", "dev-1", k8s.ExecOptions{TTY: true}))
 	require.NotNil(t, fc.execCalled)
 	assert.Equal(t, "dev-1", fc.execCalled.PodName)
-	assert.Equal(t, "opencode", fc.execCalled.ContainerName)
+	assert.Equal(t, "pi", fc.execCalled.ContainerName)
 	assert.Equal(t, []string{"/bin/sh"}, fc.execCalled.Command)
 	assert.True(t, fc.sandboxes["dev-1"].Ready)
 }
@@ -408,6 +411,7 @@ func TestService_DeniesCrossOwnerOperations(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.InsecureAllowAnySSHKey = true
+	cfg.DisablePodExec = false
 	svc := New(cfg, fc)
 
 	ctx := t.Context()
@@ -455,6 +459,7 @@ func TestService_ClaimOwnerAppliesToBoundSandbox(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.InsecureAllowAnySSHKey = true
+	cfg.DisablePodExec = false
 	svc := New(cfg, fc)
 	ctx := t.Context()
 
@@ -473,6 +478,7 @@ func TestService_AllowUnauthenticatedPreviewBypass(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.InsecureAllowAnySSHKey = true
+	cfg.DisablePodExec = false
 	svc := New(cfg, fc)
 	if _, err := svc.EnsureRunningAndReady(t.Context(), "", "dev-1"); !owner.IsForbidden(err) {
 		t.Fatalf("unauthenticated access error = %v, want forbidden", err)
@@ -489,6 +495,7 @@ func TestService_CreateRequiresOwner(t *testing.T) {
 	fc := newFakeClient()
 	cfg := config.Default()
 	cfg.InsecureAllowAnySSHKey = true
+	cfg.DisablePodExec = false
 	svc := New(cfg, fc)
 
 	_, err := svc.Create(t.Context(), CreateRequest{Name: "sb-a", Template: cfg.EphemeralTemplate})
@@ -530,6 +537,7 @@ func TestService_OverviewForFiltersByOwner(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.InsecureAllowAnySSHKey = true
+	cfg.DisablePodExec = false
 	svc := New(cfg, fc)
 
 	data, err := svc.OverviewFor(t.Context(), "alice")
@@ -570,6 +578,7 @@ func TestService_OverviewExcludesUnclaimedWarmPoolStandbySandboxes(t *testing.T)
 
 	cfg := config.Default()
 	cfg.InsecureAllowAnySSHKey = true
+	cfg.DisablePodExec = false
 	svc := New(cfg, fc)
 
 	data, err := svc.Overview(t.Context())
