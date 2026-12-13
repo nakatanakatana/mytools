@@ -205,7 +205,16 @@ func buildProviders(cfg config.Config, tokenStore provider.OAuthTokenStore) (*pr
 	if err != nil {
 		return nil, fmt.Errorf("init GitHub provider: %w", err)
 	}
-	providers = append(providers, github, provider.NewGrafana())
+	slack, err := provider.NewSlack(provider.SlackOptions{
+		ClientID:     cfg.SlackClientID,
+		ClientSecret: cfg.SlackClientSecret,
+		TokenURL:     cfg.SlackTokenURL,
+		TokenStore:   tokenStore,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init Slack provider: %w", err)
+	}
+	providers = append(providers, github, provider.NewGrafana(), slack)
 	if cfg.GCPWIFAudience != "" {
 		gcp, err := provider.NewGCP(provider.GCPOptions{
 			WIFAudience:       cfg.GCPWIFAudience,

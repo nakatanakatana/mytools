@@ -252,6 +252,10 @@ func TestService_GrantOperationsResolveSandboxAndRequireOwner(t *testing.T) {
 	assert.Equal(t, "dev-coder", broker.lastReq.Profile)
 	assert.Equal(t, "pool-sb-1", grant.SandboxID)
 
+	_, err = svc.PutGrant(ctx, "alice", "eph-1", "slack", brokerclient.GrantRequest{Profile: "slack-user"})
+	require.NoError(t, err)
+	assert.Equal(t, "slack", broker.lastProvider)
+
 	list, err := svc.ListGrants(ctx, "alice", "pool-sb-1")
 	require.NoError(t, err)
 	assert.Len(t, list, 1)

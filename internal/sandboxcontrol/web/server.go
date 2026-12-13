@@ -429,7 +429,7 @@ func (s *Server) handleDeleteGrant(w http.ResponseWriter, r *http.Request) {
 
 func validGrantProvider(providerName string) bool {
 	switch providerName {
-	case "github", "grafana", "gcp":
+	case "github", "grafana", "gcp", "slack":
 		return true
 	default:
 		return false

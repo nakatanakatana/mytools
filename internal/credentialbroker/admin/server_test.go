@@ -145,7 +145,7 @@ func TestDeleteSandboxAndValidation(t *testing.T) {
 	s := openStore(t)
 	ts := newTestServer(t, s)
 
-	for _, providerName := range []string{"github", "gcp"} {
+	for _, providerName := range []string{"github", "gcp", "slack"} {
 		body := map[string]any{
 			"owner":  "alice",
 			"gcp_sa": "agent@example.iam.gserviceaccount.com",

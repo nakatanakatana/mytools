@@ -26,7 +26,7 @@ A single-binary Kubernetes control plane, Tailscale-authenticated dev-server pre
    - Access, exec/proxy, checkpoint, and delete operations deny owner mismatches. Warm-pool Sandboxes inherit ownership from their bound `SandboxClaim`.
 5. **Credential Grants**
    - Calls the `credential-broker` Admin API (`--credential-broker-admin-url`, default `http://credential-broker.proxy.svc.cluster.local:9002`).
-   - Owner-checked JSON API: `GET /_control/api/sandboxes/{name}/grants`, `PUT|DELETE /_control/api/sandboxes/{name}/grants/{provider}` (`github`, `grafana`, `gcp`).
+   - Owner-checked JSON API: `GET /_control/api/sandboxes/{name}/grants`, `PUT|DELETE /_control/api/sandboxes/{name}/grants/{provider}` (`github`, `grafana`, `gcp`, `slack`).
    - SSH: `grant list <sandbox>`, `grant put <sandbox> <provider> [--profile=] [--ttl=] [--repositories=] [--permissions=] [--gcp-sa=] [--gcp-scopes=] [--allowed-tools=]`, `grant rm <sandbox> <provider>`.
    - Sandbox suspend/delete revoke all grants best-effort; a broker outage does not block lifecycle operations.
    - User OAuth tokens are supplied through the web API JSON `oauth` object; the SSH CLI intentionally does not accept token arguments.
