@@ -94,27 +94,30 @@ func TestPreviewHandler_HTTPAndHeaders(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 
-	// Valid GET request -> sets cookie and redirects to root-relative path with query
+	// GET without trailing slash -> redirects to trailing-slash path so relative URLs resolve under /preview/<sandbox>/<port>/
+	req = httptest.NewRequest(http.MethodGet, "/preview/dev-1/3000?x=1", nil)
+	req.Header.Set(HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusFound, rec.Code)
+	assert.Equal(t, "/preview/dev-1/3000/?x=1", rec.Header().Get("Location"))
+	assert.Empty(t, rec.Result().Cookies())
+
+	// Valid GET request -> proxies directly under path prefix without setting preview cookie
 	req = httptest.NewRequest(http.MethodGet, "/preview/dev-1/3000/hello?x=1", nil)
 	req.Header.Set(HeaderTailscaleUserLogin, "alice@example.com")
 	req.Header.Set("X-Forwarded-Proto", "https")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 
-	assert.Equal(t, http.StatusFound, rec.Code)
-	assert.Equal(t, "/hello?x=1", rec.Header().Get("Location"))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "proxied-ok", rec.Body.String())
+	assert.Equal(t, "/hello", gotPath)
+	assert.Equal(t, "x=1", gotQuery)
 	assert.Equal(t, "dev-1", ensurer.calledWith)
+	assert.Empty(t, rec.Result().Cookies())
 
-	cookies := rec.Result().Cookies()
-	require.Len(t, cookies, 1)
-	assert.Equal(t, PreviewTargetCookieName, cookies[0].Name)
-	assert.Equal(t, "dev-1:3000", cookies[0].Value)
-	assert.Equal(t, "/", cookies[0].Path)
-	assert.True(t, cookies[0].HttpOnly)
-	assert.True(t, cookies[0].Secure)
-	assert.Equal(t, http.SameSiteLaxMode, cookies[0].SameSite)
-
-	// Valid POST request -> proxies directly with headers and Set-Cookie
+	// Valid POST request -> proxies directly with headers
 	req = httptest.NewRequest(http.MethodPost, "/preview/dev-1/3000/hello?x=1", nil)
 	req.Header.Set(HeaderTailscaleUserLogin, "alice@example.com")
 	rec = httptest.NewRecorder()
@@ -144,7 +147,7 @@ func TestPreviewHandler_HTTPAndHeaders(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
-func TestPreviewHandler_FallbackCookieAndSSE(t *testing.T) {
+func TestPreviewHandler_FallbackAndSSE(t *testing.T) {
 	var (
 		proxiedCount int
 		gotPath      string
@@ -183,7 +186,7 @@ func TestPreviewHandler_FallbackCookieAndSSE(t *testing.T) {
 	h, err := NewPreviewHandler(router.URL, "sandbox", false, ensurer, minter)
 	require.NoError(t, err)
 
-	// Missing cookie on GET / -> 302 redirect to /_control
+	// GET / -> 302 redirect to /_control
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set(HeaderTailscaleUserLogin, "alice@example.com")
 	rec := httptest.NewRecorder()
@@ -192,39 +195,20 @@ func TestPreviewHandler_FallbackCookieAndSSE(t *testing.T) {
 	assert.Equal(t, ControlBasePath, rec.Header().Get("Location"))
 	assert.Equal(t, 0, proxiedCount)
 
-	// Missing cookie on non-root path -> 404
+	// Non-root unmatched path -> 404 even if legacy preview cookie is present
 	req = httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
 	req.Header.Set(HeaderTailscaleUserLogin, "alice@example.com")
+	req.AddCookie(&http.Cookie{Name: PreviewTargetCookieName, Value: "dev-1:4096"})
 	rec = httptest.NewRecorder()
 	h.ServeFallback(rec, req)
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 	assert.Equal(t, 0, proxiedCount)
 
-	// Invalid cookie values -> 400
-	for _, badCookie := range []string{"../bad:80", "dev-1:80", "dev-1:10000", "not-a-pair", "BAD_NAME:4096"} {
-		req = httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
-		req.Header.Set(HeaderTailscaleUserLogin, "alice@example.com")
-		req.AddCookie(&http.Cookie{Name: PreviewTargetCookieName, Value: badCookie})
-		rec = httptest.NewRecorder()
-		h.ServeFallback(rec, req)
-		assert.Equal(t, http.StatusBadRequest, rec.Code, "cookie=%s", badCookie)
-	}
-	assert.Equal(t, 0, proxiedCount)
-
-	// Missing Tailscale-User-Login -> 401
-	req = httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
-	req.AddCookie(&http.Cookie{Name: PreviewTargetCookieName, Value: "dev-1:4096"})
-	rec = httptest.NewRecorder()
-	h.ServeFallback(rec, req)
-	assert.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.Equal(t, 0, proxiedCount)
-
-	// Valid cookie + auth -> proxied with original path
-	req = httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
+	// Path-based asset request -> proxied cleanly
+	req = httptest.NewRequest(http.MethodGet, "/preview/dev-1/4096/assets/app.js", nil)
 	req.Header.Set(HeaderTailscaleUserLogin, "alice@example.com")
-	req.AddCookie(&http.Cookie{Name: PreviewTargetCookieName, Value: "dev-1:4096"})
 	rec = httptest.NewRecorder()
-	h.ServeFallback(rec, req)
+	h.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "asset-ok", rec.Body.String())
 	assert.Equal(t, "/assets/app.js", gotPath)
@@ -235,12 +219,11 @@ func TestPreviewHandler_FallbackCookieAndSSE(t *testing.T) {
 	assert.Equal(t, "alice@example.com", gotEmail)
 	assert.Equal(t, "Bearer scoped-token", gotAuth)
 
-	// SSE endpoint -> proxied cleanly
-	req = httptest.NewRequest(http.MethodGet, "/global/event", nil)
+	// Path-based SSE endpoint -> proxied cleanly
+	req = httptest.NewRequest(http.MethodGet, "/preview/dev-1/4096/global/event", nil)
 	req.Header.Set(HeaderTailscaleUserLogin, "alice@example.com")
-	req.AddCookie(&http.Cookie{Name: PreviewTargetCookieName, Value: "dev-1:4096"})
 	rec = httptest.NewRecorder()
-	h.ServeFallback(rec, req)
+	h.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "/global/event", gotPath)
 	assert.Contains(t, rec.Body.String(), "data: hello")

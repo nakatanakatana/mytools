@@ -77,11 +77,6 @@
       <div class="muted">Namespace: <code>{{.Data.Namespace}}</code>{{if .UserLogin}} · User: <code>{{.UserLogin}}</code>{{end}}</div>
     </div>
     <div class="actions">
-      {{if .ActivePreview}}
-      <span class="muted">Active preview: <code>{{.ActivePreview}}</code></span>
-      <a class="btn" href="/" target="_blank" rel="noopener">Open Active Preview</a>
-      <form method="post" action="/_control/preview/clear"><button type="submit">Clear Preview</button></form>
-      {{end}}
       <a class="btn" href="/_control">Refresh</a>
       <a class="btn" href="/_control/api/overview">JSON</a>
     </div>

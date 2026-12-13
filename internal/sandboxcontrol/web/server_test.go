@@ -462,36 +462,36 @@ func TestServer_PreviewCookieFallbackDoesNotHijackManagementRoutes(t *testing.T)
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.Empty(t, proxiedPaths)
 
-	// /preview/dev-1/4096/ sets the preview cookie and redirects to "/".
+	// /preview/dev-1/4096/ proxies directly under the path prefix without setting preview cookie.
 	req := httptest.NewRequest(http.MethodGet, "/preview/dev-1/4096/", nil)
 	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusFound, rec.Code)
-	assert.Equal(t, "/", rec.Header().Get("Location"))
-	require.Len(t, rec.Result().Cookies(), 1)
-	assert.Equal(t, "dev-1:4096", rec.Result().Cookies()[0].Value)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "from-router:/", rec.Body.String())
+	assert.Empty(t, rec.Result().Cookies())
 
-	// Root "/" and root-relative SPA paths with cookie proxy through fallback.
-	for _, spaPath := range []string{"/", "/_assets/app.js", "/global/event"} {
-		req = httptest.NewRequest(http.MethodGet, spaPath, nil)
+	// Subpaths under /preview/dev-1/4096/... proxy directly to the sandbox.
+	for _, subPath := range []string{"/static/xterm.js", "/status"} {
+		req = httptest.NewRequest(http.MethodGet, "/preview/dev-1/4096"+subPath, nil)
 		req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
-		req.AddCookie(previewCookie)
 		rec = httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusOK, rec.Code)
-		assert.Equal(t, "from-router:"+spaPath, rec.Body.String())
+		assert.Equal(t, "from-router:"+subPath, rec.Body.String())
 	}
 
-	// Unknown path without cookie -> 404; GET / without cookie -> 302 /_control.
+	// Unknown root path -> 404 even with legacy preview cookie; GET / -> 302 /_control.
 	req = httptest.NewRequest(http.MethodGet, "/_assets/app.js", nil)
 	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	req.AddCookie(previewCookie)
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	req.AddCookie(previewCookie)
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusFound, rec.Code)
