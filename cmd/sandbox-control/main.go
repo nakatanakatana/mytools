@@ -22,6 +22,7 @@ import (
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/pushnotify"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/routerauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/slackauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/statusclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/web"
 	"golang.org/x/sync/errgroup"
@@ -87,6 +88,18 @@ func run(args []string, logger *slog.Logger) error {
 		return fmt.Errorf("init web server: %w", err)
 	}
 	webHandler.SetStatusFetcher(statusCli)
+
+	slackAuth := slackauth.NewManager(slackauth.Options{
+		ClientID:     cfg.SlackClientID,
+		ClientSecret: cfg.SlackClientSecret,
+		UserScopes:   cfg.SlackOAuthUserScopes,
+		Broker:       grantBroker,
+		Logger:       logger,
+	})
+	if slackAuth.Enabled() {
+		webHandler.SetSlackAuth(slackAuth)
+		logger.Info("slack oauth web login enabled")
+	}
 
 	var pushSvc *pushnotify.Service
 	if cfg.PushEnabled {

@@ -66,10 +66,20 @@ type PushService interface {
 	Unsubscribe(userOwner, endpoint string) error
 }
 
+// SlackAuthService handles Slack OAuth v2 login and callback token exchange.
+type SlackAuthService interface {
+	Enabled() bool
+	StartAuth(sandboxID, userOwner, profile, redirectURI string) (state, authorizeURL string, err error)
+	CompleteAuth(ctx context.Context, code, state, cookieState, userOwner string) (sandboxID string, err error)
+}
+
+const slackOAuthStateCookie = "sandbox_slack_oauth_state"
+
 // Server serves the Web UI, health probes, JSON API, and preview reverse proxy.
 type Server struct {
 	svc           ControlService
 	ghAuth        GitHubAuthService
+	slackAuth     SlackAuthService
 	statusFetcher StatusFetcher
 	pushSvc       PushService
 	preview       *proxy.PreviewHandler
@@ -87,11 +97,17 @@ func (s *Server) SetPushService(p PushService) {
 	s.pushSvc = p
 }
 
+// SetSlackAuth configures optional Slack OAuth v2 login endpoints.
+func (s *Server) SetSlackAuth(sa SlackAuthService) {
+	s.slackAuth = sa
+}
+
 type dashboardView struct {
 	Data               *service.DashboardData
 	AgentStatuses      map[string]*ptysupervisor.StatusSnapshot
 	SandboxGrants      map[string][]brokerclient.Grant
 	PushEnabled        bool
+	SlackAuthEnabled   bool
 	GitHubAuth         *githubauth.StatusSnapshot
 	GitHubTokenExpires string
 	ActivePreview      string
@@ -146,6 +162,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /_control/api/github/status", s.handleGitHubStatus)
 	s.mux.HandleFunc("POST /_control/github/login", s.handleGitHubLogin)
 	s.mux.HandleFunc("POST /_control/github/logout", s.handleGitHubLogout)
+	s.mux.HandleFunc("GET /_control/slack/login", s.handleSlackLogin)
+	s.mux.HandleFunc("GET /_control/slack/callback", s.handleSlackCallback)
 	s.mux.HandleFunc("POST /_control/sandboxes", s.handleCreateSandbox)
 	s.mux.HandleFunc("POST /_control/sandboxes/{name}/suspend", s.handleSuspend)
 	s.mux.HandleFunc("POST /_control/sandboxes/{name}/resume", s.handleResume)
@@ -264,6 +282,82 @@ func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`{"status":"unsubscribed"}`))
 }
 
+func (s *Server) handleSlackLogin(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.slackAuth == nil || !s.slackAuth.Enabled() {
+		redirectWithError(w, r, "Slack OAuth is not configured")
+		return
+	}
+	sandboxID := strings.TrimSpace(r.URL.Query().Get("sandbox"))
+	if sandboxID == "" {
+		redirectWithError(w, r, "sandbox is required for Slack login")
+		return
+	}
+	// Verify requester owns the sandbox before starting OAuth.
+	if _, err := s.svc.EnsureRunningAndReady(r.Context(), requester, sandboxID); err != nil && errors.Is(err, owner.ErrForbidden) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	profile := strings.TrimSpace(r.URL.Query().Get("profile"))
+	scheme := "https"
+	if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") && strings.HasPrefix(r.Host, "localhost") {
+		scheme = "http"
+	}
+	redirectURI := fmt.Sprintf("%s://%s/_control/slack/callback", scheme, r.Host)
+	state, authURL, err := s.slackAuth.StartAuth(sandboxID, requester, profile, redirectURI)
+	if err != nil {
+		redirectWithError(w, r, fmt.Sprintf("Slack OAuth start failed: %v", err))
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     slackOAuthStateCookie,
+		Value:    state,
+		Path:     "/_control/slack/callback",
+		MaxAge:   600,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   scheme == "https",
+	})
+	http.Redirect(w, r, authURL, http.StatusFound)
+}
+
+func (s *Server) handleSlackCallback(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.slackAuth == nil || !s.slackAuth.Enabled() {
+		redirectWithError(w, r, "Slack OAuth is not configured")
+		return
+	}
+	// Clear one-time state cookie immediately.
+	http.SetCookie(w, &http.Cookie{
+		Name:     slackOAuthStateCookie,
+		Value:    "",
+		Path:     "/_control/slack/callback",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	if errParam := strings.TrimSpace(r.URL.Query().Get("error")); errParam != "" {
+		redirectWithError(w, r, fmt.Sprintf("Slack authorization declined: %s", errParam))
+		return
+	}
+	cookieVal := ""
+	if c, err := r.Cookie(slackOAuthStateCookie); err == nil {
+		cookieVal = c.Value
+	}
+	sandboxID, err := s.slackAuth.CompleteAuth(r.Context(), r.URL.Query().Get("code"), r.URL.Query().Get("state"), cookieVal, requester)
+	if err != nil {
+		redirectWithError(w, r, fmt.Sprintf("Slack authorization failed: %v", err))
+		return
+	}
+	redirectWithMessage(w, r, fmt.Sprintf("Slack MCP authorized for %s", sandboxID))
+}
+
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	requester, ok := requireOwner(w, r)
 	if !ok {
@@ -280,6 +374,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		AgentStatuses:      s.fetchAgentStatuses(r.Context(), data.Sandboxes),
 		SandboxGrants:      s.fetchSandboxGrants(r.Context(), requester, data.Sandboxes),
 		PushEnabled:        s.pushSvc != nil,
+		SlackAuthEnabled:   s.slackAuth != nil && s.slackAuth.Enabled(),
 		UserLogin:          requester,
 		EphemeralTemplate:  cfg.EphemeralTemplate,
 		PersistentTemplate: cfg.PersistentTemplate,

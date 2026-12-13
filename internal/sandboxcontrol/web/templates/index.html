@@ -301,6 +301,9 @@
       <input id="grant-oauth-access-input" type="password" placeholder="xoxe.xoxp-...">
     </label>
     <button type="submit" class="primary">Grant MCP</button>
+    {{if .SlackAuthEnabled}}
+    <button type="button" id="slack-oauth-btn" style="display:none;" class="primary" onclick="startSlackOAuth()">Slack でログイン (OAuth)</button>
+    {{end}}
     <div id="mcp-grant-status" class="muted" style="grid-column: 1 / -1;"></div>
   </form>
 
@@ -484,6 +487,17 @@
     document.getElementById("grant-gcp-sa-field").style.display = provider === "gcp" ? "" : "none";
     document.getElementById("grant-oauth-refresh-field").style.display = provider === "slack" ? "" : "none";
     document.getElementById("grant-oauth-access-field").style.display = provider === "slack" ? "" : "none";
+    const slackBtn = document.getElementById("slack-oauth-btn");
+    if (slackBtn) slackBtn.style.display = provider === "slack" ? "" : "none";
+  }
+  function startSlackOAuth() {
+    const sandbox = document.getElementById("grant-sandbox-select")?.value || "";
+    const profile = document.getElementById("grant-profile-select")?.value || "default";
+    if (!sandbox) {
+      alert("Select a sandbox first.");
+      return;
+    }
+    window.location.href = `/_control/slack/login?sandbox=${encodeURIComponent(sandbox)}&profile=${encodeURIComponent(profile)}`;
   }
   async function submitMCPGrant(ev) {
     ev.preventDefault();
