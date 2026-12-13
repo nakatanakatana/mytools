@@ -77,7 +77,7 @@ FROM docker.io/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689
 # renovate: datasource=npm depName=@earendil-works/pi-coding-agent
 ARG PI_VERSION=1.7.0
 # renovate: datasource=npm depName=@xterm/xterm
-ARG XTERM_VERSION=5.5.0
+ARG XTERM_VERSION=6.0.0
 # renovate: datasource=npm depName=@xterm/addon-fit
 ARG XTERM_FIT_VERSION=0.10.0
 RUN apt-get update && apt-get install -y --no-install-recommends \
