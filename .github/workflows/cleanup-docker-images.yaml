@@ -1,0 +1,35 @@
+name: Cleanup Docker Images
+
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print versions that would be deleted without deleting them"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Delete old untagged GHCR package versions
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          go run ./scripts/cleanup-ghcr-packages \
+            --owner="${{ github.repository_owner }}" \
+            --account-type=user \
+            --cut-off-days=7 \
+            --dry-run="${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}" \
+            --packages="mytools,sarif-to-codequality,nip05,wsl-keyring,nostr-relay,nostr-bridge,ff,litestream-controller,sandbox-control,credential-broker"
