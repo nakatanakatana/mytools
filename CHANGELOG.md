@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.18.3](https://github.com/nakatanakatana/mytools/compare/v0.18.2...v0.18.3) - 2026-12-13
+
+### Maintenance & Others
+- ci: add scheduled GHCR untagged package cleanup script and workflow by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/494
+- feat(agent-sandbox): add pi-sandbox, pty-supervisor, and Web-only sandbox-control with auto-suspend by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/493
+
 ## [v0.18.2](https://github.com/nakatanakatana/mytools/compare/v0.18.1...v0.18.2) - 2026-12-13
 
 ### Maintenance & Others
