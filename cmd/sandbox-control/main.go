@@ -76,9 +76,9 @@ func run(args []string, logger *slog.Logger) error {
 	go keyStore.StartRefreshLoop(ctx, cfg.SSHKeysRefreshInterval)
 
 	ghAuth := githubauth.NewManager(githubauth.Options{
-		ClientID:            cfg.GitHubAppClientID,
-		EgressProxyAdminURL: cfg.EgressProxyAdminURL,
-		Logger:              logger,
+		ClientID: cfg.GitHubAppClientID,
+		Broker:   grantBroker,
+		Logger:   logger,
 	})
 	defer ghAuth.Close()
 

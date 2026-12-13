@@ -22,25 +22,31 @@ import (
 )
 
 type fakeGHAuth struct {
-	enabled      bool
-	snap         githubauth.StatusSnapshot
-	loginFlow    githubauth.FlowStatus
-	logoutCalled bool
+	enabled       bool
+	snap          githubauth.StatusSnapshot
+	loginFlow     githubauth.FlowStatus
+	loginSandbox  string
+	loginOwner    string
+	logoutCalled  bool
+	logoutSandbox string
 }
 
 func (f *fakeGHAuth) Enabled() bool { return f.enabled }
-func (f *fakeGHAuth) Status(context.Context) githubauth.StatusSnapshot {
+func (f *fakeGHAuth) Status(_ context.Context, _ string) githubauth.StatusSnapshot {
 	return f.snap
 }
-func (f *fakeGHAuth) StartDeviceFlow(context.Context) (githubauth.FlowStatus, <-chan githubauth.FlowStatus, error) {
+func (f *fakeGHAuth) StartDeviceFlow(_ context.Context, sandboxID, owner string) (githubauth.FlowStatus, <-chan githubauth.FlowStatus, error) {
+	f.loginSandbox = sandboxID
+	f.loginOwner = owner
 	ch := make(chan githubauth.FlowStatus, 1)
-	ch <- githubauth.FlowStatus{State: githubauth.FlowStateCompleted}
+	ch <- githubauth.FlowStatus{State: githubauth.FlowStateCompleted, SandboxID: sandboxID}
 	close(ch)
 	return f.loginFlow, ch, nil
 }
-func (f *fakeGHAuth) Logout(context.Context) (*githubauth.ProxyStatus, error) {
+func (f *fakeGHAuth) Logout(_ context.Context, sandboxID string) (*githubauth.ProxyStatus, error) {
 	f.logoutCalled = true
-	return &githubauth.ProxyStatus{Mode: "app_installation", AppConfigured: true}, nil
+	f.logoutSandbox = sandboxID
+	return &githubauth.ProxyStatus{SandboxID: sandboxID, Mode: "none", AppConfigured: true}, nil
 }
 
 type fakeService struct {
@@ -278,21 +284,24 @@ func TestServer_HealthDashboardAndActions(t *testing.T) {
 
 	// GitHub Auth status JSON, Device Flow login JSON, and logout
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_control/api/github/status", nil))
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control/api/github/status?sandbox=dev-1", nil)))
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"user_oauth"`)
 
-	loginReq := httptest.NewRequest(http.MethodPost, "/_control/github/login", nil)
+	loginReq := withOwner(httptest.NewRequest(http.MethodPost, "/_control/github/login?sandbox=dev-1", nil))
 	loginReq.Header.Set("Accept", "application/json")
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, loginReq)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"WXYZ-9999"`)
+	assert.Equal(t, "dev-1", gh.loginSandbox)
+	assert.Equal(t, "alice@example.com", gh.loginOwner)
 
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/_control/github/logout", nil))
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPost, "/_control/github/logout?sandbox=dev-1", nil)))
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.True(t, gh.logoutCalled)
+	assert.Equal(t, "dev-1", gh.logoutSandbox)
 }
 
 func TestServer_RejectsMissingIdentityAndForbiddenActions(t *testing.T) {

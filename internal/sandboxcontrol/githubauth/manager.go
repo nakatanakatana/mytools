@@ -1,7 +1,6 @@
 package githubauth
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 )
 
 const (
@@ -31,8 +32,16 @@ const (
 	FlowStateFailed    FlowState = "failed"
 )
 
-// ProxyStatus mirrors GET /v1/github/status from egress-proxy-admin.
+// GrantBroker persists and revokes per-sandbox GitHub OAuth grants in credential-broker.
+type GrantBroker interface {
+	ListGrants(ctx context.Context, sandboxID string) ([]brokerclient.Grant, error)
+	PutGrant(ctx context.Context, sandboxID, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error)
+	DeleteGrant(ctx context.Context, sandboxID, provider string) error
+}
+
+// ProxyStatus summarizes the GitHub grant state for a sandbox in credential-broker.
 type ProxyStatus struct {
+	SandboxID          string `json:"sandbox_id,omitempty"`
 	Mode               string `json:"mode"`
 	UserTokenExpiresAt *int64 `json:"user_token_expires_at,omitempty"`
 	AppConfigured      bool   `json:"app_configured"`
@@ -42,13 +51,14 @@ type ProxyStatus struct {
 // It deliberately never includes device_code, access_token, or refresh_token.
 type FlowStatus struct {
 	State           FlowState  `json:"state"`
+	SandboxID       string     `json:"sandbox_id,omitempty"`
 	UserCode        string     `json:"user_code,omitempty"`
 	VerificationURI string     `json:"verification_uri,omitempty"`
 	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
 	Error           string     `json:"error,omitempty"`
 }
 
-// StatusSnapshot combines egress-proxy status with the current Device Flow session state.
+// StatusSnapshot combines credential-broker GitHub grant status with the current Device Flow session state.
 type StatusSnapshot struct {
 	DeviceFlowEnabled bool         `json:"device_flow_enabled"`
 	Proxy             *ProxyStatus `json:"proxy,omitempty"`
@@ -58,21 +68,21 @@ type StatusSnapshot struct {
 
 // Options configures a Manager.
 type Options struct {
-	ClientID            string
-	EgressProxyAdminURL string
-	GitHubBaseURL       string
-	HTTPClient          *http.Client
-	Logger              *slog.Logger
-	Now                 func() time.Time
-	MinPollInterval     time.Duration
-	SlowDownStep        time.Duration
+	ClientID        string
+	Broker          GrantBroker
+	GitHubBaseURL   string
+	HTTPClient      *http.Client
+	Logger          *slog.Logger
+	Now             func() time.Time
+	MinPollInterval time.Duration
+	SlowDownStep    time.Duration
 }
 
-// Manager orchestrates GitHub App Device Flow authentication and forwards obtained
-// user tokens to egress-proxy-admin without persisting secrets to disk.
+// Manager orchestrates GitHub App Device Flow authentication and registers obtained
+// per-sandbox user OAuth tokens with credential-broker.
 type Manager struct {
 	clientID      string
-	adminBaseURL  string
+	broker        GrantBroker
 	githubBaseURL string
 	httpClient    *http.Client
 	logger        *slog.Logger
@@ -92,7 +102,6 @@ func NewManager(opts Options) *Manager {
 	if ghBase == "" {
 		ghBase = defaultGitHubBaseURL
 	}
-	adminBase := strings.TrimRight(strings.TrimSpace(opts.EgressProxyAdminURL), "/")
 
 	hc := opts.HTTPClient
 	if hc == nil {
@@ -134,7 +143,7 @@ func NewManager(opts Options) *Manager {
 
 	return &Manager{
 		clientID:      strings.TrimSpace(opts.ClientID),
-		adminBaseURL:  adminBase,
+		broker:        opts.Broker,
 		githubBaseURL: ghBase,
 		httpClient:    hc,
 		logger:        logger,
@@ -147,7 +156,7 @@ func NewManager(opts Options) *Manager {
 
 // Enabled reports whether GitHub App Device Flow is configured.
 func (m *Manager) Enabled() bool {
-	return m.clientID != ""
+	return m.clientID != "" && m.broker != nil
 }
 
 // Close cancels any active background polling session.
@@ -160,73 +169,83 @@ func (m *Manager) Close() {
 	}
 }
 
-// GetProxyStatus queries GET /v1/github/status on egress-proxy-admin.
-func (m *Manager) GetProxyStatus(ctx context.Context) (*ProxyStatus, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.adminBaseURL+"/v1/github/status", nil)
+// GetProxyStatus queries credential-broker for the sandbox's GitHub grant status.
+func (m *Manager) GetProxyStatus(ctx context.Context, sandboxID string) (*ProxyStatus, error) {
+	sandboxID = strings.TrimSpace(sandboxID)
+	if sandboxID == "" {
+		return nil, errors.New("sandbox_id is required")
+	}
+	if m.broker == nil {
+		return nil, errors.New("credential-broker client is not configured")
+	}
+	grants, err := m.broker.ListGrants(ctx, sandboxID)
 	if err != nil {
-		return nil, fmt.Errorf("build egress-proxy status request: %w", err)
+		return nil, fmt.Errorf("query credential-broker grants: %w", err)
 	}
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := m.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("query egress-proxy status: %w", err)
+	st := &ProxyStatus{
+		SandboxID:     sandboxID,
+		Mode:          "none",
+		AppConfigured: m.clientID != "",
 	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("egress-proxy status returned HTTP %d", resp.StatusCode)
+	for _, g := range grants {
+		if g.Provider == "github" {
+			st.Mode = "user_oauth"
+			if g.Profile != "" && g.Profile != "github-oauth" {
+				st.Mode = g.Profile
+			}
+			if g.ExpiresAt != nil {
+				ts := g.ExpiresAt.UTC().Unix()
+				st.UserTokenExpiresAt = &ts
+			}
+			break
+		}
 	}
-	var st ProxyStatus
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&st); err != nil {
-		return nil, fmt.Errorf("decode egress-proxy status: %w", err)
-	}
-	return &st, nil
+	return st, nil
 }
 
-// Logout calls DELETE /v1/github/user-token on egress-proxy-admin and clears any active flow state.
-func (m *Manager) Logout(ctx context.Context) (*ProxyStatus, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, m.adminBaseURL+"/v1/github/user-token", nil)
-	if err != nil {
-		return nil, fmt.Errorf("build egress-proxy logout request: %w", err)
+// Logout revokes the sandbox's GitHub grant in credential-broker and clears any active flow for it.
+func (m *Manager) Logout(ctx context.Context, sandboxID string) (*ProxyStatus, error) {
+	sandboxID = strings.TrimSpace(sandboxID)
+	if sandboxID == "" {
+		return nil, errors.New("sandbox_id is required")
 	}
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := m.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("delete github user token: %w", err)
+	if m.broker == nil {
+		return nil, errors.New("credential-broker client is not configured")
 	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("egress-proxy logout returned HTTP %d", resp.StatusCode)
-	}
-	var st ProxyStatus
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&st); err != nil {
-		return nil, fmt.Errorf("decode egress-proxy logout response: %w", err)
+	if err := m.broker.DeleteGrant(ctx, sandboxID, "github"); err != nil {
+		return nil, fmt.Errorf("revoke github grant in credential-broker: %w", err)
 	}
 
 	m.mu.Lock()
-	if m.cancel != nil {
-		m.cancel()
-		m.cancel = nil
+	if m.flow.SandboxID == "" || m.flow.SandboxID == sandboxID {
+		if m.cancel != nil {
+			m.cancel()
+			m.cancel = nil
+		}
+		m.flow = FlowStatus{State: FlowStateIdle}
 	}
-	m.flow = FlowStatus{State: FlowStateIdle}
 	m.mu.Unlock()
 
-	return &st, nil
+	return &ProxyStatus{
+		SandboxID:     sandboxID,
+		Mode:          "none",
+		AppConfigured: m.clientID != "",
+	}, nil
 }
 
-// Status returns a combined snapshot of egress-proxy status and current Device Flow state.
-func (m *Manager) Status(ctx context.Context) StatusSnapshot {
+// Status returns a combined snapshot of credential-broker GitHub grant status (when sandboxID is non-empty)
+// and current Device Flow state.
+func (m *Manager) Status(ctx context.Context, sandboxID string) StatusSnapshot {
 	snap := StatusSnapshot{
 		DeviceFlowEnabled: m.Enabled(),
 	}
-	st, err := m.GetProxyStatus(ctx)
-	if err != nil {
-		snap.ProxyError = err.Error()
-	} else {
-		snap.Proxy = st
+	if strings.TrimSpace(sandboxID) != "" {
+		st, err := m.GetProxyStatus(ctx, sandboxID)
+		if err != nil {
+			snap.ProxyError = err.Error()
+		} else {
+			snap.Proxy = st
+		}
 	}
 
 	m.mu.Lock()
@@ -254,18 +273,20 @@ type accessTokenResponse struct {
 	ErrorDesc    string `json:"error_description"`
 }
 
-type putUserTokenRequest struct {
-	AccessToken  string `json:"access_token"`
-	ExpiresIn    int    `json:"expires_in,omitempty"`
-	RefreshToken string `json:"refresh_token,omitempty"`
-}
-
-// StartDeviceFlow initiates a GitHub App Device Flow and starts background polling.
+// StartDeviceFlow initiates a GitHub App Device Flow for the target sandbox and starts background polling.
 // Only one Device Flow may be active at a time; starting a new one cancels any previous session.
 // The returned channel receives the terminal FlowStatus (completed or failed) and is then closed.
-func (m *Manager) StartDeviceFlow(ctx context.Context) (FlowStatus, <-chan FlowStatus, error) {
+func (m *Manager) StartDeviceFlow(ctx context.Context, sandboxID, owner string) (FlowStatus, <-chan FlowStatus, error) {
 	if !m.Enabled() {
-		return FlowStatus{}, nil, errors.New("github device flow is disabled (GITHUB_APP_CLIENT_ID is not configured)")
+		return FlowStatus{}, nil, errors.New("github device flow is disabled (GITHUB_APP_CLIENT_ID or credential-broker is not configured)")
+	}
+	sandboxID = strings.TrimSpace(sandboxID)
+	owner = strings.TrimSpace(owner)
+	if sandboxID == "" {
+		return FlowStatus{}, nil, errors.New("sandbox_id is required")
+	}
+	if owner == "" {
+		return FlowStatus{}, nil, errors.New("owner is required")
 	}
 
 	dcResp, err := m.requestDeviceCode(ctx)
@@ -286,6 +307,7 @@ func (m *Manager) StartDeviceFlow(ctx context.Context) (FlowStatus, <-chan FlowS
 
 	status := FlowStatus{
 		State:           FlowStatePending,
+		SandboxID:       sandboxID,
 		UserCode:        dcResp.UserCode,
 		VerificationURI: dcResp.VerificationURI,
 		ExpiresAt:       &expiresAt,
@@ -307,7 +329,7 @@ func (m *Manager) StartDeviceFlow(ctx context.Context) (FlowStatus, <-chan FlowS
 	deviceCode := dcResp.DeviceCode
 	dcResp.DeviceCode = ""
 
-	go m.pollLoop(pollCtx, sid, deviceCode, interval, done)
+	go m.pollLoop(pollCtx, sid, sandboxID, owner, deviceCode, interval, done)
 
 	return status, done, nil
 }
@@ -346,7 +368,7 @@ func (m *Manager) requestDeviceCode(ctx context.Context) (*deviceCodeResponse, e
 	return &dc, nil
 }
 
-func (m *Manager) pollLoop(ctx context.Context, sid uint64, deviceCode string, interval time.Duration, done chan<- FlowStatus) {
+func (m *Manager) pollLoop(ctx context.Context, sid uint64, sandboxID, owner, deviceCode string, interval time.Duration, done chan<- FlowStatus) {
 	defer func() {
 		deviceCode = ""
 		close(done)
@@ -357,7 +379,7 @@ func (m *Manager) pollLoop(ctx context.Context, sid uint64, deviceCode string, i
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			final := m.finishSession(sid, FlowStateFailed, "device flow expired or cancelled")
+			final := m.finishSession(sid, sandboxID, FlowStateFailed, "device flow expired or cancelled")
 			done <- final
 			return
 		case <-timer.C:
@@ -366,7 +388,7 @@ func (m *Manager) pollLoop(ctx context.Context, sid uint64, deviceCode string, i
 		tokResp, err := m.pollAccessToken(ctx, deviceCode)
 		if err != nil {
 			if ctx.Err() != nil {
-				final := m.finishSession(sid, FlowStateFailed, "device flow expired or cancelled")
+				final := m.finishSession(sid, sandboxID, FlowStateFailed, "device flow expired or cancelled")
 				done <- final
 				return
 			}
@@ -375,21 +397,17 @@ func (m *Manager) pollLoop(ctx context.Context, sid uint64, deviceCode string, i
 		}
 
 		if tokResp.AccessToken != "" {
-			putErr := m.putUserToken(ctx, putUserTokenRequest{
-				AccessToken:  tokResp.AccessToken,
-				ExpiresIn:    tokResp.ExpiresIn,
-				RefreshToken: tokResp.RefreshToken,
-			})
+			putErr := m.putUserToken(ctx, sandboxID, owner, tokResp)
 			tokResp.AccessToken = ""
 			tokResp.RefreshToken = ""
 			if putErr != nil {
-				m.logger.Error("failed to register github user token with egress-proxy", "error", putErr)
-				final := m.finishSession(sid, FlowStateFailed, fmt.Sprintf("failed to register token with egress-proxy: %v", putErr))
+				m.logger.Error("failed to register github user token with credential-broker", "sandbox_id", sandboxID, "error", putErr)
+				final := m.finishSession(sid, sandboxID, FlowStateFailed, fmt.Sprintf("failed to register token with credential-broker: %v", putErr))
 				done <- final
 				return
 			}
-			m.logger.Info("registered github user token via device flow")
-			final := m.finishSession(sid, FlowStateCompleted, "")
+			m.logger.Info("registered github user token via device flow", "sandbox_id", sandboxID, "owner", owner)
+			final := m.finishSession(sid, sandboxID, FlowStateCompleted, "")
 			done <- final
 			return
 		}
@@ -407,11 +425,11 @@ func (m *Manager) pollLoop(ctx context.Context, sid uint64, deviceCode string, i
 			interval = next
 			continue
 		case "expired_token":
-			final := m.finishSession(sid, FlowStateFailed, "device code expired before authorization completed")
+			final := m.finishSession(sid, sandboxID, FlowStateFailed, "device code expired before authorization completed")
 			done <- final
 			return
 		case "access_denied":
-			final := m.finishSession(sid, FlowStateFailed, "authorization was denied by user")
+			final := m.finishSession(sid, sandboxID, FlowStateFailed, "authorization was denied by user")
 			done <- final
 			return
 		default:
@@ -419,7 +437,7 @@ func (m *Manager) pollLoop(ctx context.Context, sid uint64, deviceCode string, i
 			if msg == "" {
 				msg = "unexpected empty response from github token endpoint"
 			}
-			final := m.finishSession(sid, FlowStateFailed, fmt.Sprintf("github device flow failed: %s", msg))
+			final := m.finishSession(sid, sandboxID, FlowStateFailed, fmt.Sprintf("github device flow failed: %s", msg))
 			done <- final
 			return
 		}
@@ -456,37 +474,36 @@ func (m *Manager) pollAccessToken(ctx context.Context, deviceCode string) (*acce
 	return &tr, nil
 }
 
-func (m *Manager) putUserToken(ctx context.Context, payload putUserTokenRequest) error {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return errors.New("marshal user token payload")
+func (m *Manager) putUserToken(ctx context.Context, sandboxID, owner string, tokResp *accessTokenResponse) error {
+	if m.broker == nil {
+		return errors.New("credential-broker client is not configured")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, m.adminBaseURL+"/v1/github/user-token", bytes.NewReader(body))
-	if err != nil {
-		return errors.New("build egress-proxy user-token request")
+	oauth := &brokerclient.OAuthTokens{
+		AccessToken:  tokResp.AccessToken,
+		RefreshToken: tokResp.RefreshToken,
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.ContentLength = int64(len(body))
-
-	resp, err := m.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("egress-proxy user-token request failed: %w", err)
+	if tokResp.ExpiresIn > 0 {
+		exp := m.now().UTC().Add(time.Duration(tokResp.ExpiresIn) * time.Second)
+		oauth.AccessTokenExpiresAt = &exp
 	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("egress-proxy user-token returned HTTP %d", resp.StatusCode)
+	_, err := m.broker.PutGrant(ctx, sandboxID, "github", brokerclient.GrantRequest{
+		Owner:   owner,
+		Profile: "github-oauth",
+		OAuth:   oauth,
+	})
+	if err != nil {
+		return fmt.Errorf("credential-broker put github grant failed: %w", err)
 	}
 	return nil
 }
 
-func (m *Manager) finishSession(sid uint64, state FlowState, errMsg string) FlowStatus {
+func (m *Manager) finishSession(sid uint64, sandboxID string, state FlowState, errMsg string) FlowStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	final := FlowStatus{
-		State: state,
-		Error: errMsg,
+		State:     state,
+		SandboxID: sandboxID,
+		Error:     errMsg,
 	}
 	if m.sessionID == sid {
 		m.flow = final

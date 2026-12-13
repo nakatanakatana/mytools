@@ -116,22 +116,22 @@
     </div>
     {{if .GitHubAuth}}
     <div class="card" id="github-auth-card">
-      <div class="muted">GitHub Auth (egress-proxy)</div>
-      {{if .GitHubAuth.Proxy}}
-      <div class="metric" style="font-size:1.25rem;"><code>{{.GitHubAuth.Proxy.Mode}}</code></div>
-      {{if .GitHubTokenExpires}}<div class="muted">Expires: {{.GitHubTokenExpires}}</div>{{end}}
-      {{else}}
-      <div class="muted" style="color:var(--danger);">{{.GitHubAuth.ProxyError}}</div>
-      {{end}}
+      <div class="muted">GitHub Auth (credential-broker)</div>
       {{if .GitHubAuth.DeviceFlowEnabled}}
       <div class="actions" style="margin-top:0.5rem;">
+        <select id="github-sandbox-select" aria-label="Target sandbox">
+          {{range .Data.Sandboxes}}
+          <option value="{{.Name}}">{{.Name}}</option>
+          {{else}}
+          <option value="">(no sandbox)</option>
+          {{end}}
+        </select>
         <button type="button" class="primary" onclick="startGitHubDeviceFlow()">GitHub でログイン (Device Flow)</button>
-        {{if and .GitHubAuth.Proxy (eq .GitHubAuth.Proxy.Mode "user_oauth")}}
-        <form method="post" action="/_control/github/logout"><button type="submit">ログアウト (App Installation へ戻す)</button></form>
-        {{end}}
+        <button type="button" onclick="revokeGitHubGrant()">Revoke</button>
       </div>
       <div id="github-device-flow-box" class="muted" style="margin-top:0.5rem;">
         {{if eq .GitHubAuth.Flow.State "pending"}}
+        Sandbox: <code>{{.GitHubAuth.Flow.SandboxID}}</code> ·
         Code: <strong><code>{{.GitHubAuth.Flow.UserCode}}</code></strong> ·
         <a href="{{.GitHubAuth.Flow.VerificationURI}}" target="_blank" rel="noopener">{{.GitHubAuth.Flow.VerificationURI}}</a>
         (waiting for authorization...)
@@ -358,9 +358,15 @@
   }
   async function startGitHubDeviceFlow() {
     const box = document.getElementById("github-device-flow-box");
+    const select = document.getElementById("github-sandbox-select");
+    const sandbox = select ? select.value : "";
+    if (!sandbox) {
+      renderDeviceFlowStatus(box, { state: "failed", error: "Select a sandbox first" });
+      return;
+    }
     if (box) box.textContent = "Starting GitHub Device Flow...";
     try {
-      const res = await fetch("/_control/github/login", {
+      const res = await fetch(`/_control/github/login?sandbox=${encodeURIComponent(sandbox)}`, {
         method: "POST",
         headers: { Accept: "application/json" }
       });
@@ -372,6 +378,29 @@
       const flow = await res.json();
       renderDeviceFlowStatus(box, flow);
       pollGitHubDeviceFlow();
+    } catch (err) {
+      renderDeviceFlowStatus(box, { state: "failed", error: String(err) });
+    }
+  }
+  async function revokeGitHubGrant() {
+    const box = document.getElementById("github-device-flow-box");
+    const select = document.getElementById("github-sandbox-select");
+    const sandbox = select ? select.value : "";
+    if (!sandbox) {
+      renderDeviceFlowStatus(box, { state: "failed", error: "Select a sandbox first" });
+      return;
+    }
+    try {
+      const res = await fetch(`/_control/github/logout?sandbox=${encodeURIComponent(sandbox)}`, {
+        method: "POST",
+        headers: { Accept: "application/json" }
+      });
+      if (!res.ok) {
+        const txt = await res.text();
+        renderDeviceFlowStatus(box, { state: "failed", error: txt.trim() || `HTTP ${res.status}` });
+        return;
+      }
+      if (box) box.textContent = `Revoked GitHub grant for ${sandbox}`;
     } catch (err) {
       renderDeviceFlowStatus(box, { state: "failed", error: String(err) });
     }
