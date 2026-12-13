@@ -3,8 +3,10 @@
 BINARY_NAME=mytools
 BUILD_DIR=dist
 
-CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.21.0
-SQLETCH ?= go run github.com/moznion/go-sqletch/cmd/sqletch@v0.0.9
+CONTROLLER_GEN_VERSION ?= v0.21.0
+SQLETCH_VERSION ?= v0.0.9
+CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN_VERSION)
+SQLETCH ?= go run github.com/moznion/go-sqletch/cmd/sqletch@$(SQLETCH_VERSION)
 
 build:
 	mkdir -p $(BUILD_DIR)
