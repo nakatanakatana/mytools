@@ -83,7 +83,8 @@ func BaseMetadata(grant *store.Grant) map[string]any {
 	if grant == nil {
 		return map[string]any{}
 	}
-	tools := append([]string(nil), grant.AllowedTools...)
+	tools := make([]string, 0, len(grant.AllowedTools))
+	tools = append(tools, grant.AllowedTools...)
 	metadata := map[string]any{
 		"sandbox_id":    grant.SandboxID,
 		"owner":         grant.Owner,

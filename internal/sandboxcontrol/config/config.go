@@ -69,6 +69,9 @@ type Config struct {
 	InsecureAllowAnySSHKey          bool
 	AllowUnauthenticatedPreview     bool
 	GitHubAppClientID               string
+	SlackClientID                   string
+	SlackClientSecret               string
+	SlackOAuthUserScopes            string
 	EgressProxyAdminURL             string
 	CredentialBrokerAdminURL        string
 	RouterScopedTokenPrivateKeyPath string
@@ -113,6 +116,9 @@ func Default() Config {
 		InsecureAllowAnySSHKey:          envBoolOrDefault("INSECURE_ALLOW_ANY_SSH_KEY", false),
 		AllowUnauthenticatedPreview:     envBoolOrDefault("ALLOW_UNAUTHENTICATED_PREVIEW", false),
 		GitHubAppClientID:               os.Getenv("GITHUB_APP_CLIENT_ID"),
+		SlackClientID:                   os.Getenv("SLACK_CLIENT_ID"),
+		SlackClientSecret:               os.Getenv("SLACK_CLIENT_SECRET"),
+		SlackOAuthUserScopes:            os.Getenv("SLACK_OAUTH_USER_SCOPES"),
 		EgressProxyAdminURL:             envOrDefault("EGRESS_PROXY_ADMIN_URL", DefaultEgressProxyAdminURL),
 		CredentialBrokerAdminURL:        envOrDefault("CREDENTIAL_BROKER_ADMIN_URL", DefaultCredentialBrokerAdminURL),
 		RouterScopedTokenPrivateKeyPath: os.Getenv("SANDBOX_ROUTER_SCOPED_TOKEN_PRIVATE_KEY_PATH"),
