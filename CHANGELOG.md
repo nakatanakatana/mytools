@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.18.6](https://github.com/nakatanakatana/mytools/compare/v0.18.5...v0.18.6) - 2026-12-13
+
+### Maintenance & Others
+- feat(agent-sandbox): add Slack OAuth Web UI login and fix empty allowed_tools JSON array by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/505
+
 ## [v0.18.5](https://github.com/nakatanakatana/mytools/compare/v0.18.4...v0.18.5) - 2026-12-13
 
 ### Maintenance & Others
