@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.18.5](https://github.com/nakatanakatana/mytools/compare/v0.18.4...v0.18.5) - 2026-12-13
+
+### Maintenance & Others
+- feat(agent-sandbox): add Pi AGENTS.md/skills profiles and Web Push notifications by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/503
+- Update Node.js to v26 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/499
+- Update dependency @xterm/xterm to v6 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/498
+
 ## [v0.18.4](https://github.com/nakatanakatana/mytools/compare/v0.18.3...v0.18.4) - 2026-12-13
 
 ### Maintenance & Others
