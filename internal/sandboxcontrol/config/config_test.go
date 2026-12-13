@@ -84,8 +84,8 @@ func TestParse_ValidationErrors(t *testing.T) {
 		args []string
 	}{
 		{
-			name: "missing ssh key source",
-			args: nil,
+			name: "non-positive idle suspend interval",
+			args: []string{"--idle-suspend-interval=0s"},
 		},
 		{
 			name: "invalid namespace",

@@ -13,9 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nakatanakatana/mytools/internal/ptysupervisor"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/proxy"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
@@ -51,17 +53,29 @@ type GitHubAuthService interface {
 	Logout(ctx context.Context, sandboxID string) (*githubauth.ProxyStatus, error)
 }
 
+// StatusFetcher queries a sandbox's OSC 7501 status from pty-supervisor.
+type StatusFetcher interface {
+	GetStatus(ctx context.Context, sandboxName, sandboxUID string) (*ptysupervisor.StatusSnapshot, error)
+}
+
 // Server serves the Web UI, health probes, JSON API, and preview reverse proxy.
 type Server struct {
-	svc     ControlService
-	ghAuth  GitHubAuthService
-	preview *proxy.PreviewHandler
-	tmpl    *template.Template
-	mux     *http.ServeMux
+	svc           ControlService
+	ghAuth        GitHubAuthService
+	statusFetcher StatusFetcher
+	preview       *proxy.PreviewHandler
+	tmpl          *template.Template
+	mux           *http.ServeMux
+}
+
+// SetStatusFetcher configures optional OSC 7501 status fetching for dashboard badges.
+func (s *Server) SetStatusFetcher(f StatusFetcher) {
+	s.statusFetcher = f
 }
 
 type dashboardView struct {
 	Data               *service.DashboardData
+	AgentStatuses      map[string]*ptysupervisor.StatusSnapshot
 	GitHubAuth         *githubauth.StatusSnapshot
 	GitHubTokenExpires string
 	ActivePreview      string
@@ -161,6 +175,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	cfg := s.svc.Config()
 	view := dashboardView{
 		Data:               data,
+		AgentStatuses:      s.fetchAgentStatuses(r.Context(), data.Sandboxes),
 		UserLogin:          requester,
 		EphemeralTemplate:  cfg.EphemeralTemplate,
 		PersistentTemplate: cfg.PersistentTemplate,
@@ -184,6 +199,25 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	if err := s.tmpl.Execute(w, view); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
+}
+
+func (s *Server) fetchAgentStatuses(ctx context.Context, sandboxes []k8s.SandboxInfo) map[string]*ptysupervisor.StatusSnapshot {
+	if s.statusFetcher == nil || len(sandboxes) == 0 {
+		return nil
+	}
+	out := make(map[string]*ptysupervisor.StatusSnapshot, len(sandboxes))
+	for _, sb := range sandboxes {
+		if sb.Suspended || !sb.Ready {
+			continue
+		}
+		reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		st, err := s.statusFetcher.GetStatus(reqCtx, sb.Name, sb.UID)
+		cancel()
+		if err == nil && st != nil {
+			out[sb.Name] = st
+		}
+	}
+	return out
 }
 
 func (s *Server) handleOverviewJSON(w http.ResponseWriter, r *http.Request) {

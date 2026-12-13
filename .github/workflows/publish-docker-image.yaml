@@ -110,6 +110,9 @@ jobs:
           - name: credential-broker
             context: .
             target: credential-broker
+          - name: pi-sandbox
+            context: .
+            target: pi-sandbox
     runs-on: ${{ matrix.platform.runner }}
     steps:
       - name: Prepare
@@ -174,6 +177,7 @@ jobs:
           - litestream-controller
           - sandbox-control
           - credential-broker
+          - pi-sandbox
     runs-on: ubuntu-latest
     steps:
       - name: Download digests

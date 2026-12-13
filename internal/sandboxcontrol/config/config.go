@@ -18,12 +18,12 @@ const (
 	DefaultNamespace                = "sandbox"
 	DefaultRouterURL                = "http://sandbox-router-svc.agent-sandbox-system.svc.cluster.local:8080"
 	DefaultSnapshotClassName        = "rook-ceph-rbd-snapshot"
-	DefaultEphemeralTemplate        = "opencode-ephemeral"
-	DefaultEphemeralWarmPool        = "opencode-ephemeral-pool"
-	DefaultPersistentTemplate       = "opencode-persistent"
+	DefaultEphemeralTemplate        = "pi-ephemeral"
+	DefaultEphemeralWarmPool        = "pi-ephemeral-pool"
+	DefaultPersistentTemplate       = "pi-persistent"
 	DefaultWorkspaceVolumeName      = "workspace"
 	DefaultOpenCodePort             = 4096
-	DefaultExecContainer            = "opencode"
+	DefaultExecContainer            = "pi"
 	DefaultExecShell                = "/bin/sh"
 	DefaultResumeTimeout            = 2 * time.Minute
 	DefaultSSHGitLabBaseURL         = "https://gitlab.com"
@@ -32,6 +32,7 @@ const (
 	DefaultCredentialBrokerAdminURL = "http://credential-broker.proxy.svc.cluster.local:9002"
 	DefaultRouterTokenKeyID         = "sandbox-control"
 	DefaultRouterTokenTTL           = 5 * time.Minute
+	DefaultIdleSuspendInterval      = time.Minute
 )
 
 var (
@@ -72,6 +73,8 @@ type Config struct {
 	RouterScopedTokenKeyID          string
 	RouterScopedTokenTTL            time.Duration
 	DisablePodExec                  bool
+	IdleSuspendEnabled              bool
+	IdleSuspendInterval             time.Duration
 	Kubeconfig                      string
 }
 
@@ -107,7 +110,9 @@ func Default() Config {
 		RouterScopedTokenPrivateKeyPath: os.Getenv("SANDBOX_ROUTER_SCOPED_TOKEN_PRIVATE_KEY_PATH"),
 		RouterScopedTokenKeyID:          envOrDefault("SANDBOX_ROUTER_SCOPED_TOKEN_KEY_ID", DefaultRouterTokenKeyID),
 		RouterScopedTokenTTL:            envDurationOrDefault("SANDBOX_ROUTER_SCOPED_TOKEN_TTL", DefaultRouterTokenTTL),
-		DisablePodExec:                  envBoolOrDefault("DISABLE_POD_EXEC", false),
+		DisablePodExec:                  envBoolOrDefault("DISABLE_POD_EXEC", true),
+		IdleSuspendEnabled:              envBoolOrDefault("IDLE_SUSPEND_ENABLED", true),
+		IdleSuspendInterval:             envDurationOrDefault("IDLE_SUSPEND_INTERVAL", DefaultIdleSuspendInterval),
 		Kubeconfig:                      os.Getenv("KUBECONFIG"),
 	}
 	return cfg
@@ -149,7 +154,9 @@ func Parse(args []string) (Config, error) {
 	fs.StringVar(&cfg.RouterScopedTokenPrivateKeyPath, "router-scoped-token-private-key-path", cfg.RouterScopedTokenPrivateKeyPath, "Path to the Ed25519 private key used to mint sandbox-router scoped tokens (disabled when empty).")
 	fs.StringVar(&cfg.RouterScopedTokenKeyID, "router-scoped-token-key-id", cfg.RouterScopedTokenKeyID, "Key ID embedded in sandbox-router scoped tokens.")
 	fs.DurationVar(&cfg.RouterScopedTokenTTL, "router-scoped-token-ttl", cfg.RouterScopedTokenTTL, "Lifetime of sandbox-router scoped tokens.")
-	fs.BoolVar(&cfg.DisablePodExec, "disable-pod-exec", cfg.DisablePodExec, "Disable direct pods/exec access (requires a PTY supervisor in the sandbox for SSH attach).")
+	fs.BoolVar(&cfg.DisablePodExec, "disable-pod-exec", cfg.DisablePodExec, "Disable direct pods/exec access.")
+	fs.BoolVar(&cfg.IdleSuspendEnabled, "idle-suspend-enabled", cfg.IdleSuspendEnabled, "Automatically suspend idle persistent sandboxes when pty-supervisor reports can_suspend=true.")
+	fs.DurationVar(&cfg.IdleSuspendInterval, "idle-suspend-interval", cfg.IdleSuspendInterval, "Polling interval for automatic idle sandbox suspension.")
 	fs.StringVar(&cfg.Kubeconfig, "kubeconfig", cfg.Kubeconfig, "Path to kubeconfig file (uses in-cluster config if empty).")
 
 	if err := fs.Parse(args); err != nil {
@@ -218,8 +225,8 @@ func (c Config) Validate() error {
 			return fmt.Errorf("invalid GitLab username %q", u)
 		}
 	}
-	if !c.InsecureAllowAnySSHKey && !c.HasSSHKeySources() {
-		return errors.New("at least one SSH authorized key source (--ssh-github-users, --ssh-gitlab-users, --ssh-authorized-keys-path, or --ssh-authorized-keys) is required unless --insecure-allow-any-ssh-key is set")
+	if c.IdleSuspendInterval <= 0 {
+		return errors.New("idle-suspend-interval must be positive")
 	}
 	return nil
 }

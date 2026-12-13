@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pi Sandbox Terminal</title>
+  <link rel="stylesheet" href="./static/xterm.css">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1117;
+      --bar: #161b22;
+      --border: #30363d;
+      --fg: #e6edf3;
+      --muted: #8b949e;
+      --working: #d29922;
+      --idle: #3fb950;
+      --blocked: #f85149;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    body { display: flex; flex-direction: column; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 6px 12px; background: var(--bar); border-bottom: 1px solid var(--border);
+      font-size: 12px; gap: 12px;
+    }
+    .left, .right { display: flex; align-items: center; gap: 10px; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-weight: 600; background: #21262d; color: var(--fg); }
+    .badge.working { background: rgba(210, 153, 34, 0.2); color: var(--working); }
+    .badge.idle, .badge.done { background: rgba(63, 185, 80, 0.2); color: var(--idle); }
+    .badge.blocked, .badge.error { background: rgba(248, 81, 73, 0.2); color: var(--blocked); }
+    button {
+      background: #21262d; color: var(--fg); border: 1px solid var(--border);
+      border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px;
+    }
+    button:hover { background: #30363d; }
+    #terminal { flex: 1; width: 100%; overflow: hidden; padding: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="left">
+      <strong>Pi Sandbox</strong>
+      <span id="state-badge" class="badge">connecting</span>
+      <span id="state-msg" style="color: var(--muted);"></span>
+    </div>
+    <div class="right">
+      <span id="conn-status" style="color: var(--muted);">disconnected</span>
+      <button type="button" id="reconnect-btn">Reconnect</button>
+    </div>
+  </header>
+  <div id="terminal"></div>
+  <script src="./static/xterm.js"></script>
+  <script src="./static/addon-fit.js"></script>
+  <script>
+    const term = new window.Terminal({
+      cursorBlink: true,
+      fontSize: 14,
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      theme: { background: '#0f1117', foreground: '#e6edf3' }
+    });
+    const fitAddon = new window.FitAddon.FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(document.getElementById('terminal'));
+    fitAddon.fit();
+
+    const connEl = document.getElementById('conn-status');
+    const badgeEl = document.getElementById('state-badge');
+    const msgEl = document.getElementById('state-msg');
+    const encoder = new TextEncoder();
+    let ws = null;
+
+    function sendResize() {
+      fitAddon.fit();
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+      }
+    }
+
+    function connect() {
+      if (ws) { try { ws.close(); } catch (_) {} }
+      const wsURL = new URL('./ws/pty', window.location.href);
+      wsURL.protocol = wsURL.protocol === 'https:' ? 'wss:' : 'ws:';
+      connEl.textContent = 'connecting...';
+      ws = new WebSocket(wsURL.toString());
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => {
+        connEl.textContent = 'connected';
+        sendResize();
+        term.focus();
+      };
+      ws.onmessage = (ev) => {
+        if (ev.data instanceof ArrayBuffer) {
+          term.write(new Uint8Array(ev.data));
+        } else {
+          term.write(ev.data);
+        }
+      };
+      ws.onclose = () => {
+        connEl.textContent = 'disconnected';
+      };
+      ws.onerror = () => {
+        connEl.textContent = 'error';
+      };
+    }
+
+    term.onData((data) => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(encoder.encode(data));
+      }
+    });
+
+    // Support Ctrl+Shift+C / Ctrl+Shift+V (and Cmd+C when text is selected) via Clipboard API.
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type !== 'keydown') return true;
+      const key = ev.key.toLowerCase();
+      if ((ev.ctrlKey && ev.shiftKey && key === 'c') || (ev.metaKey && key === 'c' && term.hasSelection())) {
+        const sel = term.getSelection();
+        if (sel && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(sel).catch(() => {});
+        }
+        return false;
+      }
+      if (ev.ctrlKey && ev.shiftKey && key === 'v') {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          navigator.clipboard.readText().then((txt) => {
+            if (txt) term.paste(txt);
+          }).catch(() => {});
+          return false;
+        }
+      }
+      return true;
+    });
+
+    // Support OSC 52 (clipboard write from TUI apps inside the sandbox).
+    term.parser.registerOscHandler(52, (data) => {
+      const idx = data.indexOf(';');
+      if (idx === -1) return false;
+      const b64 = data.slice(idx + 1);
+      if (!b64 || b64 === '?') return true; // Never expose host clipboard on OSC 52 read queries.
+      try {
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        const text = new TextDecoder().decode(bytes);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+      } catch (_) {}
+      return true;
+    });
+
+    window.addEventListener('resize', sendResize);
+    document.getElementById('reconnect-btn').addEventListener('click', connect);
+
+    async function pollStatus() {
+      try {
+        const res = await fetch('./status', { headers: { Accept: 'application/json' } });
+        if (!res.ok) return;
+        const st = await res.json();
+        badgeEl.textContent = st.state || 'unknown';
+        badgeEl.className = 'badge ' + (st.state || '');
+        msgEl.textContent = st.msg || '';
+      } catch (_) {}
+    }
+
+    connect();
+    pollStatus();
+    setInterval(pollStatus, 3000);
+  </script>
+</body>
+</html>
