@@ -83,10 +83,12 @@ ARG XTERM_FIT_VERSION=0.11.0
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
+    fd-find \
     git \
     jq \
     openssh-client \
     ripgrep \
+    && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_VERSION} \
     && mkdir -p /opt/pty-supervisor/static /tmp/xterm-bundle \

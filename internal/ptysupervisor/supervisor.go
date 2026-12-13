@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -418,12 +419,26 @@ func (s *Supervisor) syncAgentConfig() error {
 		if err != nil {
 			return err
 		}
+		if name == "models.json" {
+			data = expandSandboxEnv(data)
+		}
 		dst := filepath.Join(agentDir, name)
 		if err := os.WriteFile(dst, data, 0o600); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func expandSandboxEnv(raw []byte) []byte {
+	s := string(raw)
+	if id := os.Getenv("SANDBOX_ID"); id != "" {
+		s = strings.ReplaceAll(s, "$SANDBOX_ID", id)
+	}
+	if tmpl := os.Getenv("SANDBOX_TEMPLATE"); tmpl != "" {
+		s = strings.ReplaceAll(s, "$SANDBOX_TEMPLATE", tmpl)
+	}
+	return []byte(s)
 }
 
 func randomHexToken(numBytes int) (string, error) {

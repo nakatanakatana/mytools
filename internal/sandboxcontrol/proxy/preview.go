@@ -120,28 +120,20 @@ func (h *PreviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sandbox, ok := h.ensureReady(w, r, sandboxName, userLogin)
-	if !ok {
-		return
-	}
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     PreviewTargetCookieName,
-		Value:    fmt.Sprintf("%s:%d", sandbox.Name, port),
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   isHTTPSRequest(r),
-	})
-
-	// WebSocket upgrades and non-GET/HEAD requests proxy directly; browser GET/HEAD navigations
-	// redirect to root-relative paths so SPAs (e.g. OpenCode SolidJS Router) see window.location.pathname at "/".
-	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		location := restPath
+	// Ensure /preview/<sandbox>/<port> redirects to /preview/<sandbox>/<port>/ so
+	// relative URLs (./static/..., ./ws/pty, ./status) resolve under the sandbox prefix.
+	canonicalBase := fmt.Sprintf("/preview/%s/%d", sandboxName, port)
+	if r.URL.Path == canonicalBase && !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		location := canonicalBase + "/"
 		if r.URL.RawQuery != "" {
 			location += "?" + r.URL.RawQuery
 		}
 		http.Redirect(w, r, location, http.StatusFound)
+		return
+	}
+
+	sandbox, ok := h.ensureReady(w, r, sandboxName, userLogin)
+	if !ok {
 		return
 	}
 
@@ -161,40 +153,14 @@ func ClearPreviewCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ServeFallback proxies unmatched root-relative SPA/dev-server requests using the
-// sandbox_preview_target cookie set by /preview/{sandbox}/{port}/...
+// ServeFallback handles unmatched root paths by redirecting GET / to /_control
+// and returning 404 for all other paths.
 func (h *PreviewHandler) ServeFallback(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie(PreviewTargetCookieName)
-	if err != nil || strings.TrimSpace(cookie.Value) == "" {
-		if r.Method == http.MethodGet && r.URL.Path == "/" {
-			http.Redirect(w, r, ControlBasePath, http.StatusFound)
-			return
-		}
-		http.NotFound(w, r)
+	if r.Method == http.MethodGet && r.URL.Path == "/" {
+		http.Redirect(w, r, ControlBasePath, http.StatusFound)
 		return
 	}
-
-	sandboxName, port, err := ParsePreviewTargetCookie(cookie.Value)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	userLogin, ok := h.authenticate(w, r)
-	if !ok {
-		return
-	}
-
-	sandbox, ok := h.ensureReady(w, r, sandboxName, userLogin)
-	if !ok {
-		return
-	}
-
-	upstreamPath := r.URL.Path
-	if upstreamPath == "" {
-		upstreamPath = "/"
-	}
-	h.proxyToSandbox(w, r, sandbox, port, upstreamPath, userLogin)
+	http.NotFound(w, r)
 }
 
 func (h *PreviewHandler) authenticate(w http.ResponseWriter, r *http.Request) (string, bool) {

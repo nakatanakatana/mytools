@@ -76,6 +76,7 @@ func (s *Server) SetStatusFetcher(f StatusFetcher) {
 type dashboardView struct {
 	Data               *service.DashboardData
 	AgentStatuses      map[string]*ptysupervisor.StatusSnapshot
+	SandboxGrants      map[string][]brokerclient.Grant
 	GitHubAuth         *githubauth.StatusSnapshot
 	GitHubTokenExpires string
 	ActivePreview      string
@@ -176,6 +177,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	view := dashboardView{
 		Data:               data,
 		AgentStatuses:      s.fetchAgentStatuses(r.Context(), data.Sandboxes),
+		SandboxGrants:      s.fetchSandboxGrants(r.Context(), requester, data.Sandboxes),
 		UserLogin:          requester,
 		EphemeralTemplate:  cfg.EphemeralTemplate,
 		PersistentTemplate: cfg.PersistentTemplate,
@@ -215,6 +217,22 @@ func (s *Server) fetchAgentStatuses(ctx context.Context, sandboxes []k8s.Sandbox
 		cancel()
 		if err == nil && st != nil {
 			out[sb.Name] = st
+		}
+	}
+	return out
+}
+
+func (s *Server) fetchSandboxGrants(ctx context.Context, requester string, sandboxes []k8s.SandboxInfo) map[string][]brokerclient.Grant {
+	if len(sandboxes) == 0 {
+		return nil
+	}
+	out := make(map[string][]brokerclient.Grant, len(sandboxes))
+	for _, sb := range sandboxes {
+		reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		grants, err := s.svc.ListGrants(reqCtx, requester, sb.Name)
+		cancel()
+		if err == nil && len(grants) > 0 {
+			out[sb.Name] = grants
 		}
 	}
 	return out
