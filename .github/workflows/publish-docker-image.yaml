@@ -55,8 +55,8 @@ jobs:
           platforms: ${{ matrix.platform.arch }}
           target: mytools
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=mytools-${{ env.PLATFORM_PAIR }}
-          cache-to: type=gha,mode=max,scope=mytools-${{ env.PLATFORM_PAIR }}
+          cache-from: type=registry,ref=${{ env.IMAGE_PREFIX }}/mytools:buildcache-${{ env.PLATFORM_PAIR }}
+          cache-to: type=registry,ref=${{ env.IMAGE_PREFIX }}/mytools:buildcache-${{ env.PLATFORM_PAIR }},mode=max
           outputs: type=image,name=${{ env.IMAGE_PREFIX }}/mytools,push-by-digest=true,name-canonical=true,push=true
       - name: Export digest
         run: |
@@ -141,7 +141,7 @@ jobs:
           platforms: ${{ matrix.platform.arch }}
           target: ${{ matrix.image.target }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=mytools-${{ env.PLATFORM_PAIR }}
+          cache-from: type=registry,ref=${{ env.IMAGE_PREFIX }}/mytools:buildcache-${{ env.PLATFORM_PAIR }}
           outputs: type=image,name=${{ env.IMAGE_PREFIX }}/${{ matrix.image.name }},push-by-digest=true,name-canonical=true,push=true
       - name: Export digest
         run: |

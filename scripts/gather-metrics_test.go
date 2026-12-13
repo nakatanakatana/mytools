@@ -121,7 +121,8 @@ func TestCIWorkflowReportsCCCCMetrics(t *testing.T) {
 		if step.Run == "go run ./scripts/gather-metrics.go" {
 			foundGather = true
 		}
-		if strings.HasPrefix(step.Uses, "k1LoW/octocov-action@") && step.Env["OCTOCOV_CUSTOM_METRICS_CCCC"] == "cccc-metrics.json" {
+		isOctocovStep := strings.HasPrefix(step.Uses, "k1LoW/octocov-action@") || strings.TrimSpace(step.Run) == "octocov"
+		if isOctocovStep && step.Env["OCTOCOV_CUSTOM_METRICS_CCCC"] == "cccc-metrics.json" {
 			foundOctocovMetrics = true
 		}
 	}

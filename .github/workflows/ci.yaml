@@ -10,6 +10,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   setup:
     runs-on: ubuntu-latest
@@ -34,7 +38,6 @@ jobs:
       - run: go mod download
 
   lint:
-    needs: setup
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,16 +64,48 @@ jobs:
           key: go-build-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('aqua.yaml', 'go.mod', 'go.sum') }}
           restore-keys: |
             go-build-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache golangci-lint
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('aqua.yaml', 'go.mod', 'go.sum') }}
+          restore-keys: |
+            golangci-lint-${{ runner.os }}-${{ runner.arch }}-
+      - name: Read lint tool versions
+        id: lint-tools
+        run: |
+          sqletch_version="$(sed -nE 's/^SQLETCH_VERSION[[:space:]]*\?=[[:space:]]*//p' Makefile)"
+          controller_gen_version="$(sed -nE 's/^CONTROLLER_GEN_VERSION[[:space:]]*\?=[[:space:]]*//p' Makefile)"
+          if [[ -z "${sqletch_version}" || -z "${controller_gen_version}" ]]; then
+            echo "failed to parse tool versions from Makefile" >&2
+            exit 1
+          fi
+          echo "sqletch=${sqletch_version}" >> "${GITHUB_OUTPUT}"
+          echo "controller_gen=${controller_gen_version}" >> "${GITHUB_OUTPUT}"
+      - name: Cache lint tool binaries
+        id: cache-lint-tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mytools-lint-tools
+          key: lint-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('aqua.yaml') }}-${{ steps.lint-tools.outputs.sqletch }}-${{ steps.lint-tools.outputs.controller_gen }}
+      - name: Install lint tool binaries
+        if: steps.cache-lint-tools.outputs.cache-hit != 'true'
+        env:
+          SQLETCH_VERSION: ${{ steps.lint-tools.outputs.sqletch }}
+          CONTROLLER_GEN_VERSION: ${{ steps.lint-tools.outputs.controller_gen }}
+        run: |
+          mkdir -p "${HOME}/.cache/mytools-lint-tools"
+          GOBIN="${HOME}/.cache/mytools-lint-tools" go install "github.com/moznion/go-sqletch/cmd/sqletch@${SQLETCH_VERSION}"
+          GOBIN="${HOME}/.cache/mytools-lint-tools" go install "sigs.k8s.io/controller-tools/cmd/controller-gen@${CONTROLLER_GEN_VERSION}"
       - run: make check-sqlc
-      - run: make check-sqletch
-      - run: make check-litestream-manifests
+      - run: SQLETCH="${HOME}/.cache/mytools-lint-tools/sqletch" make check-sqletch
+      - run: CONTROLLER_GEN="${HOME}/.cache/mytools-lint-tools/controller-gen" make check-litestream-manifests
       - run: node --check cmd/nostr-bridge/web/static/app.js
       - run: node --check cmd/nostr-bridge/web/static/sw.js
       - run: node --test cmd/nostr-bridge/web/static/app.test.mjs cmd/nostr-bridge/web/static/sw.test.mjs
       - run: golangci-lint run
 
   build:
-    needs: setup
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,7 +135,6 @@ jobs:
       - run: go build -o dist/ ./cmd/...
 
   test:
-    needs: setup
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,22 +167,43 @@ jobs:
       - run: go env -w GOTOOLCHAIN="${GO_VERSION}+auto"
         env:
           GO_VERSION: ${{ steps.parse-go-version.outputs.GO_VERSION }}
-      - name: Set up envtest assets
+      - name: Read envtest versions
+        id: envtest-versions
         run: |
           envtest_version="$(go list -m -f '{{.Version}}' sigs.k8s.io/controller-runtime)"
           envtest_k8s_version="$(go list -m -f '{{.Version}}' k8s.io/api | sed -E 's/^v[0-9]+\.([0-9]+)\..*$/1.\1/')"
-          assets="$(
-            go run sigs.k8s.io/controller-runtime/tools/setup-envtest@"${envtest_version}" \
-              use -p path "${envtest_k8s_version}"
-          )"
+          echo "envtest_version=${envtest_version}" >> "${GITHUB_OUTPUT}"
+          echo "k8s_version=${envtest_k8s_version}" >> "${GITHUB_OUTPUT}"
+      - name: Cache envtest assets
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/kubebuilder-envtest
+          key: envtest-${{ runner.os }}-${{ runner.arch }}-${{ steps.envtest-versions.outputs.k8s_version }}
+      - name: Set up envtest assets
+        env:
+          ENVTEST_VERSION: ${{ steps.envtest-versions.outputs.envtest_version }}
+          ENVTEST_K8S_VERSION: ${{ steps.envtest-versions.outputs.k8s_version }}
+        run: |
+          assets=""
+          if [[ -d "${HOME}/.local/share/kubebuilder-envtest/k8s" ]]; then
+            assets="$(find "${HOME}/.local/share/kubebuilder-envtest/k8s" -mindepth 1 -maxdepth 1 -type d -name "${ENVTEST_K8S_VERSION}.*" | sort -V | tail -n 1)"
+          fi
+          if [[ -z "${assets}" ]]; then
+            assets="$(
+              go run sigs.k8s.io/controller-runtime/tools/setup-envtest@"${ENVTEST_VERSION}" \
+                use -p path "${ENVTEST_K8S_VERSION}"
+            )"
+          fi
           echo "KUBEBUILDER_ASSETS=${assets}" >> "${GITHUB_ENV}"
       - run: go test ./... -v -coverprofile=coverage.out -covermode=atomic
       - uses: moznion/cccc-action@1d5313811f8451953e46a268c61791a01e40b7df # v1
         with:
           version: ${{ env.CCCC_VERSION }}
       - run: go run ./scripts/gather-metrics.go
-      - uses: k1LoW/octocov-action@a167dc0dee441b7ffc45e1b862ab55ec0d87f278 # v1.5.2
+      - name: Run octocov
+        run: octocov
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OCTOCOV_CUSTOM_METRICS_CCCC: cccc-metrics.json
 
   aqua-checksum:
