@@ -24,6 +24,7 @@ Detected targets:
 | `/github/`, `/github-api/`, `/mcp/github` | `github` | User OAuth token or downscoped GitHub App installation token |
 | `/mcp/grafana`, `/grafana/` | `grafana` | No per-sandbox token; metadata for `grafana-mcp-agent` |
 | `/mcp/gcp`, `/gcp/` | `gcp` | GCP WIF access token for the grant's service account |
+| `/mcp/slack`, `/slack/` | `slack` | Rotating Slack OAuth v2 user token (`Bearer`) |
 
 ## Providers
 
@@ -47,6 +48,16 @@ Read-only grants block `git-receive-pack`, non-GET GitHub API methods, and non-`
 ### Grafana
 
 Grafana grants do not receive a per-sandbox token. The dedicated `monitoring/grafana-mcp-agent` Service holds the read-only Grafana Viewer token. `credential-broker` only proves the grant exists and returns the `grafana_allowed_tools` metadata used by `agentgateway`.
+
+### Slack
+
+Slack token rotation uses the stored OAuth refresh token:
+
+1. Return the encrypted access token while it is valid.
+2. When it expires, call `https://slack.com/api/oauth.v2.access` with `grant_type=refresh_token`, `client_id`, `client_secret`, and the stored refresh token.
+3. Persist the newly rotated access and refresh tokens, then inject `Authorization: Bearer <access_token>`.
+
+Concurrent requests for the same sandbox are serialized with singleflight so a rotating refresh token is not invalidated by a refresh race. Slack returns a new refresh token on every rotation; always store both returned values.
 
 ### GCP
 
@@ -128,7 +139,7 @@ curl -X PUT http://credential-broker.proxy.svc.cluster.local:9002/v1/sandboxes/s
 | `GET` | `/healthz` | Liveness |
 | `GET` | `/readyz` | SQLite and Pod informer readiness |
 
-Provider values: `github`, `grafana`, `gcp`.
+Provider values: `github`, `grafana`, `gcp`, `slack`.
 
 ## Configuration
 
@@ -155,8 +166,11 @@ All settings are environment variables.
 | `GCP_OIDC_TOKEN_FILE` | — | Mounted Pocket ID OIDC JWT file |
 | `GCP_STS_URL` | `https://sts.googleapis.com/v1/token` | STS endpoint |
 | `GCP_IAM_CREDENTIALS_URL` | `https://iamcredentials.googleapis.com/v1` | IAM Credentials API base URL |
+| `SLACK_CLIENT_ID` | — | Slack OAuth app client ID |
+| `SLACK_CLIENT_SECRET` | — | Slack OAuth app client secret |
+| `SLACK_TOKEN_URL` | `https://slack.com/api/oauth.v2.access` | Slack OAuth v2 access endpoint |
 
-`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY_PATH` must be set together. The OAuth client ID/secret pair must be set together. `GCP_WIF_AUDIENCE` and `GCP_OIDC_TOKEN_FILE` must be set together.
+`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY_PATH` must be set together. The GitHub and Slack OAuth client ID/secret pairs must be set together. `GCP_WIF_AUDIENCE` and `GCP_OIDC_TOKEN_FILE` must be set together.
 
 ## Security notes
 
@@ -186,7 +200,7 @@ The x repository should provide:
 - `PersistentVolumeClaim` mounted at `/var/lib/credential-broker`.
 - `Service` for `:9001` (gRPC) and `:9002` (Admin HTTP).
 - `NetworkPolicy` allowing `agentgateway` to `:9001` and `sandbox-control` to `:9002`; allow egress to the Kubernetes API, GitHub, STS, and IAM Credentials.
-- `ExternalSecret` items for the KEK, GitHub App private key, GitHub OAuth client secret, and Pocket ID OIDC token/JWT producer.
+- `ExternalSecret` items for the KEK, GitHub App private key, GitHub OAuth client secret, Slack OAuth client secret, and Pocket ID OIDC token/JWT producer.
 - RBAC for Pods (`get/list/watch`) and Sandboxes (`get`).
 
 ## Known Phase 2 follow-ups

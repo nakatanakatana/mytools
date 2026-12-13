@@ -45,6 +45,10 @@ type Config struct {
 	GCPOIDCTokenFile     string
 	GCPSTSURL            string
 	GCPIAMCredentialsURL string
+
+	SlackClientID     string
+	SlackClientSecret string
+	SlackTokenURL     string
 }
 
 // Parse reads environment variables and validates the result.
@@ -77,6 +81,9 @@ func Parse() (Config, error) {
 		GCPOIDCTokenFile:        os.Getenv("GCP_OIDC_TOKEN_FILE"),
 		GCPSTSURL:               os.Getenv("GCP_STS_URL"),
 		GCPIAMCredentialsURL:    os.Getenv("GCP_IAM_CREDENTIALS_URL"),
+		SlackClientID:           os.Getenv("SLACK_CLIENT_ID"),
+		SlackClientSecret:       os.Getenv("SLACK_CLIENT_SECRET"),
+		SlackTokenURL:           os.Getenv("SLACK_TOKEN_URL"),
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -136,6 +143,16 @@ func (c Config) Validate() error {
 	}
 	if gcpParts == 1 {
 		return errors.New("GCP_WIF_AUDIENCE and GCP_OIDC_TOKEN_FILE must be set together")
+	}
+	slackParts := 0
+	if strings.TrimSpace(c.SlackClientID) != "" {
+		slackParts++
+	}
+	if strings.TrimSpace(c.SlackClientSecret) != "" {
+		slackParts++
+	}
+	if slackParts == 1 {
+		return errors.New("SLACK_CLIENT_ID and SLACK_CLIENT_SECRET must be set together")
 	}
 	return nil
 }

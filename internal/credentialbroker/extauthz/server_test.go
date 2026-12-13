@@ -233,6 +233,9 @@ func TestProviderForPathBoundaries(t *testing.T) {
 		{path: "/mcp/gcp", provider: provider.GCPName, ok: true},
 		{path: "/mcp/gcp/tools", provider: provider.GCPName, ok: true},
 		{path: "/gcp/run", provider: provider.GCPName, ok: true},
+		{path: "/mcp/slack", provider: provider.SlackName, ok: true},
+		{path: "/mcp/slack/tools", provider: provider.SlackName, ok: true},
+		{path: "/slack/api", provider: provider.SlackName, ok: true},
 		{path: "/github-evil"},
 		{path: "/githubapifoo"},
 		{path: "/mcp/github-evil"},
@@ -240,6 +243,8 @@ func TestProviderForPathBoundaries(t *testing.T) {
 		{path: "/grafana-evil"},
 		{path: "/mcp/gcp-evil"},
 		{path: "/gcp-evil"},
+		{path: "/mcp/slack2"},
+		{path: "/slack-evil"},
 		{path: ""},
 	}
 	for _, tc := range tests {

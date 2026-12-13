@@ -40,6 +40,9 @@ func TestEnvOverrides(t *testing.T) {
 	t.Setenv("GITHUB_OAUTH_CLIENT_SECRET", "secret")
 	t.Setenv("GCP_WIF_AUDIENCE", "//iam.googleapis.com/projects/p/locations/global/workloadIdentityPools/w/providers/pocket")
 	t.Setenv("GCP_OIDC_TOKEN_FILE", "/var/run/secrets/pocket/token")
+	t.Setenv("SLACK_CLIENT_ID", "slack-client")
+	t.Setenv("SLACK_CLIENT_SECRET", "slack-secret")
+	t.Setenv("SLACK_TOKEN_URL", "https://slack.example/api/oauth.v2.access")
 
 	cfg, err := Parse()
 	if err != nil {
@@ -57,6 +60,9 @@ func TestEnvOverrides(t *testing.T) {
 	if cfg.GitHubPrivateKeyPath == "" || cfg.GitHubOAuthClientID != "client" || cfg.GCPWIFAudience == "" {
 		t.Fatalf("provider config = %+v", cfg)
 	}
+	if cfg.SlackClientID != "slack-client" || cfg.SlackClientSecret != "slack-secret" || cfg.SlackTokenURL == "" {
+		t.Fatalf("slack config = %+v", cfg)
+	}
 }
 
 func TestValidationErrors(t *testing.T) {
@@ -70,6 +76,7 @@ func TestValidationErrors(t *testing.T) {
 		{name: "incomplete GitHub app", env: map[string]string{"GITHUB_APP_ID": "1"}},
 		{name: "incomplete GitHub OAuth", env: map[string]string{"GITHUB_OAUTH_CLIENT_ID": "client"}},
 		{name: "incomplete GCP", env: map[string]string{"GCP_WIF_AUDIENCE": "audience"}},
+		{name: "incomplete Slack OAuth", env: map[string]string{"SLACK_CLIENT_ID": "client"}},
 		{name: "invalid app id", env: map[string]string{"GITHUB_APP_ID": "not-a-number"}},
 	}
 	for _, tc := range tests {

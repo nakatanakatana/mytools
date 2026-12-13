@@ -236,7 +236,7 @@ func (s *Service) DeleteGrant(ctx context.Context, requester, sandboxName, provi
 
 func validCredentialProvider(provider string) bool {
 	switch provider {
-	case "github", "grafana", "gcp":
+	case "github", "grafana", "gcp", "slack":
 		return true
 	default:
 		return false

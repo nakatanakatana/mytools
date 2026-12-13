@@ -15,6 +15,7 @@ const (
 	GitHubName  = "github"
 	GrafanaName = "grafana"
 	GCPName     = "gcp"
+	SlackName   = "slack"
 )
 
 // ErrDenied marks a request that must be rejected.

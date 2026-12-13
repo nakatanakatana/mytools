@@ -113,18 +113,18 @@ type oauthRequest struct {
 }
 
 type grantResponse struct {
-	SandboxID         string            `json:"sandbox_id"`
-	Owner             string            `json:"owner"`
-	Provider          string            `json:"provider"`
-	Profile           string            `json:"profile,omitempty"`
-	Repositories      []string          `json:"repositories,omitempty"`
-	Permissions       map[string]string `json:"permissions,omitempty"`
-	GCPSA             string            `json:"gcp_sa,omitempty"`
-	GCPScopes         []string          `json:"gcp_scopes,omitempty"`
-	AllowedTools      []string          `json:"allowed_tools,omitempty"`
-	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
-	CreatedAt         *time.Time        `json:"created_at,omitempty"`
-	UpdatedAt         *time.Time        `json:"updated_at,omitempty"`
+	SandboxID    string            `json:"sandbox_id"`
+	Owner        string            `json:"owner"`
+	Provider     string            `json:"provider"`
+	Profile      string            `json:"profile,omitempty"`
+	Repositories []string          `json:"repositories,omitempty"`
+	Permissions  map[string]string `json:"permissions,omitempty"`
+	GCPSA        string            `json:"gcp_sa,omitempty"`
+	GCPScopes    []string          `json:"gcp_scopes,omitempty"`
+	AllowedTools []string          `json:"allowed_tools,omitempty"`
+	ExpiresAt    *time.Time        `json:"expires_at,omitempty"`
+	CreatedAt    *time.Time        `json:"created_at,omitempty"`
+	UpdatedAt    *time.Time        `json:"updated_at,omitempty"`
 }
 
 func (s *Server) handlePutGrant(w http.ResponseWriter, r *http.Request) {
@@ -278,15 +278,15 @@ func grantExpiry(req putGrantRequest) (time.Time, error) {
 
 func toGrantResponse(grant *store.Grant) grantResponse {
 	resp := grantResponse{
-		SandboxID:         grant.SandboxID,
-		Owner:             grant.Owner,
-		Provider:          grant.Provider,
-		Profile:           grant.Profile,
+		SandboxID:    grant.SandboxID,
+		Owner:        grant.Owner,
+		Provider:     grant.Provider,
+		Profile:      grant.Profile,
 		Repositories: grant.Repositories,
 		Permissions:  grant.Permissions,
 		GCPSA:        grant.GCPServiceAccount,
 		GCPScopes:    grant.GCPScopes,
-		AllowedTools:      grant.AllowedTools,
+		AllowedTools: grant.AllowedTools,
 	}
 	if !grant.ExpiresAt.IsZero() {
 		t := grant.ExpiresAt
@@ -325,7 +325,7 @@ func validSandboxID(id string) bool {
 
 func validProvider(name string) bool {
 	switch name {
-	case provider.GitHubName, provider.GrafanaName, provider.GCPName:
+	case provider.GitHubName, provider.GrafanaName, provider.GCPName, provider.SlackName:
 		return true
 	default:
 		return false

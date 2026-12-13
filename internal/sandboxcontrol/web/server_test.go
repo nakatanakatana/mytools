@@ -356,6 +356,12 @@ func TestServer_GrantAPI(t *testing.T) {
 	assert.Equal(t, int64(600), fs.grantReq.TTLSeconds)
 	assert.Equal(t, "agent@example.iam.gserviceaccount.com", fs.grantReq.GCPSA)
 
+	// Slack provider is accepted.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPut, "/_control/api/sandboxes/dev-1/grants/slack", strings.NewReader(`{"profile":"slack-user"}`))))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "slack", fs.grantProvider)
+
 	// Invalid provider and body
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPut, "/_control/api/sandboxes/dev-1/grants/other", strings.NewReader(`{}`))))

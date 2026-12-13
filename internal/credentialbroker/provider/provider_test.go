@@ -263,6 +263,142 @@ func TestGitHubUserOAuthPriorityAndRefresh(t *testing.T) {
 	}
 }
 
+func TestSlackAccessTokenAndMetadata(t *testing.T) {
+	tokenStore := &fakeOAuthStore{tokens: map[string]store.OAuthToken{
+		"sb-1/slack": {AccessToken: "xoxe-valid", AccessTokenExpiresAt: time.Now().Add(time.Hour)},
+	}}
+	slack, err := NewSlack(SlackOptions{ClientID: "cid", ClientSecret: "secret", TokenStore: tokenStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := slack.Authorize(t.Context(), Request{Method: http.MethodPost, Path: "/mcp/slack"}, testGrant(SlackName))
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	if result.Authorization != "Bearer xoxe-valid" {
+		t.Fatalf("authorization = %q", result.Authorization)
+	}
+	if result.Metadata["slack_allowed_tools"] == nil {
+		t.Fatalf("metadata = %v", result.Metadata)
+	}
+}
+
+func TestSlackRefreshRotationPersistsNewTokens(t *testing.T) {
+	var refreshCalls atomic.Int64
+	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refreshCalls.Add(1)
+		if err := r.ParseForm(); err != nil {
+			t.Error(err)
+		}
+		if r.Form.Get("grant_type") != "refresh_token" || r.Form.Get("refresh_token") != "old-refresh" {
+			t.Errorf("refresh form = %v", r.Form)
+		}
+		if r.Form.Get("client_id") != "cid" || r.Form.Get("client_secret") != "secret" {
+			t.Errorf("client credentials = %v", r.Form)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":            true,
+			"access_token":  "xoxe-new-access",
+			"refresh_token": "xoxe-new-refresh",
+			"expires_in":    43200,
+		})
+	}))
+	defer tokenServer.Close()
+
+	tokenStore := &fakeOAuthStore{tokens: map[string]store.OAuthToken{
+		"sb-1/slack": {
+			AccessToken:          "xoxe-old-access",
+			RefreshToken:         "old-refresh",
+			AccessTokenExpiresAt: time.Now().Add(-time.Minute),
+		},
+	}}
+	slack, err := NewSlack(SlackOptions{
+		ClientID: "cid", ClientSecret: "secret", TokenURL: tokenServer.URL, TokenStore: tokenStore,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := slack.Authorize(t.Context(), Request{Method: http.MethodPost, Path: "/slack/events"}, testGrant(SlackName))
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	if result.Authorization != "Bearer xoxe-new-access" {
+		t.Fatalf("authorization = %q", result.Authorization)
+	}
+	stored, err := tokenStore.GetOAuthToken(t.Context(), "sb-1", SlackName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.AccessToken != "xoxe-new-access" || stored.RefreshToken != "xoxe-new-refresh" || !stored.AccessTokenExpiresAt.After(time.Now()) {
+		t.Fatalf("rotated token not persisted: %+v", stored)
+	}
+	if refreshCalls.Load() != 1 {
+		t.Fatalf("refresh calls = %d, want 1", refreshCalls.Load())
+	}
+}
+
+func TestSlackRefreshFailureAndMissingToken(t *testing.T) {
+	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_refresh_token"})
+	}))
+	defer tokenServer.Close()
+
+	tokenStore := &fakeOAuthStore{tokens: map[string]store.OAuthToken{
+		"sb-1/slack": {RefreshToken: "bad-refresh", AccessTokenExpiresAt: time.Now().Add(-time.Minute)},
+	}}
+	slack, err := NewSlack(SlackOptions{ClientID: "cid", ClientSecret: "secret", TokenURL: tokenServer.URL, TokenStore: tokenStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := slack.Authorize(t.Context(), Request{Path: "/mcp/slack"}, testGrant(SlackName)); !errors.Is(err, ErrDenied) {
+		t.Fatalf("refresh failure = %v, want ErrDenied", err)
+	}
+
+	if _, err := slack.Authorize(t.Context(), Request{Path: "/mcp/slack"}, testGrant(SlackName)); err == nil {
+		t.Fatal("expected failure for missing token")
+	}
+}
+
+func TestSlackConcurrentRefreshSingleflight(t *testing.T) {
+	var refreshCalls atomic.Int64
+	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		refreshCalls.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": true, "access_token": "xoxe-new", "refresh_token": "refresh-new", "expires_in": 43200,
+		})
+	}))
+	defer tokenServer.Close()
+
+	tokenStore := &fakeOAuthStore{tokens: map[string]store.OAuthToken{
+		"sb-1/slack": {RefreshToken: "refresh-old", AccessTokenExpiresAt: time.Now().Add(-time.Minute)},
+	}}
+	slack, err := NewSlack(SlackOptions{ClientID: "cid", ClientSecret: "secret", TokenURL: tokenServer.URL, TokenStore: tokenStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := slack.Authorize(t.Context(), Request{Path: "/mcp/slack"}, testGrant(SlackName))
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refreshCalls.Load() != 1 {
+		t.Fatalf("refresh calls = %d, want 1", refreshCalls.Load())
+	}
+}
+
 func TestGrafanaMetadata(t *testing.T) {
 	g := NewGrafana()
 	result, err := g.Authorize(t.Context(), Request{Method: http.MethodPost, Path: "/mcp/grafana"}, testGrant(GrafanaName))
