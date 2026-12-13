@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
@@ -27,6 +30,7 @@ type DashboardData struct {
 // CreateRequest specifies parameters to create or fork a sandbox.
 type CreateRequest struct {
 	Name       string
+	Owner      string
 	Template   string
 	TTL        time.Duration
 	Checkpoint string
@@ -39,21 +43,44 @@ type CreateResult struct {
 	Template string `json:"template"`
 }
 
+// GrantBroker is the credential-broker Admin API subset used by Service.
+type GrantBroker interface {
+	PutGrant(ctx context.Context, sandboxID, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error)
+	DeleteGrant(ctx context.Context, sandboxID, provider string) error
+	DeleteSandbox(ctx context.Context, sandboxID string) error
+	ListGrants(ctx context.Context, sandboxID string) ([]brokerclient.Grant, error)
+}
+
 // Service coordinates sandbox lifecycle operations across Web UI, Preview Proxy, and SSH Gateway.
 type Service struct {
 	cfg          config.Config
 	client       k8s.Client
+	broker       GrantBroker
+	logger       *slog.Logger
 	now          func() time.Time
 	pollInterval time.Duration
 }
 
-// New constructs a Service with production defaults.
-func New(cfg config.Config, client k8s.Client) *Service {
-	return &Service{
+// New constructs a Service with production defaults. An optional broker enables
+// owner-scoped credential grant management.
+func New(cfg config.Config, client k8s.Client, brokers ...GrantBroker) *Service {
+	s := &Service{
 		cfg:          cfg,
 		client:       client,
+		logger:       slog.Default(),
 		now:          time.Now,
 		pollInterval: 500 * time.Millisecond,
+	}
+	if len(brokers) > 0 {
+		s.broker = brokers[0]
+	}
+	return s
+}
+
+// SetLogger overrides the service logger.
+func (s *Service) SetLogger(logger *slog.Logger) {
+	if logger != nil {
+		s.logger = logger
 	}
 }
 
@@ -124,9 +151,121 @@ func (s *Service) Overview(ctx context.Context) (*DashboardData, error) {
 	}, nil
 }
 
+// OverviewFor returns the dashboard filtered to resources owned by requester.
+// Warm pools and templates are cluster-wide and remain visible.
+func (s *Service) OverviewFor(ctx context.Context, requester string) (*DashboardData, error) {
+	data, err := s.Overview(ctx)
+	if err != nil {
+		return nil, err
+	}
+	claimOwners := make(map[string]string, len(data.Claims))
+	claims := make([]k8s.ClaimInfo, 0, len(data.Claims))
+	for _, c := range data.Claims {
+		claimOwners[c.Name] = c.Owner
+		if owner.Check(c.Owner, requester) == nil {
+			claims = append(claims, c)
+		}
+	}
+	data.Claims = claims
+
+	sandboxes := make([]k8s.SandboxInfo, 0, len(data.Sandboxes))
+	for _, sb := range data.Sandboxes {
+		effectiveOwner := sb.Owner
+		if effectiveOwner == "" && sb.ClaimName != "" {
+			effectiveOwner = claimOwners[sb.ClaimName]
+		}
+		if owner.Check(effectiveOwner, requester) == nil {
+			sandboxes = append(sandboxes, sb)
+		}
+	}
+	data.Sandboxes = sandboxes
+
+	checkpoints := make([]k8s.CheckpointInfo, 0, len(data.Checkpoints))
+	for _, cp := range data.Checkpoints {
+		if owner.Check(cp.Owner, requester) == nil {
+			checkpoints = append(checkpoints, cp)
+		}
+	}
+	data.Checkpoints = checkpoints
+	return data, nil
+}
+
+// ListGrants returns credential grants for an owned sandbox.
+func (s *Service) ListGrants(ctx context.Context, requester, sandboxName string) ([]brokerclient.Grant, error) {
+	sb, _, err := s.ownedSandbox(ctx, requester, sandboxName)
+	if err != nil {
+		return nil, err
+	}
+	if s.broker == nil {
+		return nil, errors.New("credential-broker is not configured")
+	}
+	return s.broker.ListGrants(ctx, sb.Name)
+}
+
+// PutGrant creates or updates a credential grant for an owned sandbox. The
+// grant owner is always derived from the authenticated requester.
+func (s *Service) PutGrant(ctx context.Context, requester, sandboxName, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error) {
+	if !validCredentialProvider(provider) {
+		return nil, fmt.Errorf("unsupported credential provider %q", provider)
+	}
+	sb, _, err := s.ownedSandbox(ctx, requester, sandboxName)
+	if err != nil {
+		return nil, err
+	}
+	if s.broker == nil {
+		return nil, errors.New("credential-broker is not configured")
+	}
+	req.Owner = owner.LabelValue(requester)
+	return s.broker.PutGrant(ctx, sb.Name, provider, req)
+}
+
+// DeleteGrant revokes one credential grant for an owned sandbox.
+func (s *Service) DeleteGrant(ctx context.Context, requester, sandboxName, provider string) error {
+	if !validCredentialProvider(provider) {
+		return fmt.Errorf("unsupported credential provider %q", provider)
+	}
+	sb, _, err := s.ownedSandbox(ctx, requester, sandboxName)
+	if err != nil {
+		return err
+	}
+	if s.broker == nil {
+		return errors.New("credential-broker is not configured")
+	}
+	return s.broker.DeleteGrant(ctx, sb.Name, provider)
+}
+
+func validCredentialProvider(provider string) bool {
+	switch provider {
+	case "github", "grafana", "gcp":
+		return true
+	default:
+		return false
+	}
+}
+
+// revokeGrants is best-effort: a broker outage must not block sandbox lifecycle operations.
+func (s *Service) revokeGrants(ctx context.Context, sandboxID string) {
+	if s.broker == nil || sandboxID == "" {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.broker.DeleteSandbox(cleanupCtx, sandboxID); err != nil {
+		logger := s.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("revoke credential grants failed", "sandbox_id", sandboxID, "error", err)
+	}
+}
+
 // Create creates either a SandboxClaim (for ephemeral warm pool checkout) or a direct Sandbox
 // (for persistent templates or checkpoint forks).
 func (s *Service) Create(ctx context.Context, req CreateRequest) (*CreateResult, error) {
+	requester := owner.LabelValue(req.Owner)
+	if requester == "" {
+		return nil, fmt.Errorf("%w: an owner identity is required to create a sandbox", owner.ErrForbidden)
+	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = fmt.Sprintf("sb-%s", s.now().UTC().Format("20060102-150405"))
@@ -148,6 +287,15 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*CreateResult,
 	if checkpoint != "" && !config.IsValidDNS1123Label(checkpoint) {
 		return nil, fmt.Errorf("invalid checkpoint name %q", checkpoint)
 	}
+	if checkpoint != "" {
+		cp, err := s.findCheckpoint(ctx, checkpoint)
+		if err != nil {
+			return nil, err
+		}
+		if err := owner.Check(cp.Owner, requester); err != nil {
+			return nil, err
+		}
+	}
 
 	tmpl := strings.TrimSpace(req.Template)
 	if checkpoint != "" {
@@ -159,7 +307,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*CreateResult,
 	}
 
 	if checkpoint == "" && tmpl == s.cfg.EphemeralTemplate {
-		if err := s.client.CreateClaim(ctx, name, s.cfg.EphemeralWarmPool, shutdownTime); err != nil {
+		if err := s.client.CreateClaim(ctx, name, s.cfg.EphemeralWarmPool, requester, shutdownTime); err != nil {
 			return nil, err
 		}
 		return &CreateResult{
@@ -172,6 +320,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*CreateResult,
 	if err := s.client.CreateSandboxFromTemplate(ctx, k8s.CreateSandboxOptions{
 		Name:                name,
 		TemplateName:        tmpl,
+		Owner:               requester,
 		WorkspaceVolumeName: s.cfg.WorkspaceVolumeName,
 		CheckpointName:      checkpoint,
 		ShutdownTime:        shutdownTime,
@@ -186,34 +335,35 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*CreateResult,
 }
 
 // Suspend transitions a Sandbox into Suspended operatingMode.
-func (s *Service) Suspend(ctx context.Context, name string) error {
-	target, err := s.resolveSandboxName(ctx, name)
+func (s *Service) Suspend(ctx context.Context, requester, name string) error {
+	sb, _, err := s.ownedSandbox(ctx, requester, name)
 	if err != nil {
 		return err
 	}
-	return s.client.SetSandboxOperatingMode(ctx, target, k8s.OperatingModeSuspended)
+	if err := s.client.SetSandboxOperatingMode(ctx, sb.Name, k8s.OperatingModeSuspended); err != nil {
+		return err
+	}
+	s.revokeGrants(ctx, sb.Name)
+	return nil
 }
 
 // Resume transitions a Sandbox into Running operatingMode without waiting for Ready.
-func (s *Service) Resume(ctx context.Context, name string) error {
-	target, err := s.resolveSandboxName(ctx, name)
+func (s *Service) Resume(ctx context.Context, requester, name string) error {
+	sb, _, err := s.ownedSandbox(ctx, requester, name)
 	if err != nil {
 		return err
 	}
-	return s.client.SetSandboxOperatingMode(ctx, target, k8s.OperatingModeRunning)
+	return s.client.SetSandboxOperatingMode(ctx, sb.Name, k8s.OperatingModeRunning)
 }
 
 // EnsureRunningAndReady resumes the sandbox if it is suspended and waits until Ready=True.
 // Returns the resolved SandboxInfo.
-func (s *Service) EnsureRunningAndReady(ctx context.Context, name string) (*k8s.SandboxInfo, error) {
-	target, err := s.resolveSandboxName(ctx, name)
+func (s *Service) EnsureRunningAndReady(ctx context.Context, requester, name string) (*k8s.SandboxInfo, error) {
+	sb, _, err := s.ownedSandbox(ctx, requester, name)
 	if err != nil {
 		return nil, err
 	}
-	sb, err := s.client.GetSandbox(ctx, target)
-	if err != nil {
-		return nil, err
-	}
+	target := sb.Name
 	if sb.Ready && !sb.Suspended {
 		return sb, nil
 	}
@@ -246,15 +396,12 @@ func (s *Service) EnsureRunningAndReady(ctx context.Context, name string) (*k8s.
 }
 
 // CreateCheckpoint creates a VolumeSnapshot from a persistent sandbox's workspace PVC.
-func (s *Service) CreateCheckpoint(ctx context.Context, sandboxName, checkpointName string) (string, error) {
-	target, err := s.resolveSandboxName(ctx, sandboxName)
+func (s *Service) CreateCheckpoint(ctx context.Context, requester, sandboxName, checkpointName string) (string, error) {
+	sb, sandboxOwner, err := s.ownedSandbox(ctx, requester, sandboxName)
 	if err != nil {
 		return "", err
 	}
-	sb, err := s.client.GetSandbox(ctx, target)
-	if err != nil {
-		return "", err
-	}
+	target := sb.Name
 	if !sb.Persistent {
 		return "", fmt.Errorf("sandbox %q is not persistent (no volumeClaimTemplates); checkpoints require a persistent sandbox", target)
 	}
@@ -273,22 +420,29 @@ func (s *Service) CreateCheckpoint(ctx context.Context, sandboxName, checkpointN
 	}
 	pvcName := fmt.Sprintf("%s-%s", wsVol, target)
 
-	if err := s.client.CreateCheckpoint(ctx, cpName, pvcName, s.cfg.SnapshotClassName, target); err != nil {
+	if err := s.client.CreateCheckpoint(ctx, cpName, pvcName, s.cfg.SnapshotClassName, target, sandboxOwner); err != nil {
 		return "", err
 	}
 	return cpName, nil
 }
 
-// DeleteCheckpoint deletes a VolumeSnapshot by name.
-func (s *Service) DeleteCheckpoint(ctx context.Context, name string) error {
+// DeleteCheckpoint deletes a VolumeSnapshot by name after verifying ownership.
+func (s *Service) DeleteCheckpoint(ctx context.Context, requester, name string) error {
 	if !config.IsValidDNS1123Label(name) {
 		return fmt.Errorf("invalid checkpoint name %q", name)
+	}
+	cp, err := s.findCheckpoint(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := owner.Check(cp.Owner, requester); err != nil {
+		return err
 	}
 	return s.client.DeleteCheckpoint(ctx, name)
 }
 
 // Delete removes a SandboxClaim (if matched by claim name or bound sandbox name) or a Sandbox.
-func (s *Service) Delete(ctx context.Context, name string) error {
+func (s *Service) Delete(ctx context.Context, requester, name string) error {
 	if !config.IsValidDNS1123Label(name) {
 		return fmt.Errorf("invalid sandbox name %q", name)
 	}
@@ -296,20 +450,31 @@ func (s *Service) Delete(ctx context.Context, name string) error {
 	if err == nil {
 		for _, c := range claims {
 			if c.Name == name || c.SandboxName == name {
-				return s.client.DeleteClaim(ctx, c.Name)
+				if err := owner.Check(c.Owner, requester); err != nil {
+					return err
+				}
+				if err := s.client.DeleteClaim(ctx, c.Name); err != nil {
+					return err
+				}
+				s.revokeGrants(ctx, c.SandboxName)
+				return nil
 			}
 		}
 	}
-	return s.client.DeleteSandbox(ctx, name)
+	sb, _, err := s.ownedSandbox(ctx, requester, name)
+	if err != nil {
+		return err
+	}
+	if err := s.client.DeleteSandbox(ctx, sb.Name); err != nil {
+		return err
+	}
+	s.revokeGrants(ctx, sb.Name)
+	return nil
 }
 
 // GetLogs fetches recent logs from the sandbox's backing pod.
-func (s *Service) GetLogs(ctx context.Context, sandboxName string, tailLines int64) (string, error) {
-	target, err := s.resolveSandboxName(ctx, sandboxName)
-	if err != nil {
-		return "", err
-	}
-	sb, err := s.client.GetSandbox(ctx, target)
+func (s *Service) GetLogs(ctx context.Context, requester, sandboxName string, tailLines int64) (string, error) {
+	sb, _, err := s.ownedSandbox(ctx, requester, sandboxName)
 	if err != nil {
 		return "", err
 	}
@@ -321,12 +486,8 @@ func (s *Service) GetLogs(ctx context.Context, sandboxName string, tailLines int
 }
 
 // StreamLogs streams logs from the sandbox's backing pod.
-func (s *Service) StreamLogs(ctx context.Context, sandboxName string, tailLines int64, follow bool) (io.ReadCloser, error) {
-	target, err := s.resolveSandboxName(ctx, sandboxName)
-	if err != nil {
-		return nil, err
-	}
-	sb, err := s.client.GetSandbox(ctx, target)
+func (s *Service) StreamLogs(ctx context.Context, requester, sandboxName string, tailLines int64, follow bool) (io.ReadCloser, error) {
+	sb, _, err := s.ownedSandbox(ctx, requester, sandboxName)
 	if err != nil {
 		return nil, err
 	}
@@ -338,8 +499,11 @@ func (s *Service) StreamLogs(ctx context.Context, sandboxName string, tailLines 
 }
 
 // Exec ensures the sandbox is running and ready, resolves its backing pod, and attaches via pods/exec.
-func (s *Service) Exec(ctx context.Context, sandboxName string, opts k8s.ExecOptions) error {
-	sb, err := s.EnsureRunningAndReady(ctx, sandboxName)
+func (s *Service) Exec(ctx context.Context, requester, sandboxName string, opts k8s.ExecOptions) error {
+	if s.cfg.DisablePodExec {
+		return errors.New("pods/exec is disabled; use the sandbox-router PTY endpoint (Phase 3) instead")
+	}
+	sb, err := s.EnsureRunningAndReady(ctx, requester, sandboxName)
 	if err != nil {
 		return err
 	}
@@ -355,6 +519,54 @@ func (s *Service) Exec(ctx context.Context, sandboxName string, opts k8s.ExecOpt
 		opts.Command = []string{s.cfg.DefaultExecShell}
 	}
 	return s.client.ExecPod(ctx, opts)
+}
+
+// ownedSandbox resolves name, enforces ownership, and returns the Sandbox with its
+// effective owner. Warm-pool Sandboxes may not carry the label themselves, so the
+// bound SandboxClaim's owner is used as a fallback.
+func (s *Service) ownedSandbox(ctx context.Context, requester, name string) (*k8s.SandboxInfo, string, error) {
+	target, err := s.resolveSandboxName(ctx, name)
+	if err != nil {
+		return nil, "", err
+	}
+	sb, err := s.client.GetSandbox(ctx, target)
+	if err != nil {
+		return nil, "", err
+	}
+	effectiveOwner := sb.Owner
+	if effectiveOwner == "" {
+		claims, err := s.client.ListClaims(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, c := range claims {
+			if c.SandboxName == sb.Name && c.Owner != "" {
+				effectiveOwner = c.Owner
+				break
+			}
+		}
+	}
+	if requester == "" && s.cfg.AllowUnauthenticatedPreview {
+		// Explicit development-only escape hatch for the preview proxy.
+		return sb, effectiveOwner, nil
+	}
+	if err := owner.Check(effectiveOwner, requester); err != nil {
+		return nil, "", err
+	}
+	return sb, effectiveOwner, nil
+}
+
+func (s *Service) findCheckpoint(ctx context.Context, name string) (*k8s.CheckpointInfo, error) {
+	checkpoints, err := s.client.ListCheckpoints(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range checkpoints {
+		if checkpoints[i].Name == name {
+			return &checkpoints[i], nil
+		}
+	}
+	return nil, fmt.Errorf("checkpoint %q not found", name)
 }
 
 func (s *Service) resolveSandboxName(ctx context.Context, name string) (string, error) {

@@ -13,87 +13,104 @@ import (
 )
 
 const (
-	DefaultHTTPAddr               = ":8080"
-	DefaultSSHAddr                = ":2222"
-	DefaultNamespace              = "sandbox"
-	DefaultRouterURL              = "http://sandbox-router-svc.agent-sandbox-system.svc.cluster.local:8080"
-	DefaultSnapshotClassName      = "rook-ceph-rbd-snapshot"
-	DefaultEphemeralTemplate      = "opencode-ephemeral"
-	DefaultEphemeralWarmPool      = "opencode-ephemeral-pool"
-	DefaultPersistentTemplate     = "opencode-persistent"
-	DefaultWorkspaceVolumeName    = "workspace"
-	DefaultOpenCodePort           = 4096
-	DefaultExecContainer          = "opencode"
-	DefaultExecShell              = "/bin/sh"
-	DefaultResumeTimeout          = 2 * time.Minute
-	DefaultSSHGitLabBaseURL       = "https://gitlab.com"
-	DefaultSSHKeysRefreshInterval = 15 * time.Minute
-	DefaultEgressProxyAdminURL    = "http://egress-proxy-admin.proxy.svc.cluster.local:3129"
+	DefaultHTTPAddr                 = ":8080"
+	DefaultSSHAddr                  = ":2222"
+	DefaultNamespace                = "sandbox"
+	DefaultRouterURL                = "http://sandbox-router-svc.agent-sandbox-system.svc.cluster.local:8080"
+	DefaultSnapshotClassName        = "rook-ceph-rbd-snapshot"
+	DefaultEphemeralTemplate        = "opencode-ephemeral"
+	DefaultEphemeralWarmPool        = "opencode-ephemeral-pool"
+	DefaultPersistentTemplate       = "opencode-persistent"
+	DefaultWorkspaceVolumeName      = "workspace"
+	DefaultOpenCodePort             = 4096
+	DefaultExecContainer            = "opencode"
+	DefaultExecShell                = "/bin/sh"
+	DefaultResumeTimeout            = 2 * time.Minute
+	DefaultSSHGitLabBaseURL         = "https://gitlab.com"
+	DefaultSSHKeysRefreshInterval   = 15 * time.Minute
+	DefaultEgressProxyAdminURL      = "http://egress-proxy-admin.proxy.svc.cluster.local:3129"
+	DefaultCredentialBrokerAdminURL = "http://credential-broker.proxy.svc.cluster.local:9002"
+	DefaultRouterTokenKeyID         = "sandbox-control"
+	DefaultRouterTokenTTL           = 5 * time.Minute
 )
 
 var (
 	dns1123LabelRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 	gitUsernameRe  = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+	routerKeyIDRe  = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 )
 
 // Config holds runtime configuration for sandbox-control.
 type Config struct {
-	HTTPAddr                    string
-	SSHAddr                     string
-	Namespace                   string
-	RouterURL                   string
-	SnapshotClassName           string
-	EphemeralTemplate           string
-	EphemeralWarmPool           string
-	PersistentTemplate          string
-	WorkspaceVolumeName         string
-	OpenCodePort                int
-	DefaultExecContainer        string
-	DefaultExecShell            string
-	ResumeTimeout               time.Duration
-	SSHHostKeyPath              string
-	SSHAuthorizedKeysPath       string
-	SSHAuthorizedKeys           string
-	SSHGitHubUsers              []string
-	SSHGitLabUsers              []string
-	SSHGitLabBaseURL            string
-	SSHKeysRefreshInterval      time.Duration
-	InsecureAllowAnySSHKey      bool
-	AllowUnauthenticatedPreview bool
-	GitHubAppClientID           string
-	EgressProxyAdminURL         string
-	Kubeconfig                  string
+	HTTPAddr                        string
+	SSHAddr                         string
+	Namespace                       string
+	RouterURL                       string
+	SnapshotClassName               string
+	EphemeralTemplate               string
+	EphemeralWarmPool               string
+	PersistentTemplate              string
+	WorkspaceVolumeName             string
+	OpenCodePort                    int
+	DefaultExecContainer            string
+	DefaultExecShell                string
+	ResumeTimeout                   time.Duration
+	SSHHostKeyPath                  string
+	SSHAuthorizedKeysPath           string
+	SSHAuthorizedKeys               string
+	SSHOwner                        string
+	SSHGitHubUsers                  []string
+	SSHGitLabUsers                  []string
+	SSHGitLabBaseURL                string
+	SSHKeysRefreshInterval          time.Duration
+	InsecureAllowAnySSHKey          bool
+	AllowUnauthenticatedPreview     bool
+	GitHubAppClientID               string
+	EgressProxyAdminURL             string
+	CredentialBrokerAdminURL        string
+	RouterScopedTokenPrivateKeyPath string
+	RouterScopedTokenKeyID          string
+	RouterScopedTokenTTL            time.Duration
+	DisablePodExec                  bool
+	Kubeconfig                      string
 }
 
 // Default returns Config populated with defaults and environment variable overrides.
 func Default() Config {
-	return Config{
-		HTTPAddr:                    envOrDefault("HTTP_ADDR", DefaultHTTPAddr),
-		SSHAddr:                     envOrDefault("SSH_ADDR", DefaultSSHAddr),
-		Namespace:                   envOrDefault("SANDBOX_NAMESPACE", DefaultNamespace),
-		RouterURL:                   envOrDefault("SANDBOX_ROUTER_URL", DefaultRouterURL),
-		SnapshotClassName:           envOrDefault("SNAPSHOT_CLASS_NAME", DefaultSnapshotClassName),
-		EphemeralTemplate:           envOrDefault("EPHEMERAL_TEMPLATE", DefaultEphemeralTemplate),
-		EphemeralWarmPool:           envOrDefault("EPHEMERAL_WARMPOOL", DefaultEphemeralWarmPool),
-		PersistentTemplate:          envOrDefault("PERSISTENT_TEMPLATE", DefaultPersistentTemplate),
-		WorkspaceVolumeName:         envOrDefault("WORKSPACE_VOLUME_NAME", DefaultWorkspaceVolumeName),
-		OpenCodePort:                envIntOrDefault("OPENCODE_PORT", DefaultOpenCodePort),
-		DefaultExecContainer:        envOrDefault("DEFAULT_EXEC_CONTAINER", DefaultExecContainer),
-		DefaultExecShell:            envOrDefault("DEFAULT_EXEC_SHELL", DefaultExecShell),
-		ResumeTimeout:               envDurationOrDefault("RESUME_TIMEOUT", DefaultResumeTimeout),
-		SSHHostKeyPath:              os.Getenv("SSH_HOST_KEY_PATH"),
-		SSHAuthorizedKeysPath:       os.Getenv("SSH_AUTHORIZED_KEYS_PATH"),
-		SSHAuthorizedKeys:           os.Getenv("SSH_AUTHORIZED_KEYS"),
-		SSHGitHubUsers:              splitCSV(os.Getenv("SSH_GITHUB_USERS")),
-		SSHGitLabUsers:              splitCSV(os.Getenv("SSH_GITLAB_USERS")),
-		SSHGitLabBaseURL:            envOrDefault("SSH_GITLAB_BASE_URL", DefaultSSHGitLabBaseURL),
-		SSHKeysRefreshInterval:      envDurationOrDefault("SSH_KEYS_REFRESH_INTERVAL", DefaultSSHKeysRefreshInterval),
-		InsecureAllowAnySSHKey:      envBoolOrDefault("INSECURE_ALLOW_ANY_SSH_KEY", false),
-		AllowUnauthenticatedPreview: envBoolOrDefault("ALLOW_UNAUTHENTICATED_PREVIEW", false),
-		GitHubAppClientID:           os.Getenv("GITHUB_APP_CLIENT_ID"),
-		EgressProxyAdminURL:         envOrDefault("EGRESS_PROXY_ADMIN_URL", DefaultEgressProxyAdminURL),
-		Kubeconfig:                  os.Getenv("KUBECONFIG"),
+	cfg := Config{
+		HTTPAddr:                        envOrDefault("HTTP_ADDR", DefaultHTTPAddr),
+		SSHAddr:                         envOrDefault("SSH_ADDR", DefaultSSHAddr),
+		Namespace:                       envOrDefault("SANDBOX_NAMESPACE", DefaultNamespace),
+		RouterURL:                       envOrDefault("SANDBOX_ROUTER_URL", DefaultRouterURL),
+		SnapshotClassName:               envOrDefault("SNAPSHOT_CLASS_NAME", DefaultSnapshotClassName),
+		EphemeralTemplate:               envOrDefault("EPHEMERAL_TEMPLATE", DefaultEphemeralTemplate),
+		EphemeralWarmPool:               envOrDefault("EPHEMERAL_WARMPOOL", DefaultEphemeralWarmPool),
+		PersistentTemplate:              envOrDefault("PERSISTENT_TEMPLATE", DefaultPersistentTemplate),
+		WorkspaceVolumeName:             envOrDefault("WORKSPACE_VOLUME_NAME", DefaultWorkspaceVolumeName),
+		OpenCodePort:                    envIntOrDefault("OPENCODE_PORT", DefaultOpenCodePort),
+		DefaultExecContainer:            envOrDefault("DEFAULT_EXEC_CONTAINER", DefaultExecContainer),
+		DefaultExecShell:                envOrDefault("DEFAULT_EXEC_SHELL", DefaultExecShell),
+		ResumeTimeout:                   envDurationOrDefault("RESUME_TIMEOUT", DefaultResumeTimeout),
+		SSHHostKeyPath:                  os.Getenv("SSH_HOST_KEY_PATH"),
+		SSHAuthorizedKeysPath:           os.Getenv("SSH_AUTHORIZED_KEYS_PATH"),
+		SSHAuthorizedKeys:               os.Getenv("SSH_AUTHORIZED_KEYS"),
+		SSHOwner:                        strings.TrimSpace(os.Getenv("SSH_OWNER")),
+		SSHGitHubUsers:                  splitCSV(os.Getenv("SSH_GITHUB_USERS")),
+		SSHGitLabUsers:                  splitCSV(os.Getenv("SSH_GITLAB_USERS")),
+		SSHGitLabBaseURL:                envOrDefault("SSH_GITLAB_BASE_URL", DefaultSSHGitLabBaseURL),
+		SSHKeysRefreshInterval:          envDurationOrDefault("SSH_KEYS_REFRESH_INTERVAL", DefaultSSHKeysRefreshInterval),
+		InsecureAllowAnySSHKey:          envBoolOrDefault("INSECURE_ALLOW_ANY_SSH_KEY", false),
+		AllowUnauthenticatedPreview:     envBoolOrDefault("ALLOW_UNAUTHENTICATED_PREVIEW", false),
+		GitHubAppClientID:               os.Getenv("GITHUB_APP_CLIENT_ID"),
+		EgressProxyAdminURL:             envOrDefault("EGRESS_PROXY_ADMIN_URL", DefaultEgressProxyAdminURL),
+		CredentialBrokerAdminURL:        envOrDefault("CREDENTIAL_BROKER_ADMIN_URL", DefaultCredentialBrokerAdminURL),
+		RouterScopedTokenPrivateKeyPath: os.Getenv("SANDBOX_ROUTER_SCOPED_TOKEN_PRIVATE_KEY_PATH"),
+		RouterScopedTokenKeyID:          envOrDefault("SANDBOX_ROUTER_SCOPED_TOKEN_KEY_ID", DefaultRouterTokenKeyID),
+		RouterScopedTokenTTL:            envDurationOrDefault("SANDBOX_ROUTER_SCOPED_TOKEN_TTL", DefaultRouterTokenTTL),
+		DisablePodExec:                  envBoolOrDefault("DISABLE_POD_EXEC", false),
+		Kubeconfig:                      os.Getenv("KUBECONFIG"),
 	}
+	return cfg
 }
 
 // Parse parses command-line flags on top of environment defaults and validates the result.
@@ -119,6 +136,7 @@ func Parse(args []string) (Config, error) {
 	fs.StringVar(&cfg.SSHHostKeyPath, "ssh-host-key-path", cfg.SSHHostKeyPath, "Path to PEM-encoded SSH host private key (generated in memory if empty).")
 	fs.StringVar(&cfg.SSHAuthorizedKeysPath, "ssh-authorized-keys-path", cfg.SSHAuthorizedKeysPath, "Path to authorized_keys file.")
 	fs.StringVar(&cfg.SSHAuthorizedKeys, "ssh-authorized-keys", cfg.SSHAuthorizedKeys, "Inline authorized_keys content.")
+	fs.StringVar(&cfg.SSHOwner, "ssh-owner", cfg.SSHOwner, "Owner identity asserted by SSH sessions (defaults to the single configured SSH user).")
 	fs.StringVar(&githubUsers, "ssh-github-users", githubUsers, "Comma-separated GitHub usernames whose public keys are authorized.")
 	fs.StringVar(&gitlabUsers, "ssh-gitlab-users", gitlabUsers, "Comma-separated GitLab usernames whose public keys are authorized.")
 	fs.StringVar(&cfg.SSHGitLabBaseURL, "ssh-gitlab-base-url", cfg.SSHGitLabBaseURL, "Base URL for GitLab public key lookups.")
@@ -127,6 +145,11 @@ func Parse(args []string) (Config, error) {
 	fs.BoolVar(&cfg.AllowUnauthenticatedPreview, "allow-unauthenticated-preview", cfg.AllowUnauthenticatedPreview, "Allow preview proxy requests without Tailscale-User-Login header (development only).")
 	fs.StringVar(&cfg.GitHubAppClientID, "github-app-client-id", cfg.GitHubAppClientID, "GitHub App Client ID for Device Flow authentication (disabled when empty).")
 	fs.StringVar(&cfg.EgressProxyAdminURL, "egress-proxy-admin-url", cfg.EgressProxyAdminURL, "Base URL of the egress-proxy internal admin API.")
+	fs.StringVar(&cfg.CredentialBrokerAdminURL, "credential-broker-admin-url", cfg.CredentialBrokerAdminURL, "Base URL of the credential-broker Admin API.")
+	fs.StringVar(&cfg.RouterScopedTokenPrivateKeyPath, "router-scoped-token-private-key-path", cfg.RouterScopedTokenPrivateKeyPath, "Path to the Ed25519 private key used to mint sandbox-router scoped tokens (disabled when empty).")
+	fs.StringVar(&cfg.RouterScopedTokenKeyID, "router-scoped-token-key-id", cfg.RouterScopedTokenKeyID, "Key ID embedded in sandbox-router scoped tokens.")
+	fs.DurationVar(&cfg.RouterScopedTokenTTL, "router-scoped-token-ttl", cfg.RouterScopedTokenTTL, "Lifetime of sandbox-router scoped tokens.")
+	fs.BoolVar(&cfg.DisablePodExec, "disable-pod-exec", cfg.DisablePodExec, "Disable direct pods/exec access (requires a PTY supervisor in the sandbox for SSH attach).")
 	fs.StringVar(&cfg.Kubeconfig, "kubeconfig", cfg.Kubeconfig, "Path to kubeconfig file (uses in-cluster config if empty).")
 
 	if err := fs.Parse(args); err != nil {
@@ -134,6 +157,9 @@ func Parse(args []string) (Config, error) {
 	}
 	cfg.SSHGitHubUsers = splitCSV(githubUsers)
 	cfg.SSHGitLabUsers = splitCSV(gitlabUsers)
+	if strings.TrimSpace(cfg.SSHOwner) == "" {
+		cfg.SSHOwner = deriveSSHOwner(cfg.SSHGitHubUsers, cfg.SSHGitLabUsers)
+	}
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -158,6 +184,9 @@ func (c Config) Validate() error {
 	if err := validateHTTPURL("egress-proxy-admin-url", c.EgressProxyAdminURL); err != nil {
 		return err
 	}
+	if err := validateHTTPURL("credential-broker-admin-url", c.CredentialBrokerAdminURL); err != nil {
+		return err
+	}
 	if strings.TrimSpace(c.SnapshotClassName) == "" {
 		return errors.New("snapshot-class must not be empty")
 	}
@@ -169,6 +198,12 @@ func (c Config) Validate() error {
 	}
 	if c.SSHKeysRefreshInterval <= 0 {
 		return errors.New("ssh-keys-refresh-interval must be positive")
+	}
+	if !routerKeyIDRe.MatchString(c.RouterScopedTokenKeyID) {
+		return fmt.Errorf("invalid router-scoped-token-key-id %q: must match %s", c.RouterScopedTokenKeyID, routerKeyIDRe.String())
+	}
+	if c.RouterScopedTokenTTL < time.Second {
+		return fmt.Errorf("router-scoped-token-ttl must be at least 1s, got %s", c.RouterScopedTokenTTL)
 	}
 	if err := validateHTTPURL("ssh-gitlab-base-url", c.SSHGitLabBaseURL); err != nil {
 		return err
@@ -213,6 +248,26 @@ func validateHTTPURL(name, raw string) error {
 		return fmt.Errorf("invalid %s %q: must be an http or https URL", name, raw)
 	}
 	return nil
+}
+
+// deriveSSHOwner returns the sole configured SSH identity, or empty when the
+// configured users are ambiguous. Deployments with multiple users must set
+// --ssh-owner explicitly.
+func deriveSSHOwner(githubUsers, gitlabUsers []string) string {
+	unique := map[string]struct{}{}
+	for _, u := range githubUsers {
+		unique[u] = struct{}{}
+	}
+	for _, u := range gitlabUsers {
+		unique[u] = struct{}{}
+	}
+	if len(unique) != 1 {
+		return ""
+	}
+	for u := range unique {
+		return u
+	}
+	return ""
 }
 
 func envOrDefault(key, def string) string {

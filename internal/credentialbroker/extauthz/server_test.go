@@ -1,0 +1,290 @@
+package extauthz
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"testing"
+
+	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
+	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"github.com/nakatanakatana/mytools/internal/credentialbroker/caller"
+	"github.com/nakatanakatana/mytools/internal/credentialbroker/provider"
+	"github.com/nakatanakatana/mytools/internal/credentialbroker/store"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/test/bufconn"
+)
+
+type fakeResolver struct {
+	id  *caller.Identity
+	err error
+}
+
+func (f fakeResolver) Resolve(context.Context, string) (*caller.Identity, error) {
+	return f.id, f.err
+}
+
+type fakeGrantStore struct {
+	grant *store.Grant
+	err   error
+}
+
+func (f fakeGrantStore) GetGrant(context.Context, string, string) (*store.Grant, error) {
+	return f.grant, f.err
+}
+
+type fakeProvider struct {
+	name   string
+	result *provider.Result
+	err    error
+}
+
+func (f *fakeProvider) Name() string {
+	if f.name != "" {
+		return f.name
+	}
+	return provider.GitHubName
+}
+func (f *fakeProvider) Authorize(context.Context, provider.Request, *store.Grant) (*provider.Result, error) {
+	return f.result, f.err
+}
+
+func checkRequest(ip, method, path string) *authv3.CheckRequest {
+	return &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
+		Source: &authv3.AttributeContext_Peer{Address: &corev3.Address{Address: &corev3.Address_SocketAddress{SocketAddress: &corev3.SocketAddress{Address: ip}}}},
+		Request: &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{
+			Method: method, Path: path, Host: "agentgateway.proxy.svc", Scheme: "http",
+		}},
+	}}
+}
+
+func testGrant() *store.Grant {
+	return &store.Grant{
+		SandboxID: "sb-1", Owner: "alice@example.com", Provider: provider.GitHubName,
+		Profile: "dev-coder", AllowedTools: []string{"get_file_contents"},
+	}
+}
+
+func TestCheckAllowsAndInjectsScopedHeaderAndMetadata(t *testing.T) {
+	var audit bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&audit, nil))
+	srv, err := New(Options{
+		Resolver: fakeResolver{id: &caller.Identity{SandboxID: "sb-1", Owner: "alice@example.com", Namespace: "sandbox", PodName: "sb-1-pod"}},
+		Grants:   fakeGrantStore{grant: testGrant()},
+		Providers: provider.NewRegistry(&fakeProvider{result: &provider.Result{
+			Authorization: "Bearer super-secret-token",
+			Metadata:      provider.BaseMetadata(testGrant()),
+		}}),
+		Logger: logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := srv.Check(t.Context(), checkRequest("10.0.0.1", "GET", "/github/o/r.git/info/refs"))
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if resp.GetStatus().GetCode() != int32(codes.OK) {
+		t.Fatalf("status = %v", resp.GetStatus())
+	}
+	ok := resp.GetOkResponse()
+	if ok == nil {
+		t.Fatal("missing OkResponse")
+	}
+	if len(ok.GetHeaders()) != 1 {
+		t.Fatalf("headers = %+v", ok.GetHeaders())
+	}
+	h := ok.GetHeaders()[0]
+	if h.GetHeader().GetKey() != "authorization" || h.GetHeader().GetValue() != "Bearer super-secret-token" {
+		t.Fatalf("injected header = %+v", h)
+	}
+	if h.GetAppendAction() != corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD {
+		t.Fatalf("append action = %v", h.GetAppendAction())
+	}
+	if len(ok.GetHeadersToRemove()) != 0 {
+		t.Fatalf("headers_to_remove must be empty when injecting Authorization, got %v", ok.GetHeadersToRemove())
+	}
+	fields := resp.GetDynamicMetadata().GetFields()
+	if fields["sandbox_id"].GetStringValue() != "sb-1" || fields["provider"].GetStringValue() != provider.GitHubName {
+		t.Fatalf("metadata = %v", fields)
+	}
+	if len(fields["github_allowed_tools"].GetListValue().GetValues()) != 1 {
+		t.Fatalf("allowed tools metadata = %v", fields["github_allowed_tools"])
+	}
+	if bytes.Contains(audit.Bytes(), []byte("super-secret-token")) {
+		t.Fatalf("audit log leaked a token: %s", audit.String())
+	}
+	if !bytes.Contains(audit.Bytes(), []byte(`"decision":"allow"`)) {
+		t.Fatalf("missing allow audit entry: %s", audit.String())
+	}
+}
+
+func TestCheckFailsClosed(t *testing.T) {
+	tests := []struct {
+		name      string
+		resolver  fakeResolver
+		grants    fakeGrantStore
+		providers *provider.Registry
+		path      string
+	}{
+		{
+			name:      "unknown IP",
+			resolver:  fakeResolver{err: caller.ErrNotFound},
+			grants:    fakeGrantStore{grant: testGrant()},
+			providers: provider.NewRegistry(&fakeProvider{result: &provider.Result{}}),
+			path:      "/github/o/r",
+		},
+		{
+			name:      "missing grant",
+			resolver:  fakeResolver{id: &caller.Identity{SandboxID: "sb-1"}},
+			grants:    fakeGrantStore{err: store.ErrNotFound},
+			providers: provider.NewRegistry(&fakeProvider{result: &provider.Result{}}),
+			path:      "/github/o/r",
+		},
+		{
+			name:      "provider error",
+			resolver:  fakeResolver{id: &caller.Identity{SandboxID: "sb-1"}},
+			grants:    fakeGrantStore{grant: testGrant()},
+			providers: provider.NewRegistry(&fakeProvider{err: errors.New("provider down")}),
+			path:      "/github/o/r",
+		},
+		{
+			name:      "unknown target",
+			resolver:  fakeResolver{id: &caller.Identity{SandboxID: "sb-1"}},
+			grants:    fakeGrantStore{grant: testGrant()},
+			providers: provider.NewRegistry(&fakeProvider{result: &provider.Result{}}),
+			path:      "/unknown/target",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, err := New(Options{Resolver: tc.resolver, Grants: tc.grants, Providers: tc.providers})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := srv.Check(t.Context(), checkRequest("10.0.0.1", "GET", tc.path))
+			if err != nil {
+				t.Fatalf("Check returned gRPC error: %v", err)
+			}
+			if resp.GetStatus().GetCode() != int32(codes.PermissionDenied) {
+				t.Fatalf("status = %v", resp.GetStatus())
+			}
+			denied := resp.GetDeniedResponse()
+			if denied == nil || denied.GetStatus().GetCode() != typev3.StatusCode_Forbidden {
+				t.Fatalf("denied response = %+v", denied)
+			}
+			if resp.GetOkResponse() != nil {
+				t.Fatal("denied response carried OkResponse")
+			}
+		})
+	}
+}
+
+func TestCheckStripsInboundAuthorizationWhenNoProviderCredential(t *testing.T) {
+	grant := testGrant()
+	grant.Provider = provider.GrafanaName
+	srv, err := New(Options{
+		Resolver:  fakeResolver{id: &caller.Identity{SandboxID: "sb-1"}},
+		Grants:    fakeGrantStore{grant: grant},
+		Providers: provider.NewRegistry(&fakeProvider{name: provider.GrafanaName, result: &provider.Result{Metadata: provider.BaseMetadata(grant)}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Check(t.Context(), checkRequest("10.0.0.1", "POST", "/mcp/grafana"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := resp.GetOkResponse()
+	if ok == nil {
+		t.Fatalf("missing OkResponse: %+v", resp)
+	}
+	if len(ok.GetHeaders()) != 0 {
+		t.Fatalf("headers = %+v, want none", ok.GetHeaders())
+	}
+	if len(ok.GetHeadersToRemove()) != 1 || ok.GetHeadersToRemove()[0] != "authorization" {
+		t.Fatalf("headers_to_remove = %v, want [authorization]", ok.GetHeadersToRemove())
+	}
+}
+
+func TestProviderForPathBoundaries(t *testing.T) {
+	tests := []struct {
+		path     string
+		provider string
+		ok       bool
+	}{
+		{path: "/github", provider: provider.GitHubName, ok: true},
+		{path: "/github/org/repo.git", provider: provider.GitHubName, ok: true},
+		{path: "/github-api", provider: provider.GitHubName, ok: true},
+		{path: "/github-api/repos/o/r", provider: provider.GitHubName, ok: true},
+		{path: "/mcp/github", provider: provider.GitHubName, ok: true},
+		{path: "/mcp/github/tools", provider: provider.GitHubName, ok: true},
+		{path: "/github?service=git-upload-pack", provider: provider.GitHubName, ok: true},
+		{path: "/mcp/grafana", provider: provider.GrafanaName, ok: true},
+		{path: "/mcp/grafana/tools", provider: provider.GrafanaName, ok: true},
+		{path: "/grafana/api", provider: provider.GrafanaName, ok: true},
+		{path: "/mcp/gcp", provider: provider.GCPName, ok: true},
+		{path: "/mcp/gcp/tools", provider: provider.GCPName, ok: true},
+		{path: "/gcp/run", provider: provider.GCPName, ok: true},
+		{path: "/github-evil"},
+		{path: "/githubapifoo"},
+		{path: "/mcp/github-evil"},
+		{path: "/mcp/grafana2"},
+		{path: "/grafana-evil"},
+		{path: "/mcp/gcp-evil"},
+		{path: "/gcp-evil"},
+		{path: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			got, ok := providerForPath(tc.path)
+			if ok != tc.ok || got != tc.provider {
+				t.Fatalf("providerForPath(%q) = %q, %v; want %q, %v", tc.path, got, ok, tc.provider, tc.ok)
+			}
+		})
+	}
+}
+
+func TestGRPCRegistrationAndHealth(t *testing.T) {
+	srv, err := New(Options{
+		Resolver:  fakeResolver{id: &caller.Identity{SandboxID: "sb-1"}},
+		Grants:    fakeGrantStore{grant: testGrant()},
+		Providers: provider.NewRegistry(&fakeProvider{result: &provider.Result{Authorization: "Bearer t"}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpcServer := grpc.NewServer()
+	srv.Register(grpcServer)
+
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = grpcServer.Serve(lis) }()
+	defer grpcServer.Stop()
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	healthResp, err := healthv1.NewHealthClient(conn).Check(t.Context(), &healthv1.HealthCheckRequest{})
+	if err != nil || healthResp.GetStatus() != healthv1.HealthCheckResponse_SERVING {
+		t.Fatalf("health = %+v, %v", healthResp, err)
+	}
+	resp, err := authv3.NewAuthorizationClient(conn).Check(t.Context(), checkRequest("10.0.0.1", "GET", "/github/o/r"))
+	if err != nil {
+		t.Fatalf("grpc Check: %v", err)
+	}
+	if resp.GetStatus().GetCode() != int32(codes.OK) {
+		t.Fatalf("grpc Check status = %v", resp.GetStatus())
+	}
+}

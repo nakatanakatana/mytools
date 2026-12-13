@@ -36,6 +36,9 @@ A Kubernetes controller and admission webhook that runs [Litestream](https://lit
 ### 8. [sandbox-control](cmd/sandbox-control/README.md)
 A single-binary Web UI, Tailscale-authenticated dev-server preview reverse proxy, and embedded SSH gateway for managing `kubernetes-sigs/agent-sandbox` sandboxes and `VolumeSnapshot` checkpoints.
 
+### 9. [credential-broker](cmd/credential-broker/README.md)
+An Envoy `ext_authz` credential broker for agent-sandbox workloads: owner-scoped grants, encrypted SQLite OAuth state, downscoped GitHub/GCP credentials, and dynamic metadata for `agentgateway`.
+
 ## Development and Build
 
 This repository uses [aqua](https://aquaproj.github.io/) to manage development tools (Go, GolangCI-Lint, GoReleaser, etc.).
@@ -106,6 +109,9 @@ docker build --target litestream-controller -t litestream-controller .
 
 # For sandbox-control only
 docker build --target sandbox-control -t sandbox-control .
+
+# For credential-broker only
+docker build --target credential-broker -t credential-broker .
 ```
 
 ### Build All Tools Image

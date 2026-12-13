@@ -3,15 +3,18 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/proxy"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
 	"github.com/stretchr/testify/assert"
@@ -43,6 +46,7 @@ func (f *fakeGHAuth) Logout(context.Context) (*githubauth.ProxyStatus, error) {
 type fakeService struct {
 	cfg           config.Config
 	pingErr       error
+	overviewErr   error
 	overview      *service.DashboardData
 	createdReq    *service.CreateRequest
 	suspendedName string
@@ -51,45 +55,101 @@ type fakeService struct {
 	cpSandbox     string
 	deletedCP     string
 	logs          string
+	lastOwner     string
+	actionErr     error
+	grantErr      error
+	grantList     []brokerclient.Grant
+	grantReq      *brokerclient.GrantRequest
+	grantSandbox  string
+	grantProvider string
+	deletedGrant  string
 }
 
-func (f *fakeService) Config() config.Config     { return f.cfg }
+func (f *fakeService) Config() config.Config      { return f.cfg }
 func (f *fakeService) Ping(context.Context) error { return f.pingErr }
 func (f *fakeService) Overview(context.Context) (*service.DashboardData, error) {
-	return f.overview, nil
+	return f.overview, f.overviewErr
+}
+func (f *fakeService) OverviewFor(_ context.Context, requester string) (*service.DashboardData, error) {
+	f.lastOwner = requester
+	return f.overview, f.overviewErr
 }
 func (f *fakeService) Create(_ context.Context, req service.CreateRequest) (*service.CreateResult, error) {
 	f.createdReq = &req
+	f.lastOwner = req.Owner
 	return &service.CreateResult{Name: req.Name, Kind: "SandboxClaim", Template: req.Template}, nil
 }
-func (f *fakeService) Suspend(_ context.Context, name string) error {
+func (f *fakeService) Suspend(_ context.Context, requester, name string) error {
 	f.suspendedName = name
-	return nil
+	f.lastOwner = requester
+	return f.actionErr
 }
-func (f *fakeService) Resume(_ context.Context, name string) error {
+func (f *fakeService) Resume(_ context.Context, requester, name string) error {
 	f.resumedName = name
-	return nil
+	f.lastOwner = requester
+	return f.actionErr
 }
-func (f *fakeService) Delete(_ context.Context, name string) error {
+func (f *fakeService) Delete(_ context.Context, requester, name string) error {
 	f.deletedName = name
-	return nil
+	f.lastOwner = requester
+	return f.actionErr
 }
-func (f *fakeService) CreateCheckpoint(_ context.Context, sb, cp string) (string, error) {
+func (f *fakeService) CreateCheckpoint(_ context.Context, requester, sb, cp string) (string, error) {
 	f.cpSandbox = sb
+	f.lastOwner = requester
+	if f.actionErr != nil {
+		return "", f.actionErr
+	}
 	if cp == "" {
 		return sb + "-cp", nil
 	}
 	return cp, nil
 }
-func (f *fakeService) DeleteCheckpoint(_ context.Context, name string) error {
+func (f *fakeService) DeleteCheckpoint(_ context.Context, requester, name string) error {
 	f.deletedCP = name
-	return nil
+	f.lastOwner = requester
+	return f.actionErr
 }
-func (f *fakeService) GetLogs(context.Context, string, int64) (string, error) {
+func (f *fakeService) GetLogs(_ context.Context, requester, name string, _ int64) (string, error) {
+	f.lastOwner = requester
+	if f.actionErr != nil {
+		return "", f.actionErr
+	}
 	return f.logs, nil
 }
-func (f *fakeService) EnsureRunningAndReady(_ context.Context, name string) (*k8s.SandboxInfo, error) {
-	return &k8s.SandboxInfo{Name: name, Ready: true}, nil
+func (f *fakeService) EnsureRunningAndReady(_ context.Context, requester, name string) (*k8s.SandboxInfo, error) {
+	f.lastOwner = requester
+	if f.actionErr != nil {
+		return nil, f.actionErr
+	}
+	return &k8s.SandboxInfo{Name: name, UID: "uid-" + name, Ready: true}, nil
+}
+func (f *fakeService) ListGrants(_ context.Context, requester, sandboxName string) ([]brokerclient.Grant, error) {
+	f.lastOwner = requester
+	f.grantSandbox = sandboxName
+	return f.grantList, f.grantErr
+}
+func (f *fakeService) PutGrant(_ context.Context, requester, sandboxName, providerName string, req brokerclient.GrantRequest) (*brokerclient.Grant, error) {
+	f.lastOwner = requester
+	f.grantSandbox = sandboxName
+	f.grantProvider = providerName
+	f.grantReq = &req
+	if f.grantErr != nil {
+		return nil, f.grantErr
+	}
+	return &brokerclient.Grant{SandboxID: sandboxName, Provider: providerName, Owner: req.Owner, Profile: req.Profile}, nil
+}
+func (f *fakeService) DeleteGrant(_ context.Context, requester, sandboxName, providerName string) error {
+	f.lastOwner = requester
+	f.grantSandbox = sandboxName
+	f.grantProvider = providerName
+	f.deletedGrant = providerName
+	return f.grantErr
+}
+
+func withOwner(req *http.Request) *http.Request {
+	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	return req
 }
 
 func TestServer_HealthDashboardAndActions(t *testing.T) {
@@ -98,9 +158,9 @@ func TestServer_HealthDashboardAndActions(t *testing.T) {
 	fs := &fakeService{
 		cfg: cfg,
 		overview: &service.DashboardData{
-			Namespace: "sandbox",
-			WarmPools: []k8s.WarmPoolInfo{{Name: "opencode-ephemeral-pool", TemplateName: "opencode-ephemeral", DesiredReplicas: 1, ReadyReplicas: 1}},
-			Sandboxes: []k8s.SandboxInfo{{Name: "dev-1", Phase: "Running", Ready: true, Persistent: true, TemplateName: "opencode-persistent"}},
+			Namespace:   "sandbox",
+			WarmPools:   []k8s.WarmPoolInfo{{Name: "opencode-ephemeral-pool", TemplateName: "opencode-ephemeral", DesiredReplicas: 1, ReadyReplicas: 1}},
+			Sandboxes:   []k8s.SandboxInfo{{Name: "dev-1", Phase: "Running", Ready: true, Persistent: true, TemplateName: "opencode-persistent"}},
 			Checkpoints: []k8s.CheckpointInfo{{Name: "cp-1", SourcePVC: "workspace-dev-1", SandboxName: "dev-1", ReadyToUse: true}},
 		},
 		logs: "line1\nline2\n",
@@ -125,7 +185,7 @@ func TestServer_HealthDashboardAndActions(t *testing.T) {
 		},
 	}
 
-	srv, err := NewServer(fs, gh)
+	srv, err := NewServer(fs, gh, nil)
 	require.NoError(t, err)
 
 	// /healthz
@@ -146,12 +206,13 @@ func TestServer_HealthDashboardAndActions(t *testing.T) {
 
 	// Dashboard HTML at /_control
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_control", nil))
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control", nil)))
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "opencode-ephemeral-pool")
 	assert.Contains(t, rec.Body.String(), "dev-1")
 	assert.Contains(t, rec.Body.String(), "/preview/dev-1/4096/")
 	assert.Contains(t, rec.Body.String(), "cp-1")
+	assert.Equal(t, "alice@example.com", fs.lastOwner)
 
 	// GET / without preview cookie redirects to /_control
 	rec = httptest.NewRecorder()
@@ -167,35 +228,37 @@ func TestServer_HealthDashboardAndActions(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/_control/sandboxes", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = withOwner(req)
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	require.NotNil(t, fs.createdReq)
 	assert.Equal(t, "my-sb", fs.createdReq.Name)
+	assert.Equal(t, "alice@example.com", fs.createdReq.Owner)
 
 	// Suspend / Resume / Checkpoint / Delete
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/suspend", nil))
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/suspend", nil)))
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.Equal(t, "dev-1", fs.suspendedName)
 
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/resume", nil))
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/resume", nil)))
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.Equal(t, "dev-1", fs.resumedName)
 
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/checkpoint", nil))
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/checkpoint", nil)))
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.Equal(t, "dev-1", fs.cpSandbox)
 
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/delete", nil))
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/delete", nil)))
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.Equal(t, "dev-1", fs.deletedName)
 
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/_control/checkpoints/cp-1/delete", nil))
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPost, "/_control/checkpoints/cp-1/delete", nil)))
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.Equal(t, "cp-1", fs.deletedCP)
 
@@ -208,9 +271,10 @@ func TestServer_HealthDashboardAndActions(t *testing.T) {
 
 	// Logs raw text
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_control/sandboxes/dev-1/logs?format=text", nil))
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control/sandboxes/dev-1/logs?format=text", nil)))
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "line1\nline2\n", rec.Body.String())
+	assert.Equal(t, "alice@example.com", fs.lastOwner)
 
 	// GitHub Auth status JSON, Device Flow login JSON, and logout
 	rec = httptest.NewRecorder()
@@ -229,6 +293,95 @@ func TestServer_HealthDashboardAndActions(t *testing.T) {
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/_control/github/logout", nil))
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.True(t, gh.logoutCalled)
+}
+
+func TestServer_RejectsMissingIdentityAndForbiddenActions(t *testing.T) {
+	cfg := config.Default()
+	cfg.InsecureAllowAnySSHKey = true
+	fs := &fakeService{cfg: cfg, overview: &service.DashboardData{Namespace: "sandbox"}}
+	srv, err := NewServer(fs, nil, nil)
+	require.NoError(t, err)
+
+	// Missing identity is rejected before touching the service.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_control", nil))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/suspend", nil))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Empty(t, fs.suspendedName)
+
+	// Owner mismatch from the service is surfaced as 403, not redirected.
+	fs.actionErr = fmt.Errorf("%w: belongs to another user", owner.ErrForbidden)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/delete", nil)))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestServer_GrantAPI(t *testing.T) {
+	cfg := config.Default()
+	cfg.InsecureAllowAnySSHKey = true
+	fs := &fakeService{
+		cfg:       cfg,
+		overview:  &service.DashboardData{Namespace: "sandbox"},
+		grantList: []brokerclient.Grant{{Provider: "github", Profile: "dev-coder"}},
+	}
+	srv, err := NewServer(fs, nil, nil)
+	require.NoError(t, err)
+
+	// Missing identity is rejected.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_control/api/sandboxes/dev-1/grants", nil))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// List
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control/api/sandboxes/dev-1/grants", nil)))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"github"`)
+	assert.Equal(t, "dev-1", fs.grantSandbox)
+	assert.Equal(t, "alice@example.com", fs.lastOwner)
+
+	// Put
+	body := `{"profile":"dev-coder","ttl_seconds":600,"gcp_sa":"agent@example.iam.gserviceaccount.com"}`
+	req := withOwner(httptest.NewRequest(http.MethodPut, "/_control/api/sandboxes/dev-1/grants/gcp", strings.NewReader(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	require.NotNil(t, fs.grantReq)
+	assert.Equal(t, "gcp", fs.grantProvider)
+	assert.Equal(t, "dev-coder", fs.grantReq.Profile)
+	assert.Equal(t, int64(600), fs.grantReq.TTLSeconds)
+	assert.Equal(t, "agent@example.iam.gserviceaccount.com", fs.grantReq.GCPSA)
+
+	// Invalid provider and body
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPut, "/_control/api/sandboxes/dev-1/grants/other", strings.NewReader(`{}`))))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPut, "/_control/api/sandboxes/dev-1/grants/github", strings.NewReader(`{"unknown":true}`))))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// Delete
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodDelete, "/_control/api/sandboxes/dev-1/grants/github", nil)))
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+	assert.Equal(t, "github", fs.deletedGrant)
+
+	// Owner mismatch from the service.
+	fs.grantErr = fmt.Errorf("%w: belongs to another user", owner.ErrForbidden)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control/api/sandboxes/dev-1/grants", nil)))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	// Broker client error is surfaced.
+	fs.grantErr = &brokerclient.HTTPError{StatusCode: http.StatusNotFound, Message: "sandbox not found"}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control/api/sandboxes/dev-1/grants", nil)))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
 
 func TestServer_PreviewCookieFallbackDoesNotHijackManagementRoutes(t *testing.T) {
@@ -255,7 +408,7 @@ func TestServer_PreviewCookieFallbackDoesNotHijackManagementRoutes(t *testing.T)
 		enabled: true,
 		snap:    githubauth.StatusSnapshot{DeviceFlowEnabled: true},
 	}
-	srv, err := NewServer(fs, gh)
+	srv, err := NewServer(fs, gh, nil)
 	require.NoError(t, err)
 
 	previewCookie := &http.Cookie{Name: proxy.PreviewTargetCookieName, Value: "dev-1:4096"}
@@ -279,6 +432,9 @@ func TestServer_PreviewCookieFallbackDoesNotHijackManagementRoutes(t *testing.T)
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 		assert.Equal(t, tc.status, rec.Code, "route %s %s", tc.method, tc.path)
+		if tc.path == "/_control/api/overview" {
+			assert.Equal(t, "alice@example.com", fs.lastOwner)
+		}
 	}
 
 	form := url.Values{"name": {"sb-test"}, "template": {"opencode-ephemeral"}}

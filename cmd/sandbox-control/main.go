@@ -14,9 +14,12 @@ import (
 	"time"
 
 	"charm.land/ssh"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/proxy"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/routerauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/sshgw"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/web"
@@ -45,7 +48,12 @@ func run(args []string, logger *slog.Logger) error {
 		return fmt.Errorf("init kubernetes client: %w", err)
 	}
 
-	svc := service.New(cfg, kubeClient)
+	grantBroker, err := brokerclient.New(cfg.CredentialBrokerAdminURL, nil)
+	if err != nil {
+		return fmt.Errorf("init credential-broker client: %w", err)
+	}
+	svc := service.New(cfg, kubeClient, grantBroker)
+	svc.SetLogger(logger)
 
 	keyStore := sshgw.NewKeyStore(sshgw.KeyStoreOptions{
 		GitHubUsers:          cfg.SSHGitHubUsers,
@@ -74,7 +82,23 @@ func run(args []string, logger *slog.Logger) error {
 	})
 	defer ghAuth.Close()
 
-	webHandler, err := web.NewServer(svc, ghAuth)
+	var tokenMinter proxy.SandboxTokenMinter
+	if cfg.RouterScopedTokenPrivateKeyPath != "" {
+		signingKey, err := routerauth.LoadSigningKey(cfg.RouterScopedTokenPrivateKeyPath)
+		if err != nil {
+			return fmt.Errorf("load sandbox-router signing key: %w", err)
+		}
+		minter, err := routerauth.NewMinter(signingKey, cfg.RouterScopedTokenKeyID, cfg.RouterScopedTokenTTL)
+		if err != nil {
+			return fmt.Errorf("init sandbox-router token minter: %w", err)
+		}
+		tokenMinter = minter
+		logger.Info("sandbox-router scoped-token minting enabled", "key_id", cfg.RouterScopedTokenKeyID, "ttl", cfg.RouterScopedTokenTTL)
+	} else {
+		logger.Warn("sandbox-router scoped-token minting disabled; set --router-scoped-token-private-key-path when sandbox-router uses --authz-mode=scoped-token")
+	}
+
+	webHandler, err := web.NewServer(svc, ghAuth, tokenMinter)
 	if err != nil {
 		return fmt.Errorf("init web server: %w", err)
 	}

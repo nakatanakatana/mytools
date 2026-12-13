@@ -11,11 +11,13 @@ import (
 
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
 )
 
 const (
-	HeaderTailscaleUserLogin = "Tailscale-User-Login"
+	HeaderTailscaleUserLogin = owner.HeaderUserLogin
 	HeaderSandboxID          = "X-Sandbox-ID"
+	HeaderSandboxUID         = "X-Sandbox-Uid"
 	HeaderSandboxNamespace   = "X-Sandbox-Namespace"
 	HeaderSandboxPort        = "X-Sandbox-Port"
 	HeaderSandboxUserEmail   = "X-Sandbox-User-Email"
@@ -27,9 +29,15 @@ const (
 	MaxPreviewPort = 9999
 )
 
-// SandboxEnsurer ensures a sandbox is running and ready before proxying traffic.
+// SandboxEnsurer ensures a sandbox is running, ready, and owned by the requester
+// before proxying traffic.
 type SandboxEnsurer interface {
-	EnsureRunningAndReady(ctx context.Context, name string) (*k8s.SandboxInfo, error)
+	EnsureRunningAndReady(ctx context.Context, requester, name string) (*k8s.SandboxInfo, error)
+}
+
+// SandboxTokenMinter mints sandbox-router v2 scoped tokens.
+type SandboxTokenMinter interface {
+	MintScopedToken(namespace, sandboxName, sandboxUID string, port int, method, path string) (string, error)
 }
 
 // PreviewHandler reverse-proxies /preview/<sandbox>/<port>/... and Cookie-backed
@@ -39,11 +47,12 @@ type PreviewHandler struct {
 	namespace            string
 	allowUnauthenticated bool
 	ensurer              SandboxEnsurer
+	minter               SandboxTokenMinter
 	transport            http.RoundTripper
 }
 
 // NewPreviewHandler constructs a PreviewHandler targeting routerRawURL.
-func NewPreviewHandler(routerRawURL, namespace string, allowUnauthenticated bool, ensurer SandboxEnsurer) (*PreviewHandler, error) {
+func NewPreviewHandler(routerRawURL, namespace string, allowUnauthenticated bool, ensurer SandboxEnsurer, minter SandboxTokenMinter) (*PreviewHandler, error) {
 	u, err := url.Parse(routerRawURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse router url: %w", err)
@@ -53,6 +62,7 @@ func NewPreviewHandler(routerRawURL, namespace string, allowUnauthenticated bool
 		namespace:            namespace,
 		allowUnauthenticated: allowUnauthenticated,
 		ensurer:              ensurer,
+		minter:               minter,
 	}, nil
 }
 
@@ -110,14 +120,14 @@ func (h *PreviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetSandbox, ok := h.ensureReady(w, r, sandboxName)
+	sandbox, ok := h.ensureReady(w, r, sandboxName, userLogin)
 	if !ok {
 		return
 	}
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     PreviewTargetCookieName,
-		Value:    fmt.Sprintf("%s:%d", targetSandbox, port),
+		Value:    fmt.Sprintf("%s:%d", sandbox.Name, port),
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
@@ -135,7 +145,7 @@ func (h *PreviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.proxyToSandbox(w, r, targetSandbox, port, restPath, userLogin)
+	h.proxyToSandbox(w, r, sandbox, port, restPath, userLogin)
 }
 
 // ClearPreviewCookie expires the sandbox_preview_target cookie.
@@ -175,7 +185,7 @@ func (h *PreviewHandler) ServeFallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetSandbox, ok := h.ensureReady(w, r, sandboxName)
+	sandbox, ok := h.ensureReady(w, r, sandboxName, userLogin)
 	if !ok {
 		return
 	}
@@ -184,11 +194,11 @@ func (h *PreviewHandler) ServeFallback(w http.ResponseWriter, r *http.Request) {
 	if upstreamPath == "" {
 		upstreamPath = "/"
 	}
-	h.proxyToSandbox(w, r, targetSandbox, port, upstreamPath, userLogin)
+	h.proxyToSandbox(w, r, sandbox, port, upstreamPath, userLogin)
 }
 
 func (h *PreviewHandler) authenticate(w http.ResponseWriter, r *http.Request) (string, bool) {
-	userLogin := strings.TrimSpace(r.Header.Get(HeaderTailscaleUserLogin))
+	userLogin := owner.FromRequest(r)
 	if userLogin == "" && !h.allowUnauthenticated {
 		http.Error(w, "unauthorized: missing Tailscale-User-Login header", http.StatusUnauthorized)
 		return "", false
@@ -196,19 +206,41 @@ func (h *PreviewHandler) authenticate(w http.ResponseWriter, r *http.Request) (s
 	return userLogin, true
 }
 
-func (h *PreviewHandler) ensureReady(w http.ResponseWriter, r *http.Request, sandboxName string) (string, bool) {
-	sb, err := h.ensurer.EnsureRunningAndReady(r.Context(), sandboxName)
+func (h *PreviewHandler) ensureReady(w http.ResponseWriter, r *http.Request, sandboxName, requester string) (*k8s.SandboxInfo, bool) {
+	sb, err := h.ensurer.EnsureRunningAndReady(r.Context(), requester, sandboxName)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("sandbox %q not ready: %v", sandboxName, err), http.StatusBadGateway)
-		return "", false
+		status := http.StatusBadGateway
+		if owner.IsForbidden(err) {
+			status = http.StatusForbidden
+		}
+		http.Error(w, fmt.Sprintf("sandbox %q not ready: %v", sandboxName, err), status)
+		return nil, false
 	}
-	if sb != nil && sb.Name != "" {
-		return sb.Name, true
+	if sb == nil {
+		sb = &k8s.SandboxInfo{Name: sandboxName}
 	}
-	return sandboxName, true
+	if sb.Name == "" {
+		sb.Name = sandboxName
+	}
+	return sb, true
 }
 
-func (h *PreviewHandler) proxyToSandbox(w http.ResponseWriter, r *http.Request, targetSandbox string, port int, upstreamPath, userLogin string) {
+func (h *PreviewHandler) proxyToSandbox(w http.ResponseWriter, r *http.Request, sandbox *k8s.SandboxInfo, port int, upstreamPath, userLogin string) {
+	tokenPath := (&url.URL{Path: upstreamPath}).EscapedPath()
+	authToken := ""
+	if h.minter != nil {
+		if sandbox.UID == "" {
+			http.Error(w, fmt.Sprintf("sandbox %q has no UID; cannot mint scoped token", sandbox.Name), http.StatusBadGateway)
+			return
+		}
+		token, err := h.minter.MintScopedToken(h.namespace, sandbox.Name, sandbox.UID, port, r.Method, tokenPath)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("mint sandbox-router scoped token: %v", err), http.StatusBadGateway)
+			return
+		}
+		authToken = token
+	}
+
 	rp := &httputil.ReverseProxy{
 		Transport:     h.transport,
 		FlushInterval: -1,
@@ -219,13 +251,19 @@ func (h *PreviewHandler) proxyToSandbox(w http.ResponseWriter, r *http.Request, 
 			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			pr.Out.Host = h.routerURL.Host
 
-			pr.Out.Header.Set(HeaderSandboxID, targetSandbox)
+			pr.Out.Header.Set(HeaderSandboxID, sandbox.Name)
+			if sandbox.UID != "" {
+				pr.Out.Header.Set(HeaderSandboxUID, sandbox.UID)
+			}
 			pr.Out.Header.Set(HeaderSandboxNamespace, h.namespace)
 			pr.Out.Header.Set(HeaderSandboxPort, strconv.Itoa(port))
 			if userLogin != "" {
 				pr.Out.Header.Set(HeaderSandboxUserEmail, userLogin)
 			} else {
 				pr.Out.Header.Del(HeaderSandboxUserEmail)
+			}
+			if authToken != "" {
+				pr.Out.Header.Set("Authorization", "Bearer "+authToken)
 			}
 			// Preserve WebSocket upgrade headers explicitly if present.
 			if strings.EqualFold(pr.In.Header.Get("Upgrade"), "websocket") {

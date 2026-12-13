@@ -113,20 +113,22 @@ func TestKubeClient_WarmPoolsClaimsSandboxesCheckpoints(t *testing.T) {
 	assert.Equal(t, int64(1), pools[0].ReadyReplicas)
 	assert.Equal(t, int64(2), pools[0].DesiredReplicas)
 
-	// Create ephemeral claim with TTL.
+	// Create ephemeral claim with TTL and owner.
 	deadline := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
-	require.NoError(t, client.CreateClaim(ctx, "eph-1", "opencode-ephemeral-pool", &deadline))
+	require.NoError(t, client.CreateClaim(ctx, "eph-1", "opencode-ephemeral-pool", "alice", &deadline))
 	claims, err := client.ListClaims(ctx)
 	require.NoError(t, err)
 	require.Len(t, claims, 1)
 	assert.Equal(t, "eph-1", claims[0].Name)
 	assert.Equal(t, "opencode-ephemeral-pool", claims[0].WarmPoolName)
+	assert.Equal(t, "alice", claims[0].Owner)
 	require.NotNil(t, claims[0].ShutdownTime)
 
 	// Create persistent sandbox forked from checkpoint.
 	require.NoError(t, client.CreateSandboxFromTemplate(ctx, CreateSandboxOptions{
 		Name:                "dev-1",
 		TemplateName:        "opencode-persistent",
+		Owner:               "alice",
 		WorkspaceVolumeName: "workspace",
 		CheckpointName:      "cp-base",
 		ShutdownTime:        &deadline,
@@ -134,6 +136,7 @@ func TestKubeClient_WarmPoolsClaimsSandboxesCheckpoints(t *testing.T) {
 
 	rawSB, err := dyn.Resource(SandboxGVR).Namespace("sandbox").Get(ctx, "dev-1", metav1.GetOptions{})
 	require.NoError(t, err)
+	assert.Equal(t, "alice", rawSB.GetLabels()[LabelOwner])
 	vcts, found, err := unstructured.NestedSlice(rawSB.Object, "spec", "volumeClaimTemplates")
 	require.NoError(t, err)
 	require.True(t, found)
@@ -159,16 +162,53 @@ func TestKubeClient_WarmPoolsClaimsSandboxesCheckpoints(t *testing.T) {
 	assert.Equal(t, "dev-1", podName)
 
 	// Checkpoint create / list / delete.
-	require.NoError(t, client.CreateCheckpoint(ctx, "cp-1", "workspace-dev-1", "rook-ceph-rbd-snapshot", "dev-1"))
+	require.NoError(t, client.CreateCheckpoint(ctx, "cp-1", "workspace-dev-1", "rook-ceph-rbd-snapshot", "dev-1", "alice"))
 	cps, err := client.ListCheckpoints(ctx)
 	require.NoError(t, err)
 	require.Len(t, cps, 1)
 	assert.Equal(t, "workspace-dev-1", cps[0].SourcePVC)
 	assert.Equal(t, "rook-ceph-rbd-snapshot", cps[0].SnapshotClassName)
+	assert.Equal(t, "alice", cps[0].Owner)
 
 	require.NoError(t, client.DeleteCheckpoint(ctx, "cp-1"))
 	require.NoError(t, client.DeleteSandbox(ctx, "dev-1"))
 	require.NoError(t, client.DeleteClaim(ctx, "eph-1"))
+}
+
+func TestParseSandbox_OwnerAndUID(t *testing.T) {
+	sb := &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "agents.x-k8s.io/v1beta1",
+			"kind":       "Sandbox",
+			"metadata": map[string]any{
+				"name":      "dev-1",
+				"namespace": "sandbox",
+				"uid":       "uid-123",
+				"labels":    map[string]any{LabelOwner: "alice"},
+			},
+			"spec": map[string]any{},
+		},
+	}
+	info := parseSandbox(sb)
+	assert.Equal(t, "alice", info.Owner)
+	assert.Equal(t, "uid-123", info.UID)
+}
+
+func TestParseClaim_Owner(t *testing.T) {
+	claim := &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "extensions.agents.x-k8s.io/v1beta1",
+			"kind":       "SandboxClaim",
+			"metadata": map[string]any{
+				"name":      "eph-1",
+				"namespace": "sandbox",
+				"labels":    map[string]any{LabelOwner: "alice"},
+			},
+			"spec": map[string]any{},
+		},
+	}
+	info := parseClaim(claim)
+	assert.Equal(t, "alice", info.Owner)
 }
 
 func TestParseSandbox_WarmPoolStandbyOwnerReference(t *testing.T) {
