@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.18.4](https://github.com/nakatanakatana/mytools/compare/v0.18.3...v0.18.4) - 2026-12-13
+
+### Maintenance & Others
+- Update dependency @xterm/addon-fit to v0.11.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/497
+- fix(agent-sandbox): add fd, expand models.json env, add MCP Grants UI, and use path-based preview routing by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/501
+
 ## [v0.18.3](https://github.com/nakatanakatana/mytools/compare/v0.18.2...v0.18.3) - 2026-12-13
 
 ### Maintenance & Others
