@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.18.1](https://github.com/nakatanakatana/mytools/compare/v0.18.0...v0.18.1) - 2026-12-13
+
+### Maintenance & Others
+- feat(credential-broker): add Slack OAuth Token Rotation provider by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/488
+- Update github.com/envoyproxy/go-control-plane/envoy digest to eaae2ef by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/487
+
 ## [v0.18.0](https://github.com/nakatanakatana/mytools/compare/v0.17.0...v0.18.0) - 2026-12-13
 
 ### Features 🚀
