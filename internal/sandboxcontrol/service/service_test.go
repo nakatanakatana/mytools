@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
@@ -181,6 +182,142 @@ func (f *fakeClient) StreamPodLogs(context.Context, string, string, int64, bool)
 func (f *fakeClient) ExecPod(_ context.Context, opts k8s.ExecOptions) error {
 	f.execCalled = &opts
 	return nil
+}
+
+type fakeBroker struct {
+	mu             sync.Mutex
+	puts           int
+	deletes        int
+	sandboxDeletes int
+	lastSandbox    string
+	lastProvider   string
+	lastReq        brokerclient.GrantRequest
+	grants         []brokerclient.Grant
+	err            error
+}
+
+func (f *fakeBroker) PutGrant(_ context.Context, sandboxID, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.puts++
+	f.lastSandbox = sandboxID
+	f.lastProvider = provider
+	f.lastReq = req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &brokerclient.Grant{SandboxID: sandboxID, Provider: provider, Owner: req.Owner}, nil
+}
+
+func (f *fakeBroker) DeleteGrant(_ context.Context, sandboxID, provider string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deletes++
+	f.lastSandbox = sandboxID
+	f.lastProvider = provider
+	return f.err
+}
+
+func (f *fakeBroker) DeleteSandbox(_ context.Context, sandboxID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sandboxDeletes++
+	f.lastSandbox = sandboxID
+	return f.err
+}
+
+func (f *fakeBroker) ListGrants(_ context.Context, sandboxID string) ([]brokerclient.Grant, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastSandbox = sandboxID
+	return f.grants, f.err
+}
+
+func TestService_GrantOperationsResolveSandboxAndRequireOwner(t *testing.T) {
+	fc := newFakeClient()
+	fc.claims["eph-1"] = k8s.ClaimInfo{Name: "eph-1", Owner: "alice", SandboxName: "pool-sb-1"}
+	fc.sandboxes["pool-sb-1"] = k8s.SandboxInfo{Name: "pool-sb-1", Ready: true}
+	broker := &fakeBroker{grants: []brokerclient.Grant{{Provider: "github"}}}
+
+	cfg := config.Default()
+	cfg.InsecureAllowAnySSHKey = true
+	svc := New(cfg, fc, broker)
+	ctx := t.Context()
+
+	grant, err := svc.PutGrant(ctx, "alice", "eph-1", "github", brokerclient.GrantRequest{Profile: "dev-coder", TTLSeconds: 600})
+	require.NoError(t, err)
+	assert.Equal(t, "pool-sb-1", broker.lastSandbox)
+	assert.Equal(t, "github", broker.lastProvider)
+	assert.Equal(t, "alice", broker.lastReq.Owner)
+	assert.Equal(t, "dev-coder", broker.lastReq.Profile)
+	assert.Equal(t, "pool-sb-1", grant.SandboxID)
+
+	list, err := svc.ListGrants(ctx, "alice", "pool-sb-1")
+	require.NoError(t, err)
+	assert.Len(t, list, 1)
+	require.NoError(t, svc.DeleteGrant(ctx, "alice", "pool-sb-1", "github"))
+
+	for _, tc := range []struct {
+		name string
+		call func() error
+	}{
+		{name: "put", call: func() error {
+			_, err := svc.PutGrant(ctx, "bob", "eph-1", "github", brokerclient.GrantRequest{})
+			return err
+		}},
+		{name: "list", call: func() error { _, err := svc.ListGrants(ctx, "bob", "eph-1"); return err }},
+		{name: "delete", call: func() error { return svc.DeleteGrant(ctx, "bob", "eph-1", "github") }},
+	} {
+		t.Run("forbidden_"+tc.name, func(t *testing.T) {
+			if err := tc.call(); !owner.IsForbidden(err) {
+				t.Fatalf("error = %v, want forbidden", err)
+			}
+		})
+	}
+
+	_, err = svc.PutGrant(ctx, "alice", "eph-1", "unsupported", brokerclient.GrantRequest{})
+	require.Error(t, err)
+}
+
+func TestService_SuspendAndDeleteRevokeGrantsBestEffort(t *testing.T) {
+	fc := newFakeClient()
+	fc.sandboxes["dev-1"] = k8s.SandboxInfo{Name: "dev-1", Owner: "alice", Ready: true}
+	fc.claims["eph-1"] = k8s.ClaimInfo{Name: "eph-1", Owner: "alice", SandboxName: "pool-sb-1"}
+	fc.sandboxes["pool-sb-1"] = k8s.SandboxInfo{Name: "pool-sb-1", Ready: true}
+	broker := &fakeBroker{}
+
+	cfg := config.Default()
+	cfg.InsecureAllowAnySSHKey = true
+	svc := New(cfg, fc, broker)
+	ctx := t.Context()
+
+	require.NoError(t, svc.Suspend(ctx, "alice", "dev-1"))
+	assert.Equal(t, 1, broker.sandboxDeletes)
+	assert.Equal(t, "dev-1", broker.lastSandbox)
+
+	broker.err = context.DeadlineExceeded
+	require.NoError(t, svc.Suspend(ctx, "alice", "dev-1"), "broker failure must not fail suspend")
+	broker.err = nil
+
+	require.NoError(t, svc.Delete(ctx, "alice", "eph-1"))
+	assert.Equal(t, 3, broker.sandboxDeletes)
+	assert.Equal(t, "pool-sb-1", broker.lastSandbox)
+
+	require.NoError(t, svc.Delete(ctx, "alice", "dev-1"))
+	assert.Equal(t, 4, broker.sandboxDeletes)
+	assert.Equal(t, "dev-1", broker.lastSandbox)
+}
+
+func TestService_GrantOperationsWithoutBroker(t *testing.T) {
+	fc := newFakeClient()
+	fc.sandboxes["dev-1"] = k8s.SandboxInfo{Name: "dev-1", Owner: "alice", Ready: true}
+	cfg := config.Default()
+	cfg.InsecureAllowAnySSHKey = true
+	svc := New(cfg, fc)
+
+	_, err := svc.ListGrants(t.Context(), "alice", "dev-1")
+	require.Error(t, err)
+	require.NoError(t, svc.Suspend(t.Context(), "alice", "dev-1"))
 }
 
 func TestService_CreateModesAndCheckpoint(t *testing.T) {

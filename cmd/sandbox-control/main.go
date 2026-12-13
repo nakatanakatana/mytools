@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"charm.land/ssh"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
@@ -47,7 +48,12 @@ func run(args []string, logger *slog.Logger) error {
 		return fmt.Errorf("init kubernetes client: %w", err)
 	}
 
-	svc := service.New(cfg, kubeClient)
+	grantBroker, err := brokerclient.New(cfg.CredentialBrokerAdminURL, nil)
+	if err != nil {
+		return fmt.Errorf("init credential-broker client: %w", err)
+	}
+	svc := service.New(cfg, kubeClient, grantBroker)
+	svc.SetLogger(logger)
 
 	keyStore := sshgw.NewKeyStore(sshgw.KeyStoreOptions{
 		GitHubUsers:          cfg.SSHGitHubUsers,

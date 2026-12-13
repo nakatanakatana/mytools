@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
@@ -56,6 +57,12 @@ type fakeService struct {
 	logs          string
 	lastOwner     string
 	actionErr     error
+	grantErr      error
+	grantList     []brokerclient.Grant
+	grantReq      *brokerclient.GrantRequest
+	grantSandbox  string
+	grantProvider string
+	deletedGrant  string
 }
 
 func (f *fakeService) Config() config.Config      { return f.cfg }
@@ -116,6 +123,28 @@ func (f *fakeService) EnsureRunningAndReady(_ context.Context, requester, name s
 		return nil, f.actionErr
 	}
 	return &k8s.SandboxInfo{Name: name, UID: "uid-" + name, Ready: true}, nil
+}
+func (f *fakeService) ListGrants(_ context.Context, requester, sandboxName string) ([]brokerclient.Grant, error) {
+	f.lastOwner = requester
+	f.grantSandbox = sandboxName
+	return f.grantList, f.grantErr
+}
+func (f *fakeService) PutGrant(_ context.Context, requester, sandboxName, providerName string, req brokerclient.GrantRequest) (*brokerclient.Grant, error) {
+	f.lastOwner = requester
+	f.grantSandbox = sandboxName
+	f.grantProvider = providerName
+	f.grantReq = &req
+	if f.grantErr != nil {
+		return nil, f.grantErr
+	}
+	return &brokerclient.Grant{SandboxID: sandboxName, Provider: providerName, Owner: req.Owner, Profile: req.Profile}, nil
+}
+func (f *fakeService) DeleteGrant(_ context.Context, requester, sandboxName, providerName string) error {
+	f.lastOwner = requester
+	f.grantSandbox = sandboxName
+	f.grantProvider = providerName
+	f.deletedGrant = providerName
+	return f.grantErr
 }
 
 func withOwner(req *http.Request) *http.Request {
@@ -288,6 +317,71 @@ func TestServer_RejectsMissingIdentityAndForbiddenActions(t *testing.T) {
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPost, "/_control/sandboxes/dev-1/delete", nil)))
 	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestServer_GrantAPI(t *testing.T) {
+	cfg := config.Default()
+	cfg.InsecureAllowAnySSHKey = true
+	fs := &fakeService{
+		cfg:       cfg,
+		overview:  &service.DashboardData{Namespace: "sandbox"},
+		grantList: []brokerclient.Grant{{Provider: "github", Profile: "dev-coder"}},
+	}
+	srv, err := NewServer(fs, nil, nil)
+	require.NoError(t, err)
+
+	// Missing identity is rejected.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_control/api/sandboxes/dev-1/grants", nil))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// List
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control/api/sandboxes/dev-1/grants", nil)))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"github"`)
+	assert.Equal(t, "dev-1", fs.grantSandbox)
+	assert.Equal(t, "alice@example.com", fs.lastOwner)
+
+	// Put
+	body := `{"profile":"dev-coder","ttl_seconds":600,"gcp_sa":"agent@example.iam.gserviceaccount.com"}`
+	req := withOwner(httptest.NewRequest(http.MethodPut, "/_control/api/sandboxes/dev-1/grants/gcp", strings.NewReader(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	require.NotNil(t, fs.grantReq)
+	assert.Equal(t, "gcp", fs.grantProvider)
+	assert.Equal(t, "dev-coder", fs.grantReq.Profile)
+	assert.Equal(t, int64(600), fs.grantReq.TTLSeconds)
+	assert.Equal(t, "agent@example.iam.gserviceaccount.com", fs.grantReq.GCPSA)
+
+	// Invalid provider and body
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPut, "/_control/api/sandboxes/dev-1/grants/other", strings.NewReader(`{}`))))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodPut, "/_control/api/sandboxes/dev-1/grants/github", strings.NewReader(`{"unknown":true}`))))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// Delete
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodDelete, "/_control/api/sandboxes/dev-1/grants/github", nil)))
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+	assert.Equal(t, "github", fs.deletedGrant)
+
+	// Owner mismatch from the service.
+	fs.grantErr = fmt.Errorf("%w: belongs to another user", owner.ErrForbidden)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control/api/sandboxes/dev-1/grants", nil)))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	// Broker client error is surfaced.
+	fs.grantErr = &brokerclient.HTTPError{StatusCode: http.StatusNotFound, Message: "sandbox not found"}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control/api/sandboxes/dev-1/grants", nil)))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
 
 func TestServer_PreviewCookieFallbackDoesNotHijackManagementRoutes(t *testing.T) {

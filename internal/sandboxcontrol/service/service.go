@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
@@ -41,21 +43,44 @@ type CreateResult struct {
 	Template string `json:"template"`
 }
 
+// GrantBroker is the credential-broker Admin API subset used by Service.
+type GrantBroker interface {
+	PutGrant(ctx context.Context, sandboxID, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error)
+	DeleteGrant(ctx context.Context, sandboxID, provider string) error
+	DeleteSandbox(ctx context.Context, sandboxID string) error
+	ListGrants(ctx context.Context, sandboxID string) ([]brokerclient.Grant, error)
+}
+
 // Service coordinates sandbox lifecycle operations across Web UI, Preview Proxy, and SSH Gateway.
 type Service struct {
 	cfg          config.Config
 	client       k8s.Client
+	broker       GrantBroker
+	logger       *slog.Logger
 	now          func() time.Time
 	pollInterval time.Duration
 }
 
-// New constructs a Service with production defaults.
-func New(cfg config.Config, client k8s.Client) *Service {
-	return &Service{
+// New constructs a Service with production defaults. An optional broker enables
+// owner-scoped credential grant management.
+func New(cfg config.Config, client k8s.Client, brokers ...GrantBroker) *Service {
+	s := &Service{
 		cfg:          cfg,
 		client:       client,
+		logger:       slog.Default(),
 		now:          time.Now,
 		pollInterval: 500 * time.Millisecond,
+	}
+	if len(brokers) > 0 {
+		s.broker = brokers[0]
+	}
+	return s
+}
+
+// SetLogger overrides the service logger.
+func (s *Service) SetLogger(logger *slog.Logger) {
+	if logger != nil {
+		s.logger = logger
 	}
 }
 
@@ -165,6 +190,75 @@ func (s *Service) OverviewFor(ctx context.Context, requester string) (*Dashboard
 	return data, nil
 }
 
+// ListGrants returns credential grants for an owned sandbox.
+func (s *Service) ListGrants(ctx context.Context, requester, sandboxName string) ([]brokerclient.Grant, error) {
+	sb, _, err := s.ownedSandbox(ctx, requester, sandboxName)
+	if err != nil {
+		return nil, err
+	}
+	if s.broker == nil {
+		return nil, errors.New("credential-broker is not configured")
+	}
+	return s.broker.ListGrants(ctx, sb.Name)
+}
+
+// PutGrant creates or updates a credential grant for an owned sandbox. The
+// grant owner is always derived from the authenticated requester.
+func (s *Service) PutGrant(ctx context.Context, requester, sandboxName, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error) {
+	if !validCredentialProvider(provider) {
+		return nil, fmt.Errorf("unsupported credential provider %q", provider)
+	}
+	sb, _, err := s.ownedSandbox(ctx, requester, sandboxName)
+	if err != nil {
+		return nil, err
+	}
+	if s.broker == nil {
+		return nil, errors.New("credential-broker is not configured")
+	}
+	req.Owner = owner.LabelValue(requester)
+	return s.broker.PutGrant(ctx, sb.Name, provider, req)
+}
+
+// DeleteGrant revokes one credential grant for an owned sandbox.
+func (s *Service) DeleteGrant(ctx context.Context, requester, sandboxName, provider string) error {
+	if !validCredentialProvider(provider) {
+		return fmt.Errorf("unsupported credential provider %q", provider)
+	}
+	sb, _, err := s.ownedSandbox(ctx, requester, sandboxName)
+	if err != nil {
+		return err
+	}
+	if s.broker == nil {
+		return errors.New("credential-broker is not configured")
+	}
+	return s.broker.DeleteGrant(ctx, sb.Name, provider)
+}
+
+func validCredentialProvider(provider string) bool {
+	switch provider {
+	case "github", "grafana", "gcp":
+		return true
+	default:
+		return false
+	}
+}
+
+// revokeGrants is best-effort: a broker outage must not block sandbox lifecycle operations.
+func (s *Service) revokeGrants(ctx context.Context, sandboxID string) {
+	if s.broker == nil || sandboxID == "" {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.broker.DeleteSandbox(cleanupCtx, sandboxID); err != nil {
+		logger := s.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("revoke credential grants failed", "sandbox_id", sandboxID, "error", err)
+	}
+}
+
 // Create creates either a SandboxClaim (for ephemeral warm pool checkout) or a direct Sandbox
 // (for persistent templates or checkpoint forks).
 func (s *Service) Create(ctx context.Context, req CreateRequest) (*CreateResult, error) {
@@ -246,7 +340,11 @@ func (s *Service) Suspend(ctx context.Context, requester, name string) error {
 	if err != nil {
 		return err
 	}
-	return s.client.SetSandboxOperatingMode(ctx, sb.Name, k8s.OperatingModeSuspended)
+	if err := s.client.SetSandboxOperatingMode(ctx, sb.Name, k8s.OperatingModeSuspended); err != nil {
+		return err
+	}
+	s.revokeGrants(ctx, sb.Name)
+	return nil
 }
 
 // Resume transitions a Sandbox into Running operatingMode without waiting for Ready.
@@ -355,7 +453,11 @@ func (s *Service) Delete(ctx context.Context, requester, name string) error {
 				if err := owner.Check(c.Owner, requester); err != nil {
 					return err
 				}
-				return s.client.DeleteClaim(ctx, c.Name)
+				if err := s.client.DeleteClaim(ctx, c.Name); err != nil {
+					return err
+				}
+				s.revokeGrants(ctx, c.SandboxName)
+				return nil
 			}
 		}
 	}
@@ -363,7 +465,11 @@ func (s *Service) Delete(ctx context.Context, requester, name string) error {
 	if err != nil {
 		return err
 	}
-	return s.client.DeleteSandbox(ctx, sb.Name)
+	if err := s.client.DeleteSandbox(ctx, sb.Name); err != nil {
+		return err
+	}
+	s.revokeGrants(ctx, sb.Name)
+	return nil
 }
 
 // GetLogs fetches recent logs from the sandbox's backing pod.

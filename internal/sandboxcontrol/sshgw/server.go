@@ -16,6 +16,7 @@ import (
 
 	"charm.land/ssh"
 	"charm.land/wish/v2"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
@@ -37,6 +38,9 @@ type GatewayService interface {
 	DeleteCheckpoint(ctx context.Context, requester, name string) error
 	Delete(ctx context.Context, requester, name string) error
 	Exec(ctx context.Context, requester, sandboxName string, opts k8s.ExecOptions) error
+	ListGrants(ctx context.Context, requester, sandboxName string) ([]brokerclient.Grant, error)
+	PutGrant(ctx context.Context, requester, sandboxName, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error)
+	DeleteGrant(ctx context.Context, requester, sandboxName, provider string) error
 }
 
 // GitHubAuthService abstracts GitHub Device Flow and egress-proxy-admin operations for SSH commands.
@@ -56,7 +60,7 @@ type Server struct {
 	logger     *slog.Logger
 }
 
-var managementCommands = []string{"ls", "list", "new", "create", "checkpoint", "cp", "suspend", "resume", "rm", "delete", "github", "help"}
+var managementCommands = []string{"ls", "list", "new", "create", "checkpoint", "cp", "suspend", "resume", "rm", "delete", "grant", "github", "help"}
 var managementUsers = []string{"admin", "ctl", "sandbox-ctl", "root"}
 
 // NewServer builds the embedded SSH gateway server.
@@ -164,6 +168,8 @@ func (s *Server) runManagementCommand(ctx context.Context, requester string, arg
 		return s.cmdResume(ctx, requester, rest, out)
 	case "rm", "delete":
 		return s.cmdRemove(ctx, requester, rest, out)
+	case "grant":
+		return s.cmdGrant(ctx, requester, rest, out)
 	case "github":
 		return s.cmdGitHub(ctx, rest, out)
 	default:
@@ -327,6 +333,127 @@ func (s *Server) cmdRemove(ctx context.Context, requester string, args []string,
 	return 0
 }
 
+func (s *Server) cmdGrant(ctx context.Context, requester string, args []string, out io.Writer) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(out, "usage: grant list <sandbox> | grant put <sandbox> <provider> [flags] | grant rm <sandbox> <provider>")
+		return 2
+	}
+	switch args[0] {
+	case "list", "ls":
+		if len(args) < 2 {
+			_, _ = fmt.Fprintln(out, "usage: grant list <sandbox>")
+			return 2
+		}
+		grants, err := s.svc.ListGrants(ctx, requester, args[1])
+		if err != nil {
+			_, _ = fmt.Fprintf(out, "error: %v\n", err)
+			return 1
+		}
+		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "PROVIDER\tPROFILE\tEXPIRES\tALLOWED_TOOLS")
+		for _, g := range grants {
+			expires := "never"
+			if g.ExpiresAt != nil {
+				expires = g.ExpiresAt.UTC().Format(time.RFC3339)
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", g.Provider, g.Profile, expires, strings.Join(g.AllowedTools, ","))
+		}
+		_ = tw.Flush()
+		return 0
+	case "put", "set":
+		return s.cmdGrantPut(ctx, requester, args[1:], out)
+	case "rm", "delete":
+		if len(args) < 3 {
+			_, _ = fmt.Fprintln(out, "usage: grant rm <sandbox> <provider>")
+			return 2
+		}
+		if err := s.svc.DeleteGrant(ctx, requester, args[1], args[2]); err != nil {
+			_, _ = fmt.Fprintf(out, "error: %v\n", err)
+			return 1
+		}
+		_, _ = fmt.Fprintf(out, "revoked grant: sandbox=%s provider=%s\n", args[1], args[2])
+		return 0
+	default:
+		_, _ = fmt.Fprintf(out, "unknown grant subcommand %q\nusage: grant list <sandbox> | grant put <sandbox> <provider> [flags] | grant rm <sandbox> <provider>\n", args[0])
+		return 2
+	}
+}
+
+func (s *Server) cmdGrantPut(ctx context.Context, requester string, args []string, out io.Writer) int {
+	if len(args) < 2 {
+		_, _ = fmt.Fprintln(out, "usage: grant put <sandbox> <provider> [--profile=...] [--ttl=1h] [--repositories=a,b] [--permissions=k=v,...] [--gcp-sa=...] [--gcp-scopes=a,b] [--allowed-tools=a,b]")
+		return 2
+	}
+	sandboxName, providerName := args[0], args[1]
+	fs := flag.NewFlagSet("grant put", flag.ContinueOnError)
+	fs.SetOutput(out)
+	profile := fs.String("profile", "", "permission profile name")
+	ttl := fs.Duration("ttl", 0, "grant lifetime (for example 1h)")
+	repositories := fs.String("repositories", "", "comma-separated GitHub repositories")
+	permissions := fs.String("permissions", "", "comma-separated GitHub permissions (key=value)")
+	gcpSA := fs.String("gcp-sa", "", "GCP service account to impersonate")
+	gcpScopes := fs.String("gcp-scopes", "", "comma-separated GCP OAuth scopes")
+	allowedTools := fs.String("allowed-tools", "", "comma-separated allowed MCP tools")
+	if err := fs.Parse(args[2:]); err != nil {
+		return 2
+	}
+	perms, err := parsePermissionList(*permissions)
+	if err != nil {
+		_, _ = fmt.Fprintf(out, "error: %v\n", err)
+		return 2
+	}
+	req := brokerclient.GrantRequest{
+		Profile:      *profile,
+		Repositories: splitNonEmpty(*repositories),
+		Permissions:  perms,
+		GCPSA:        *gcpSA,
+		GCPScopes:    splitNonEmpty(*gcpScopes),
+		AllowedTools: splitNonEmpty(*allowedTools),
+	}
+	if *ttl > 0 {
+		req.TTLSeconds = int64(ttl.Seconds())
+	}
+	grant, err := s.svc.PutGrant(ctx, requester, sandboxName, providerName, req)
+	if err != nil {
+		_, _ = fmt.Fprintf(out, "error: %v\n", err)
+		return 1
+	}
+	expires := "never"
+	if grant.ExpiresAt != nil {
+		expires = grant.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	_, _ = fmt.Fprintf(out, "grant updated: sandbox=%s provider=%s profile=%s expires=%s\n", grant.SandboxID, grant.Provider, grant.Profile, expires)
+	return 0
+}
+
+func splitNonEmpty(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if value := strings.TrimSpace(part); value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+func parsePermissionList(raw string) (map[string]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	perms := map[string]string{}
+	for part := range strings.SplitSeq(raw, ",") {
+		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok || strings.TrimSpace(key) == "" {
+			return nil, fmt.Errorf("invalid permission %q: want key=value", part)
+		}
+		perms[strings.TrimSpace(key)] = strings.TrimSpace(value)
+	}
+	return perms, nil
+}
+
 func (s *Server) cmdGitHub(ctx context.Context, args []string, out io.Writer) int {
 	if s.ghAuth == nil {
 		_, _ = fmt.Fprintln(out, "error: github auth is not configured")
@@ -428,6 +555,9 @@ Management commands (ssh sandbox-ctl <command>):
   suspend <sandbox>                                   Suspend a sandbox
   resume [--wait] <sandbox>                           Resume a sandbox
   rm <sandbox>                                        Delete a sandbox or claim
+  grant list <sandbox>                                List credential grants
+  grant put <sandbox> <provider> [flags]              Create or update a credential grant
+  grant rm <sandbox> <provider>                       Revoke a credential grant
   github status | login | logout                      Inspect or authenticate GitHub App Device Flow
 
 Direct shell:

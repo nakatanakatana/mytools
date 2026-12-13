@@ -19,12 +19,18 @@ A single-binary Kubernetes control plane, Tailscale-authenticated dev-server pre
 3. **Embedded SSH Gateway (`:2222`, mapped from `Service/sandbox-control-ssh` port `22 -> targetPort: ssh`)**
    - Authorizes SSH public keys fetched from GitHub (`https://github.com/<user>.keys`), GitLab (`<base>/<user>.keys`), and/or static `authorized_keys`.
    - All SSH sessions assert the configured `--ssh-owner` identity, which is checked against sandbox ownership.
-   - Management commands: `ssh sandbox-ctl ls | new | checkpoint | suspend | resume | rm | github status | github login | github logout`.
+   - Management commands: `ssh sandbox-ctl ls | new | checkpoint | suspend | resume | rm | grant list|put|rm | github status | github login | github logout`.
    - Direct shell: `ssh <sandbox-name>@sandbox-ctl` auto-resumes suspended sandboxes and attaches via Kubernetes `pods/exec` with TTY resize support. `pods/exec` is a Phase 1 compatibility path; it can be disabled with `--disable-pod-exec` and will be replaced by the sandbox-router PTY supervisor in Phase 3.
 4. **Ownership**
    - Every `Sandbox`, `SandboxClaim`, and checkpoint `VolumeSnapshot` created by `sandbox-control` is stamped with `sandbox.nakatanakatana.app/owner`.
    - Access, exec/proxy, checkpoint, and delete operations deny owner mismatches. Warm-pool Sandboxes inherit ownership from their bound `SandboxClaim`.
-5. **GitHub App Device Flow Authentication**
+5. **Credential Grants**
+   - Calls the `credential-broker` Admin API (`--credential-broker-admin-url`, default `http://credential-broker.proxy.svc.cluster.local:9002`).
+   - Owner-checked JSON API: `GET /_control/api/sandboxes/{name}/grants`, `PUT|DELETE /_control/api/sandboxes/{name}/grants/{provider}` (`github`, `grafana`, `gcp`).
+   - SSH: `grant list <sandbox>`, `grant put <sandbox> <provider> [--profile=] [--ttl=] [--repositories=] [--permissions=] [--gcp-sa=] [--gcp-scopes=] [--allowed-tools=]`, `grant rm <sandbox> <provider>`.
+   - Sandbox suspend/delete revoke all grants best-effort; a broker outage does not block lifecycle operations.
+   - User OAuth tokens are supplied through the web API JSON `oauth` object; the SSH CLI intentionally does not accept token arguments.
+6. **GitHub App Device Flow Authentication**
    - Displays `egress-proxy-admin` GitHub auth mode (`user_oauth`, `app_installation`, `unconfigured`) and user token expiry in the Web UI and via `ssh sandbox-ctl github status`.
    - When `--github-app-client-id` (`GITHUB_APP_CLIENT_ID`) is set, enables Device Flow login/logout from both the Web UI and SSH gateway, registering tokens via `egress-proxy-admin` without writing secrets to disk or logs.
 
@@ -63,6 +69,7 @@ Generate an Ed25519 key with `openssl genpkey -algorithm ED25519 -out router-ed2
 | `--disable-pod-exec` | `DISABLE_POD_EXEC` | `false` | Disable direct `pods/exec` access (set when removing the `pods/exec` RBAC rule) |
 | `--github-app-client-id` | `GITHUB_APP_CLIENT_ID` | `""` | GitHub App Client ID for Device Flow auth (disabled when empty) |
 | `--egress-proxy-admin-url` | `EGRESS_PROXY_ADMIN_URL` | `http://egress-proxy-admin.proxy.svc.cluster.local:3129` | Base URL of the `egress-proxy` internal admin API |
+| `--credential-broker-admin-url` | `CREDENTIAL_BROKER_ADMIN_URL` | `http://credential-broker.proxy.svc.cluster.local:9002` | Base URL of the `credential-broker` Admin API |
 
 ## Container Hardening
 

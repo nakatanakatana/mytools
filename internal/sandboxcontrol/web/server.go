@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
@@ -36,6 +38,9 @@ type ControlService interface {
 	CreateCheckpoint(ctx context.Context, requester, sandboxName, checkpointName string) (string, error)
 	DeleteCheckpoint(ctx context.Context, requester, name string) error
 	GetLogs(ctx context.Context, requester, sandboxName string, tailLines int64) (string, error)
+	ListGrants(ctx context.Context, requester, sandboxName string) ([]brokerclient.Grant, error)
+	PutGrant(ctx context.Context, requester, sandboxName, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error)
+	DeleteGrant(ctx context.Context, requester, sandboxName, provider string) error
 }
 
 // GitHubAuthService abstracts GitHub App Device Flow and egress-proxy-admin status operations.
@@ -113,6 +118,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /_control/sandboxes/{name}/checkpoint", s.handleCreateCheckpoint)
 	s.mux.HandleFunc("GET /_control/sandboxes/{name}/logs", s.handleLogs)
 	s.mux.HandleFunc("POST /_control/checkpoints/{name}/delete", s.handleDeleteCheckpoint)
+	s.mux.HandleFunc("GET /_control/api/sandboxes/{name}/grants", s.handleListGrants)
+	s.mux.HandleFunc("PUT /_control/api/sandboxes/{name}/grants/{provider}", s.handlePutGrant)
+	s.mux.HandleFunc("DELETE /_control/api/sandboxes/{name}/grants/{provider}", s.handleDeleteGrant)
 	s.mux.HandleFunc("POST /_control/preview/clear", s.handleClearPreview)
 	s.mux.Handle("/preview/", s.preview)
 	s.mux.HandleFunc("/", s.preview.ServeFallback)
@@ -356,6 +364,94 @@ func (s *Server) handleDeleteCheckpoint(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	redirectWithMessage(w, r, fmt.Sprintf("Deleted checkpoint %q", name))
+}
+
+func (s *Server) handleListGrants(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	grants, err := s.svc.ListGrants(r.Context(), requester, name)
+	if err != nil {
+		handleGrantError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"sandbox": name, "grants": grants})
+}
+
+func (s *Server) handlePutGrant(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	providerName := r.PathValue("provider")
+	if !validGrantProvider(providerName) {
+		http.Error(w, "unsupported provider", http.StatusBadRequest)
+		return
+	}
+	var req brokerclient.GrantRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("invalid grant body: %v", err), http.StatusBadRequest)
+		return
+	}
+	grant, err := s.svc.PutGrant(r.Context(), requester, name, providerName, req)
+	if err != nil {
+		handleGrantError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(grant)
+}
+
+func (s *Server) handleDeleteGrant(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	providerName := r.PathValue("provider")
+	if !validGrantProvider(providerName) {
+		http.Error(w, "unsupported provider", http.StatusBadRequest)
+		return
+	}
+	if err := s.svc.DeleteGrant(r.Context(), requester, name, providerName); err != nil {
+		handleGrantError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func validGrantProvider(providerName string) bool {
+	switch providerName {
+	case "github", "grafana", "gcp":
+		return true
+	default:
+		return false
+	}
+}
+
+func handleGrantError(w http.ResponseWriter, err error) {
+	status := http.StatusBadGateway
+	if owner.IsForbidden(err) {
+		status = http.StatusForbidden
+	} else {
+		var httpErr *brokerclient.HTTPError
+		if errors.As(err, &httpErr) {
+			switch {
+			case httpErr.StatusCode >= 400 && httpErr.StatusCode < 500:
+				status = httpErr.StatusCode
+			default:
+				status = http.StatusBadGateway
+			}
+		}
+	}
+	http.Error(w, err.Error(), status)
 }
 
 func (s *Server) handleClearPreview(w http.ResponseWriter, r *http.Request) {

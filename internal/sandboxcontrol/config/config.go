@@ -13,24 +13,25 @@ import (
 )
 
 const (
-	DefaultHTTPAddr               = ":8080"
-	DefaultSSHAddr                = ":2222"
-	DefaultNamespace              = "sandbox"
-	DefaultRouterURL              = "http://sandbox-router-svc.agent-sandbox-system.svc.cluster.local:8080"
-	DefaultSnapshotClassName      = "rook-ceph-rbd-snapshot"
-	DefaultEphemeralTemplate      = "opencode-ephemeral"
-	DefaultEphemeralWarmPool      = "opencode-ephemeral-pool"
-	DefaultPersistentTemplate     = "opencode-persistent"
-	DefaultWorkspaceVolumeName    = "workspace"
-	DefaultOpenCodePort           = 4096
-	DefaultExecContainer          = "opencode"
-	DefaultExecShell              = "/bin/sh"
-	DefaultResumeTimeout          = 2 * time.Minute
-	DefaultSSHGitLabBaseURL       = "https://gitlab.com"
-	DefaultSSHKeysRefreshInterval = 15 * time.Minute
-	DefaultEgressProxyAdminURL    = "http://egress-proxy-admin.proxy.svc.cluster.local:3129"
-	DefaultRouterTokenKeyID       = "sandbox-control"
-	DefaultRouterTokenTTL         = 5 * time.Minute
+	DefaultHTTPAddr                 = ":8080"
+	DefaultSSHAddr                  = ":2222"
+	DefaultNamespace                = "sandbox"
+	DefaultRouterURL                = "http://sandbox-router-svc.agent-sandbox-system.svc.cluster.local:8080"
+	DefaultSnapshotClassName        = "rook-ceph-rbd-snapshot"
+	DefaultEphemeralTemplate        = "opencode-ephemeral"
+	DefaultEphemeralWarmPool        = "opencode-ephemeral-pool"
+	DefaultPersistentTemplate       = "opencode-persistent"
+	DefaultWorkspaceVolumeName      = "workspace"
+	DefaultOpenCodePort             = 4096
+	DefaultExecContainer            = "opencode"
+	DefaultExecShell                = "/bin/sh"
+	DefaultResumeTimeout            = 2 * time.Minute
+	DefaultSSHGitLabBaseURL         = "https://gitlab.com"
+	DefaultSSHKeysRefreshInterval   = 15 * time.Minute
+	DefaultEgressProxyAdminURL      = "http://egress-proxy-admin.proxy.svc.cluster.local:3129"
+	DefaultCredentialBrokerAdminURL = "http://credential-broker.proxy.svc.cluster.local:9002"
+	DefaultRouterTokenKeyID         = "sandbox-control"
+	DefaultRouterTokenTTL           = 5 * time.Minute
 )
 
 var (
@@ -66,6 +67,7 @@ type Config struct {
 	AllowUnauthenticatedPreview     bool
 	GitHubAppClientID               string
 	EgressProxyAdminURL             string
+	CredentialBrokerAdminURL        string
 	RouterScopedTokenPrivateKeyPath string
 	RouterScopedTokenKeyID          string
 	RouterScopedTokenTTL            time.Duration
@@ -101,6 +103,7 @@ func Default() Config {
 		AllowUnauthenticatedPreview:     envBoolOrDefault("ALLOW_UNAUTHENTICATED_PREVIEW", false),
 		GitHubAppClientID:               os.Getenv("GITHUB_APP_CLIENT_ID"),
 		EgressProxyAdminURL:             envOrDefault("EGRESS_PROXY_ADMIN_URL", DefaultEgressProxyAdminURL),
+		CredentialBrokerAdminURL:        envOrDefault("CREDENTIAL_BROKER_ADMIN_URL", DefaultCredentialBrokerAdminURL),
 		RouterScopedTokenPrivateKeyPath: os.Getenv("SANDBOX_ROUTER_SCOPED_TOKEN_PRIVATE_KEY_PATH"),
 		RouterScopedTokenKeyID:          envOrDefault("SANDBOX_ROUTER_SCOPED_TOKEN_KEY_ID", DefaultRouterTokenKeyID),
 		RouterScopedTokenTTL:            envDurationOrDefault("SANDBOX_ROUTER_SCOPED_TOKEN_TTL", DefaultRouterTokenTTL),
@@ -142,6 +145,7 @@ func Parse(args []string) (Config, error) {
 	fs.BoolVar(&cfg.AllowUnauthenticatedPreview, "allow-unauthenticated-preview", cfg.AllowUnauthenticatedPreview, "Allow preview proxy requests without Tailscale-User-Login header (development only).")
 	fs.StringVar(&cfg.GitHubAppClientID, "github-app-client-id", cfg.GitHubAppClientID, "GitHub App Client ID for Device Flow authentication (disabled when empty).")
 	fs.StringVar(&cfg.EgressProxyAdminURL, "egress-proxy-admin-url", cfg.EgressProxyAdminURL, "Base URL of the egress-proxy internal admin API.")
+	fs.StringVar(&cfg.CredentialBrokerAdminURL, "credential-broker-admin-url", cfg.CredentialBrokerAdminURL, "Base URL of the credential-broker Admin API.")
 	fs.StringVar(&cfg.RouterScopedTokenPrivateKeyPath, "router-scoped-token-private-key-path", cfg.RouterScopedTokenPrivateKeyPath, "Path to the Ed25519 private key used to mint sandbox-router scoped tokens (disabled when empty).")
 	fs.StringVar(&cfg.RouterScopedTokenKeyID, "router-scoped-token-key-id", cfg.RouterScopedTokenKeyID, "Key ID embedded in sandbox-router scoped tokens.")
 	fs.DurationVar(&cfg.RouterScopedTokenTTL, "router-scoped-token-ttl", cfg.RouterScopedTokenTTL, "Lifetime of sandbox-router scoped tokens.")
@@ -178,6 +182,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := validateHTTPURL("egress-proxy-admin-url", c.EgressProxyAdminURL); err != nil {
+		return err
+	}
+	if err := validateHTTPURL("credential-broker-admin-url", c.CredentialBrokerAdminURL); err != nil {
 		return err
 	}
 	if strings.TrimSpace(c.SnapshotClassName) == "" {

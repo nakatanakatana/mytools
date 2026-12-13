@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"charm.land/ssh"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
@@ -115,6 +116,11 @@ type fakeGWService struct {
 	execCommand   []string
 	lastOwner     string
 	execOwner     string
+	grantList     []brokerclient.Grant
+	grantReq      *brokerclient.GrantRequest
+	grantSandbox  string
+	grantProvider string
+	grantDeleted  string
 }
 
 func (f *fakeGWService) Config() config.Config { return f.cfg }
@@ -171,6 +177,24 @@ func (f *fakeGWService) Exec(_ context.Context, requester, sb string, opts k8s.E
 	}
 	return nil
 }
+func (f *fakeGWService) ListGrants(_ context.Context, requester, sandboxName string) ([]brokerclient.Grant, error) {
+	f.lastOwner = requester
+	f.grantSandbox = sandboxName
+	return f.grantList, nil
+}
+func (f *fakeGWService) PutGrant(_ context.Context, requester, sandboxName, providerName string, req brokerclient.GrantRequest) (*brokerclient.Grant, error) {
+	f.lastOwner = requester
+	f.grantSandbox = sandboxName
+	f.grantProvider = providerName
+	f.grantReq = &req
+	return &brokerclient.Grant{SandboxID: sandboxName, Provider: providerName, Owner: req.Owner}, nil
+}
+func (f *fakeGWService) DeleteGrant(_ context.Context, requester, sandboxName, providerName string) error {
+	f.lastOwner = requester
+	f.grantSandbox = sandboxName
+	f.grantDeleted = providerName
+	return nil
+}
 
 func TestServer_ManagementCommands(t *testing.T) {
 	cfg := config.Default()
@@ -224,6 +248,32 @@ func TestServer_ManagementCommands(t *testing.T) {
 	buf.Reset()
 	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"rm", "dev-1"}, &buf))
 	assert.Equal(t, "dev-1", fsvc.deletedName)
+
+	fsvc.grantList = []brokerclient.Grant{{Provider: "github", Profile: "dev-coder", AllowedTools: []string{"get_file_contents"}}}
+	buf.Reset()
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"grant", "list", "dev-1"}, &buf))
+	assert.Contains(t, buf.String(), "github")
+	assert.Contains(t, buf.String(), "dev-coder")
+	assert.Equal(t, "dev-1", fsvc.grantSandbox)
+
+	buf.Reset()
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{
+		"grant", "put", "dev-1", "github",
+		"--profile=dev-coder", "--ttl=10m", "--repositories=o/r", "--permissions=contents=write",
+		"--allowed-tools=get_file_contents,create_pull_request",
+	}, &buf))
+	require.NotNil(t, fsvc.grantReq)
+	assert.Equal(t, "dev-coder", fsvc.grantReq.Profile)
+	assert.Equal(t, int64(600), fsvc.grantReq.TTLSeconds)
+	assert.Equal(t, []string{"o/r"}, fsvc.grantReq.Repositories)
+	assert.Equal(t, "write", fsvc.grantReq.Permissions["contents"])
+	assert.Equal(t, []string{"get_file_contents", "create_pull_request"}, fsvc.grantReq.AllowedTools)
+	assert.Equal(t, "github", fsvc.grantProvider)
+
+	buf.Reset()
+	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"grant", "rm", "dev-1", "github"}, &buf))
+	assert.Equal(t, "github", fsvc.grantDeleted)
+	assert.Equal(t, "alice", fsvc.lastOwner)
 
 	buf.Reset()
 	assert.Equal(t, 0, srv.runManagementCommand(t.Context(), "alice", []string{"github", "status"}, &buf))

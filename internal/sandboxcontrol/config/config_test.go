@@ -34,6 +34,7 @@ func TestParse_EnvOverrides(t *testing.T) {
 	t.Setenv("RESUME_TIMEOUT", "45s")
 	t.Setenv("GITHUB_APP_CLIENT_ID", "Iv1.abcdef")
 	t.Setenv("EGRESS_PROXY_ADMIN_URL", "http://egress-proxy-admin.proxy.svc:3129")
+	t.Setenv("CREDENTIAL_BROKER_ADMIN_URL", "http://credential-broker.proxy.svc:9002")
 
 	cfg, err := Parse(nil)
 	require.NoError(t, err)
@@ -47,6 +48,7 @@ func TestParse_EnvOverrides(t *testing.T) {
 	assert.Equal(t, 45*time.Second, cfg.ResumeTimeout)
 	assert.Equal(t, "Iv1.abcdef", cfg.GitHubAppClientID)
 	assert.Equal(t, "http://egress-proxy-admin.proxy.svc:3129", cfg.EgressProxyAdminURL)
+	assert.Equal(t, "http://credential-broker.proxy.svc:9002", cfg.CredentialBrokerAdminURL)
 }
 
 func TestParse_OwnerAndRouterScopedTokenSettings(t *testing.T) {
@@ -96,6 +98,10 @@ func TestParse_ValidationErrors(t *testing.T) {
 		{
 			name: "invalid egress proxy admin url",
 			args: []string{"--egress-proxy-admin-url=ftp://bad", "--insecure-allow-any-ssh-key"},
+		},
+		{
+			name: "invalid credential broker admin url",
+			args: []string{"--credential-broker-admin-url=ftp://bad", "--insecure-allow-any-ssh-key"},
 		},
 		{
 			name: "invalid github username",
