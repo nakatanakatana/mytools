@@ -8,7 +8,7 @@ require (
 	fiatjaf.com/nostr v0.0.0-20261109232600-26892fc52a80
 	github.com/arl/gitstatus v0.7.0
 	github.com/awnumar/memguard v0.23.0
-	github.com/benbjohnson/litestream v0.5.20
+	github.com/benbjohnson/litestream v0.5.21
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/coder/websocket v1.8.16
 	github.com/creack/pty v1.1.24
