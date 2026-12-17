@@ -38,7 +38,7 @@ require (
 	k8s.io/client-go v0.37.4
 	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
 	modernc.org/sqlite v1.64.0
-	sigs.k8s.io/agent-sandbox v1.0.14
+	sigs.k8s.io/agent-sandbox v1.0.15
 	sigs.k8s.io/controller-runtime v0.25.3
 )
 
