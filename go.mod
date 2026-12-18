@@ -10,7 +10,7 @@ require (
 	github.com/awnumar/memguard v0.23.0
 	github.com/benbjohnson/litestream v0.5.21
 	github.com/caarlos0/env/v11 v11.4.2
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261213043247-eaae2ef67457
 	github.com/fasthttp/websocket v1.5.12
