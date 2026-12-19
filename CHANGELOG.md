@@ -1,5 +1,22 @@
 # Changelog
 
+## [v0.18.8](https://github.com/nakatanakatana/mytools/compare/v0.18.7...v0.18.8) - 2026-12-19
+
+### Maintenance & Others
+- Update dependency @earendil-works/pi-coding-agent to v1.9.1 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/511
+- Update dependency aquaproj/aqua-registry to v4.604.1 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/512
+- Update dependency @earendil-works/pi-coding-agent to v1.10.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/515
+- Update dependency aquaproj/aqua-registry to v4.605.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/516
+- Update module github.com/benbjohnson/litestream to v0.5.21 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/517
+- Update module golang.org/x/crypto to v0.62.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/470
+- Update dependency aquaproj/aqua-registry to v4.606.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/518
+- Update dependency aquaproj/aqua to v2.66.2 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/521
+- Update dependency aqua to v2.66.2 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/520
+- Update module sigs.k8s.io/agent-sandbox to v1.0.15 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/522
+- Update dependency aquaproj/aqua-registry to v4.607.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/524
+- Update module github.com/coder/websocket to v1.8.17 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/525
+- Update dependency aqua to v2.66.5 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/529
+
 ## [v0.18.7](https://github.com/nakatanakatana/mytools/compare/v0.18.6...v0.18.7) - 2026-12-13
 
 ### Maintenance & Others
