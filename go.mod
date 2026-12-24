@@ -20,7 +20,7 @@ require (
 	github.com/mmcdole/gofeed v1.7.0
 	github.com/moznion/go-sqletch v0.0.12
 	github.com/ncruces/go-sqlite3 v0.39.0
-	github.com/sqldef/sqldef/v3 v3.11.32
+	github.com/sqldef/sqldef/v3 v3.12.0
 	github.com/stretchr/testify v1.12.1
 	github.com/superfly/ltx v0.5.3
 	go.opentelemetry.io/otel v1.48.0
