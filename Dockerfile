@@ -75,7 +75,7 @@ ENTRYPOINT ["/app/credential-broker"]
 # pi-sandbox image (Node.js + pi-coding-agent + pty-supervisor + bundled xterm.js)
 FROM docker.io/library/node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS pi-sandbox
 # renovate: datasource=npm depName=@earendil-works/pi-coding-agent
-ARG PI_VERSION=1.10.0
+ARG PI_VERSION=1.11.0
 # renovate: datasource=npm depName=@xterm/xterm
 ARG XTERM_VERSION=6.0.0
 # renovate: datasource=npm depName=@xterm/addon-fit
