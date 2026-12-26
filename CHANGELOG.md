@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.19.2](https://github.com/nakatanakatana/mytools/compare/v0.19.1...v0.19.2) - 2026-12-26
+
+### Maintenance & Others
+- Release for v0.19.1 by @nakatanakatana-release-bot[bot] in https://github.com/nakatanakatana/mytools/pull/548
+- feat(nostr-client): align focused note to top on j/k navigation by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/549
+
 ## [v0.19.1](https://github.com/nakatanakatana/mytools/compare/v0.19.0...v0.19.1) - 2026-12-26
 
 ### Maintenance & Others
