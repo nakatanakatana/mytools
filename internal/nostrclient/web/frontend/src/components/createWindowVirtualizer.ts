@@ -14,6 +14,7 @@ export interface WindowVirtualizerParams<TKey extends string | number = number> 
   estimateSize: (index: number) => number;
   overscan?: number;
   scrollMargin?: () => number;
+  scrollPaddingStart?: () => number;
   getItemKey?: (index: number) => TKey;
   initialOffset?: number | (() => number);
   initialMeasurementsCache?: VirtualItem<TKey>[];
@@ -38,12 +39,14 @@ export function createWindowVirtualizer<TKey extends string | number = number>(
   const buildOptions = (
     count: number,
     scrollMargin: number,
+    scrollPaddingStart: number,
   ): VirtualizerOptions<Window, Element, TKey> => ({
     count,
     getScrollElement: () => (typeof window !== 'undefined' ? window : null),
     estimateSize: params.estimateSize,
     overscan: params.overscan ?? 5,
     scrollMargin,
+    scrollPaddingStart,
     getItemKey: params.getItemKey,
     observeElementRect: observeWindowRect,
     observeElementOffset: observeWindowOffset,
@@ -62,10 +65,17 @@ export function createWindowVirtualizer<TKey extends string | number = number>(
   });
 
   const instance = new Virtualizer<Window, Element, TKey>(
-    buildOptions(params.count(), 0),
+    buildOptions(params.count(), 0, 0),
   );
 
   onSettled(() => {
+    instance.setOptions(
+      buildOptions(
+        params.count(),
+        params.scrollMargin?.() ?? 0,
+        params.scrollPaddingStart?.() ?? 0,
+      ),
+    );
     const cleanup = instance._didMount();
     instance._willUpdate();
     setVirtualItems(instance.getVirtualItems());
@@ -79,9 +89,10 @@ export function createWindowVirtualizer<TKey extends string | number = number>(
     () => ({
       count: params.count(),
       scrollMargin: params.scrollMargin?.() ?? 0,
+      scrollPaddingStart: params.scrollPaddingStart?.() ?? 0,
     }),
-    ({ count, scrollMargin }) => {
-      instance.setOptions(buildOptions(count, scrollMargin));
+    ({ count, scrollMargin, scrollPaddingStart }) => {
+      instance.setOptions(buildOptions(count, scrollMargin, scrollPaddingStart));
       instance._willUpdate();
       setVirtualItems(instance.getVirtualItems());
       setTotalSize(instance.getTotalSize());

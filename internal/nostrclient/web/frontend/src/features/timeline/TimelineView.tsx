@@ -41,6 +41,7 @@ export function TimelineView(props: TimelineViewProps) {
   const initialTab = feedTab();
   const initialSaved = getScrollState(`timeline:${initialTab}`);
   const [focusedIndex, setFocusedIndex] = createSignal<number>(initialSaved?.focusedIndex ?? -1);
+  let headerRef: HTMLElement | undefined;
   let listRef: HTMLDivElement | undefined;
   let activeTab = initialTab;
   let lastScrollY = initialSaved?.scrollY ?? 0;
@@ -68,6 +69,7 @@ export function TimelineView(props: TimelineViewProps) {
     estimateSize: () => 160,
     overscan: 6,
     scrollMargin: () => listRef?.offsetTop ?? 0,
+    scrollPaddingStart: () => headerRef?.offsetHeight ?? 0,
     getItemKey: (index) => ids()[index] ?? String(index),
     initialOffset: initialSaved?.scrollY ?? 0,
     initialMeasurementsCache: initialSaved?.measurements,
@@ -127,7 +129,7 @@ export function TimelineView(props: TimelineViewProps) {
         e.preventDefault();
         const next = Math.min(list.length - 1, focusedIndex() + 1);
         setFocusedIndex(next);
-        virtualizer.scrollToIndex(next, { align: 'auto' });
+        virtualizer.scrollToIndex(next, { align: 'start' });
         return;
       }
 
@@ -136,7 +138,7 @@ export function TimelineView(props: TimelineViewProps) {
         e.preventDefault();
         const prev = focusedIndex() <= 0 ? 0 : focusedIndex() - 1;
         setFocusedIndex(prev);
-        virtualizer.scrollToIndex(prev, { align: 'auto' });
+        virtualizer.scrollToIndex(prev, { align: 'start' });
         return;
       }
 
@@ -199,7 +201,10 @@ export function TimelineView(props: TimelineViewProps) {
 
   return (
     <div class="pb-20">
-      <header class="sticky top-0 z-20 bg-white/85 dark:bg-black/85 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800/80 safe-top">
+      <header
+        ref={headerRef}
+        class="sticky top-0 z-20 bg-white/85 dark:bg-black/85 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800/80 safe-top"
+      >
         <div class="max-w-xl mx-auto">
           <div class="flex items-center justify-between px-4 h-12">
             <span class="font-bold text-base tracking-tight">
