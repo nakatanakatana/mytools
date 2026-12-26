@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.19.1](https://github.com/nakatanakatana/mytools/compare/v0.19.0...v0.19.1) - 2026-12-26
+
+### Maintenance & Others
+- feat(nostr-client): improve reply indicators, lightbox modal, and scroll restoration by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/545
+- Update github.com/envoyproxy/go-control-plane/envoy digest to 3877081 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/541
+
 ## [v0.19.0](https://github.com/nakatanakatana/mytools/compare/v0.18.7...v0.19.0) - 2026-12-26
 
 ### Maintenance & Others
