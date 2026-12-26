@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.19.3](https://github.com/nakatanakatana/mytools/compare/v0.19.2...v0.19.3) - 2026-12-26
+
+### Maintenance & Others
+- fix(nostr-client): keep relay subscriptions alive and show connected relay count by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/552
+- Update github.com/envoyproxy/go-control-plane/envoy digest to 795a7e3 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/551
+
 ## [v0.19.2](https://github.com/nakatanakatana/mytools/compare/v0.19.1...v0.19.2) - 2026-12-26
 
 ### Maintenance & Others
