@@ -10,8 +10,9 @@ import {
   restoreNip46Session,
 } from '../nostr/signer/nip46';
 import type { NostrSigner } from '../nostr/signer/types';
-import { ingestProfileEvent, setEvents, setProfiles } from './events';
+import { indexReplyEvents, ingestProfileEvent, setEvents, setProfiles } from './events';
 import { applyMuteEvent, loadSavedMuteList, refreshMuteList, resetMuteList } from './mute';
+import { clearAllScrollStates } from './scroll';
 import {
   FOLLOWING_KEY,
   following,
@@ -91,6 +92,7 @@ export async function initApp(): Promise<void> {
   setEvents((draft) => {
     for (const ev of cachedEvents) draft[ev.id] = ev;
   });
+  indexReplyEvents(cachedEvents);
 
   relayPool.onReconnect(() => {
     const currentSigner = signer();
@@ -163,6 +165,7 @@ export async function logout(): Promise<void> {
   setFollowing([]);
   resetMuteList();
   resetTimelines();
+  clearAllScrollStates();
 }
 
 async function bootstrapUserAccount(pubkey: string): Promise<void> {
@@ -280,10 +283,13 @@ export {
   events,
   fetchEventReplies,
   fetchUserNotes,
+  indexReplyEvents,
   missingEvents,
   profiles,
   reactions,
+  replyIds,
   requestEvent,
+  requestEventReplies,
   requestProfile,
   type ReactionSummary,
 } from './events';

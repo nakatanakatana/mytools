@@ -1,7 +1,7 @@
 import { useNavigate, useParams } from '@solidjs/router';
 import * as nip19 from 'nostr-tools/nip19';
 import type { Event } from 'nostr-tools/pure';
-import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
 import { ArrowLeft, Copy, Globe, Lock, RefreshCw, Volume2, VolumeX } from '../../components/Icons';
 import { RichText } from '../../components/RichText';
@@ -23,6 +23,7 @@ import {
   toggleMutePubkey,
   userPubkey,
 } from '../../stores/nostr';
+import { getScrollState, saveScrollState, scheduleScrollRestore } from '../../stores/scroll';
 import { showToast } from '../../stores/toast';
 import { NoteCard } from '../timeline/NoteCard';
 import { OgpCard } from '../timeline/OgpCard';
@@ -75,6 +76,11 @@ export function ProfileView(props: ProfileViewProps) {
   const [muting, setMuting] = createSignal(false);
   const [muteMenuOpen, setMuteMenuOpen] = createSignal(false);
 
+  let activePubkey = '';
+  let lastScrollY = 0;
+  let pendingRestoreY: number | null = null;
+  let userScrolled = false;
+
   async function handleMuteAction(visibility: MuteVisibility = 'private') {
     const pk = targetPubkey();
     if (!pk || muting()) return;
@@ -95,17 +101,48 @@ export function ProfileView(props: ProfileViewProps) {
     try {
       const list = await fetchUserNotes(pk);
       setFetchedNotes(list);
+      if (pendingRestoreY !== null && !userScrolled && activePubkey === pk) {
+        const y = pendingRestoreY;
+        pendingRestoreY = null;
+        scheduleScrollRestore(y);
+      }
     } finally {
       setLoadingNotes(false);
     }
   }
 
+  onSettled(() => {
+    const onScroll = () => {
+      lastScrollY = window.scrollY;
+      if (pendingRestoreY !== null && Math.abs(window.scrollY - pendingRestoreY) > 40) {
+        userScrolled = true;
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (activePubkey) {
+        saveScrollState(`profile:${activePubkey}`, { scrollY: lastScrollY });
+      }
+    };
+  });
+
   createEffect(
     () => targetPubkey(),
     (pk) => {
+      if (activePubkey && activePubkey !== pk) {
+        saveScrollState(`profile:${activePubkey}`, { scrollY: lastScrollY });
+      }
+      activePubkey = pk;
+      userScrolled = false;
       if (pk) {
+        const saved = getScrollState(`profile:${pk}`);
+        lastScrollY = saved?.scrollY ?? 0;
+        pendingRestoreY = saved && saved.scrollY > 0 ? saved.scrollY : null;
+        const cancelRestore = scheduleScrollRestore(lastScrollY);
         setFetchedNotes([]);
         void loadNotes(pk);
+        return cancelRestore;
       }
     },
   );

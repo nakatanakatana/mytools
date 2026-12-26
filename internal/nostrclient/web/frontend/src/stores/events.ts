@@ -3,6 +3,11 @@ import { createStore } from 'solid-js';
 import { db, type ProfileMetadata } from '../nostr/db';
 import { relayPool } from '../nostr/pool';
 import {
+  buildReplyBatchPlan,
+  getReplyTargetEventId,
+  type ReplyFetchTarget,
+} from '../nostr/reply';
+import {
   activeOutboxRelays,
   getOwnReadRelays,
   ingestRelayListEvent,
@@ -23,6 +28,17 @@ const [events, setEvents] = createStore<Record<string, Event>>({});
 const [missingEvents, setMissingEvents] = createStore<Record<string, boolean>>({});
 const [profiles, setProfiles] = createStore<Record<string, ProfileMetadata>>({});
 const [reactions, setReactions] = createStore<Record<string, ReactionSummary>>({});
+const [replyIds, setReplyIds] = createStore<Record<string, string[]>>({});
+
+const replyIdSets = new Map<string, Set<string>>();
+const replyQueue = new Map<string, string | undefined>();
+const replyInflight = new Set<string>();
+const replyFetchedAt = new Map<string, number>();
+let replyTimer: ReturnType<typeof setTimeout> | null = null;
+
+const REPLY_BATCH_DEBOUNCE_MS = 200;
+const REPLY_BATCH_SIZE = 20;
+const REPLY_FETCH_TTL_MS = 60_000;
 
 const profileQueue = new Set<string>();
 let profileTimer: ReturnType<typeof setTimeout> | null = null;
@@ -123,6 +139,7 @@ export function requestEvent(
       for (const ev of evs) {
         requestProfile(ev.pubkey);
       }
+      indexReplyEvents(evs);
       if (evs.length > 0) {
         void db.events.bulkPut(evs);
       }
@@ -197,10 +214,136 @@ export async function fetchUserNotes(pubkey: string): Promise<Event[]> {
   for (const ev of dedup.values()) {
     requestProfile(ev.pubkey);
   }
+  indexReplyEvents(dedup.values());
   if (fetched.length > 0) {
     void db.events.bulkPut(fetched);
   }
   return Array.from(dedup.values()).sort((a, b) => b.created_at - a.created_at);
+}
+
+export function indexReplyEvents(evs: Iterable<Event>): void {
+  const addedByParent = new Map<string, string[]>();
+  for (const ev of evs) {
+    const parentId = getReplyTargetEventId(ev);
+    if (!parentId) continue;
+    let set = replyIdSets.get(parentId);
+    if (!set) {
+      set = new Set<string>();
+      replyIdSets.set(parentId, set);
+    }
+    if (set.has(ev.id)) continue;
+    set.add(ev.id);
+    let added = addedByParent.get(parentId);
+    if (!added) {
+      added = [];
+      addedByParent.set(parentId, added);
+    }
+    added.push(ev.id);
+  }
+
+  if (addedByParent.size === 0) return;
+
+  setReplyIds((draft) => {
+    for (const [parentId, added] of addedByParent) {
+      const prev = draft[parentId];
+      if (!prev) {
+        draft[parentId] = added;
+      } else {
+        draft[parentId] = [...prev, ...added];
+      }
+    }
+  });
+}
+
+async function flushReplyBatch(targets: ReplyFetchTarget[]): Promise<void> {
+  if (targets.length === 0) return;
+  const cfg = runtimeConfig();
+  const fallbackRelays = Array.from(
+    new Set([...getOwnReadRelays(), ...cfg.defaultRelays]),
+  );
+
+  for (let i = 0; i < targets.length; i += REPLY_BATCH_SIZE) {
+    const chunk = targets.slice(i, i + REPLY_BATCH_SIZE);
+    const plan = buildReplyBatchPlan(
+      chunk,
+      relayListMap,
+      fallbackRelays,
+      cfg.maxOutboxRelays,
+      relayPool.getUnhealthyRelays(),
+    );
+
+    try {
+      const batches = await Promise.all(
+        Array.from(plan.entries()).map(([relayUrl, ids]) =>
+          relayPool.query(
+            [relayUrl],
+            { kinds: [1], '#e': ids, limit: Math.min(200, ids.length * 10) },
+            4500,
+          ),
+        ),
+      );
+
+      const dedup = new Map<string, Event>();
+      const toPersist: Event[] = [];
+      for (const ev of batches.flat()) {
+        if (ev.kind !== 1) continue;
+        if (!dedup.has(ev.id)) {
+          dedup.set(ev.id, ev);
+          if (!events[ev.id]) {
+            toPersist.push(ev);
+          }
+        }
+      }
+
+      if (toPersist.length > 0) {
+        setEvents((draft) => {
+          for (const ev of toPersist) {
+            if (!draft[ev.id]) draft[ev.id] = ev;
+          }
+        });
+      }
+
+      if (dedup.size > 0) {
+        indexReplyEvents(dedup.values());
+      }
+
+      if (toPersist.length > 0) {
+        void db.events.bulkPut(toPersist);
+      }
+    } finally {
+      const now = Date.now();
+      for (const t of chunk) {
+        replyInflight.delete(t.eventId);
+        replyFetchedAt.set(t.eventId, now);
+      }
+    }
+  }
+}
+
+export function requestEventReplies(eventId: string, authorPubkey?: string): void {
+  if (!eventId) return;
+  if (replyInflight.has(eventId)) return;
+  const lastFetched = replyFetchedAt.get(eventId);
+  if (lastFetched !== undefined && Date.now() - lastFetched < REPLY_FETCH_TTL_MS) {
+    return;
+  }
+
+  const prevAuthor = replyQueue.get(eventId);
+  if (!replyQueue.has(eventId) || (!prevAuthor && authorPubkey)) {
+    replyQueue.set(eventId, authorPubkey);
+  }
+  if (replyTimer) return;
+
+  replyTimer = setTimeout(() => {
+    replyTimer = null;
+    const targets: ReplyFetchTarget[] = [];
+    for (const [id, pk] of replyQueue) {
+      replyInflight.add(id);
+      targets.push({ eventId: id, authorPubkey: pk });
+    }
+    replyQueue.clear();
+    void flushReplyBatch(targets);
+  }, REPLY_BATCH_DEBOUNCE_MS);
 }
 
 export async function fetchEventReplies(
@@ -231,6 +374,8 @@ export async function fetchEventReplies(
   for (const ev of dedup.values()) {
     requestProfile(ev.pubkey);
   }
+  indexReplyEvents(dedup.values());
+  replyFetchedAt.set(eventId, Date.now());
   if (fetched.length > 0) {
     void db.events.bulkPut(fetched);
   }
@@ -242,6 +387,7 @@ export {
   missingEvents,
   profiles,
   reactions,
+  replyIds,
   setEvents,
   setMissingEvents,
   setProfiles,

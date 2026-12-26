@@ -9,38 +9,48 @@ import {
 } from '@tanstack/virtual-core';
 import { createEffect, createSignal, onSettled } from 'solid-js';
 
-export interface WindowVirtualizerParams {
+export interface WindowVirtualizerParams<TKey extends string | number = number> {
   count: () => number;
   estimateSize: (index: number) => number;
   overscan?: number;
   scrollMargin?: () => number;
+  getItemKey?: (index: number) => TKey;
+  initialOffset?: number | (() => number);
+  initialMeasurementsCache?: VirtualItem<TKey>[];
 }
 
-export interface WindowVirtualizerHandle {
-  getVirtualItems: () => VirtualItem[];
+export interface WindowVirtualizerHandle<TKey extends string | number = number> {
+  getVirtualItems: () => VirtualItem<TKey>[];
   getTotalSize: () => number;
   getScrollMargin: () => number;
   measureElement: (el: Element | null | undefined) => void;
   scrollToIndex: (index: number, options?: { align?: 'start' | 'center' | 'end' | 'auto' }) => void;
+  scrollToOffset: (offset: number) => void;
+  takeSnapshot: () => VirtualItem<TKey>[];
 }
 
-export function createWindowVirtualizer(params: WindowVirtualizerParams): WindowVirtualizerHandle {
-  const [virtualItems, setVirtualItems] = createSignal<VirtualItem[]>([]);
+export function createWindowVirtualizer<TKey extends string | number = number>(
+  params: WindowVirtualizerParams<TKey>,
+): WindowVirtualizerHandle<TKey> {
+  const [virtualItems, setVirtualItems] = createSignal<VirtualItem<TKey>[]>([]);
   const [totalSize, setTotalSize] = createSignal(0);
 
   const buildOptions = (
     count: number,
     scrollMargin: number,
-  ): VirtualizerOptions<Window, Element> => ({
+  ): VirtualizerOptions<Window, Element, TKey> => ({
     count,
     getScrollElement: () => (typeof window !== 'undefined' ? window : null),
     estimateSize: params.estimateSize,
     overscan: params.overscan ?? 5,
     scrollMargin,
+    getItemKey: params.getItemKey,
     observeElementRect: observeWindowRect,
     observeElementOffset: observeWindowOffset,
     scrollToFn: windowScroll,
-    initialOffset: () => (typeof window !== 'undefined' ? window.scrollY : 0),
+    initialOffset:
+      params.initialOffset ?? (() => (typeof window !== 'undefined' ? window.scrollY : 0)),
+    initialMeasurementsCache: params.initialMeasurementsCache,
     measureElement:
       typeof window !== 'undefined' && navigator.userAgent.indexOf('Firefox') === -1
         ? measureElement
@@ -51,8 +61,8 @@ export function createWindowVirtualizer(params: WindowVirtualizerParams): Window
     },
   });
 
-  const instance = new Virtualizer<Window, Element>(
-    buildOptions(0, 0),
+  const instance = new Virtualizer<Window, Element, TKey>(
+    buildOptions(params.count(), 0),
   );
 
   onSettled(() => {
@@ -88,5 +98,9 @@ export function createWindowVirtualizer(params: WindowVirtualizerParams): Window
     scrollToIndex: (index, options) => {
       instance.scrollToIndex(index, options);
     },
+    scrollToOffset: (offset) => {
+      instance.scrollToOffset(offset);
+    },
+    takeSnapshot: () => instance.takeSnapshot(),
   };
 }

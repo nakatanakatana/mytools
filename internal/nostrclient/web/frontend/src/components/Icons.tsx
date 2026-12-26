@@ -3,6 +3,7 @@ import {
   ArrowUp as ArrowUpNode,
   Bell as BellNode,
   Copy as CopyNode,
+  CornerUpLeft as CornerUpLeftNode,
   ExternalLink as ExternalLinkNode,
   Feather as FeatherNode,
   Globe as GlobeNode,
@@ -90,6 +91,7 @@ export const ArrowLeft = createIcon(ArrowLeftNode);
 export const ArrowUp = createIcon(ArrowUpNode);
 export const Bell = createIcon(BellNode);
 export const Copy = createIcon(CopyNode);
+export const CornerUpLeft = createIcon(CornerUpLeftNode);
 export const ExternalLink = createIcon(ExternalLinkNode);
 export const Feather = createIcon(FeatherNode);
 export const Globe = createIcon(GlobeNode);

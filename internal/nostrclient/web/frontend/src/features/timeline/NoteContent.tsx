@@ -1,5 +1,6 @@
 import type { Event } from 'nostr-tools';
-import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { X } from '../../components/Icons';
 import { RichText } from '../../components/RichText';
 import {
   extractExternalUrls,
@@ -22,20 +23,46 @@ interface NoteContentProps {
 
 export function NoteContent(props: NoteContentProps) {
   const [lightboxUrl, setLightboxUrl] = createSignal<string | null>(null);
+  const [lightboxDialog, setLightboxDialog] = createSignal<HTMLDialogElement | null>(null);
 
   createEffect(
-    () => Boolean(lightboxUrl()),
-    (open) => {
-      if (!open) return;
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          setLightboxUrl(null);
-        }
-      };
-      window.addEventListener('keydown', onKeyDown, true);
-      return () => window.removeEventListener('keydown', onKeyDown, true);
+    () => lightboxDialog(),
+    (dialog) => {
+      if (!dialog) return;
+
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        const isOutside = (e: PointerEvent) => {
+          const r = dialog.getBoundingClientRect();
+          return (
+            e.clientX < r.left ||
+            e.clientX > r.right ||
+            e.clientY < r.top ||
+            e.clientY > r.bottom
+          );
+        };
+        let pressedOutside = false;
+        const onPointerDown = (e: PointerEvent) => {
+          pressedOutside = isOutside(e);
+        };
+        const onPointerUp = (e: PointerEvent) => {
+          if (pressedOutside && isOutside(e)) dialog.close();
+          pressedOutside = false;
+        };
+        dialog.addEventListener('pointerdown', onPointerDown);
+        dialog.addEventListener('pointerup', onPointerUp);
+        onCleanup(() => {
+          dialog.removeEventListener('pointerdown', onPointerDown);
+          dialog.removeEventListener('pointerup', onPointerUp);
+        });
+      }
+
+      onCleanup(() => {
+        if (dialog.open) dialog.close();
+      });
     },
   );
 
@@ -148,16 +175,35 @@ export function NoteContent(props: NoteContentProps) {
       </Show>
 
       <Show when={lightboxUrl()}>
-        <div
-          class="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4"
-          onClick={() => setLightboxUrl(null)}
-        >
-          <img
-            src={lightboxUrl()!}
-            alt=""
-            class="max-w-full max-h-full object-contain rounded-lg"
-          />
-        </div>
+        {(url) => (
+          <dialog
+            ref={(el) => {
+              setLightboxDialog(el);
+              onCleanup(() => setLightboxDialog(null));
+            }}
+            aria-label="添付画像の拡大表示"
+            {...({ closedby: 'any' } as Record<string, string>)}
+            onClose={() => setLightboxUrl(null)}
+            class="m-auto max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-2rem)] bg-transparent p-0 border-0 overflow-hidden backdrop:bg-black/90"
+          >
+            <div class="relative flex items-center justify-center">
+              <button
+                type="button"
+                autofocus
+                onClick={() => lightboxDialog()?.close()}
+                aria-label="閉じる"
+                class="absolute top-2 right-2 z-10 p-2 rounded-full bg-black/70 text-white hover:bg-black/90 transition"
+              >
+                <X size={20} />
+              </button>
+              <img
+                src={url()}
+                alt=""
+                class="block max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-2rem)] object-contain rounded-lg"
+              />
+            </div>
+          </dialog>
+        )}
       </Show>
     </>
   );

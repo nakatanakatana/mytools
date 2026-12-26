@@ -1,9 +1,10 @@
 import * as nip19 from 'nostr-tools/nip19';
 import type { Event } from 'nostr-tools/pure';
-import { Show, createMemo } from 'solid-js';
+import { Show, createEffect, createMemo } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
-import { Heart, MessageCircle, Repeat2 } from '../../components/Icons';
+import { CornerUpLeft, Heart, MessageCircle, Repeat2 } from '../../components/Icons';
 import { formatRelativeTime } from '../../nostr/content';
+import { getReplyTargetInfo } from '../../nostr/reply';
 import {
   getTargetEventId,
   getTargetRelayHint,
@@ -12,11 +13,14 @@ import {
 } from '../../nostr/repost';
 import {
   events,
+  isEventHiddenByMute,
   profiles,
   publishReaction,
   publishRepost,
   reactions,
+  replyIds,
   requestEvent,
+  requestEventReplies,
   requestProfile,
 } from '../../stores/nostr';
 import { NoteContent } from './NoteContent';
@@ -24,6 +28,7 @@ import { NoteContent } from './NoteContent';
 interface NoteCardProps {
   event: Event;
   focused?: boolean;
+  hideReplyContext?: boolean;
   onReply?: (event: Event) => void;
 }
 
@@ -52,6 +57,71 @@ export function NoteCard(props: NoteCardProps) {
   });
 
   const isLoadingRepost = () => isRepost() && resolvedRepost() === null;
+
+  createEffect(
+    () => {
+      if (isLoadingRepost()) return null;
+      const ev = displayEvent();
+      return ev.kind === 1 ? { id: ev.id, pubkey: ev.pubkey } : null;
+    },
+    (target) => {
+      if (target) {
+        requestEventReplies(target.id, target.pubkey);
+      }
+    },
+  );
+
+  const replyCount = createMemo(() => {
+    const ids = replyIds[displayEvent().id];
+    if (!ids || ids.length === 0) return 0;
+    let count = 0;
+    for (const id of ids) {
+      const ev = events[id];
+      if (!ev || !isEventHiddenByMute(ev)) count++;
+    }
+    return count;
+  });
+
+  const replyTarget = createMemo(() => {
+    if (props.hideReplyContext || isLoadingRepost()) return undefined;
+    return getReplyTargetInfo(displayEvent());
+  });
+
+  const replyTargetPubkey = () => {
+    const target = replyTarget();
+    if (!target) return undefined;
+    return events[target.eventId]?.pubkey ?? target.authorPubkey;
+  };
+
+  createEffect(
+    () => replyTargetPubkey(),
+    (pk) => {
+      if (pk) requestProfile(pk);
+    },
+  );
+
+  const replyTargetHref = createMemo(() => {
+    const target = replyTarget();
+    if (!target) return '#';
+    try {
+      return `/e/${nip19.neventEncode({
+        id: target.eventId,
+        author: replyTargetPubkey(),
+        relays: target.relayHint ? [target.relayHint] : undefined,
+      })}`;
+    } catch {
+      return `/e/${target.eventId}`;
+    }
+  });
+
+  const replyTargetLabel = () => {
+    const pk = replyTargetPubkey();
+    if (!pk) return '元の投稿への返信';
+    const p = profiles[pk];
+    const name = p?.display_name || p?.name || `${pk.slice(0, 8)}...`;
+    return `${name} への返信`;
+  };
+
   const reposterProfile = () => profiles[props.event.pubkey];
   const authorProfile = () => profiles[displayEvent().pubkey];
 
@@ -127,6 +197,15 @@ export function NoteCard(props: NoteCardProps) {
           </div>
         }
       >
+        <Show when={replyTarget()}>
+          <div class="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 mb-1.5 ml-8 min-w-0">
+            <CornerUpLeft size={13} class="shrink-0 text-sky-500 dark:text-sky-400" />
+            <a href={replyTargetHref()} class="hover:underline truncate">
+              {replyTargetLabel()}
+            </a>
+          </div>
+        </Show>
+
         <div class="flex gap-3">
           <a href={authorHref()} class="shrink-0">
             <Avatar pubkey={displayEvent().pubkey} profile={authorProfile()} />
@@ -157,6 +236,9 @@ export function NoteCard(props: NoteCardProps) {
                 aria-label="返信"
               >
                 <MessageCircle size={17} />
+                <Show when={replyCount() > 0}>
+                  <span class="text-xs">{replyCount()}</span>
+                </Show>
               </button>
 
               <button

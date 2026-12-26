@@ -20,6 +20,15 @@
   #root {
     min-height: 100dvh;
   }
+
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
 }
 
 .safe-bottom {
