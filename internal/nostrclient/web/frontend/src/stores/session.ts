@@ -3,7 +3,7 @@ import { createSignal, createStore } from 'solid-js';
 import { getRuntimeConfig, type RuntimeConfig } from '../nostr/config';
 import { db, setAppState, type StoredRelayList } from '../nostr/db';
 import type { UploadConfig } from '../nostr/media/uploader';
-import { parseRelayListEvent } from '../nostr/outbox/relayList';
+import { normalizeRelayUrl, parseRelayListEvent } from '../nostr/outbox/relayList';
 import type { NostrSigner } from '../nostr/signer/types';
 import { showToast } from './toast';
 
@@ -19,6 +19,7 @@ const [userPubkey, setUserPubkey] = createSignal<string | null>(null);
 const [authLoading, setAuthLoading] = createSignal<boolean>(true);
 const [following, setFollowing] = createSignal<string[]>([]);
 const [activeOutboxRelays, setActiveOutboxRelays] = createSignal<string[]>([]);
+const [relayConnectionStatus, setRelayConnectionStatus] = createSignal<Record<string, boolean>>({});
 
 const [relayLists, setRelayLists] = createStore<Record<string, StoredRelayList>>({});
 export const relayListMap = new Map<string, StoredRelayList>();
@@ -37,16 +38,24 @@ export function handleAuthUrl(url: string): void {
   });
 }
 
+function normalizeRelays(relays: string[]): string[] {
+  return Array.from(
+    new Set(
+      relays.map((u) => normalizeRelayUrl(u)).filter((u): u is string => u !== null),
+    ),
+  );
+}
+
 export function getOwnReadRelays(): string[] {
   const pk = userPubkey();
   const own = pk ? relayListMap.get(pk)?.read : undefined;
-  return own && own.length > 0 ? own : runtimeConfig().defaultRelays;
+  return normalizeRelays(own && own.length > 0 ? own : runtimeConfig().defaultRelays);
 }
 
 export function getOwnWriteRelays(): string[] {
   const pk = userPubkey();
   const own = pk ? relayListMap.get(pk)?.write : undefined;
-  return own && own.length > 0 ? own : runtimeConfig().defaultRelays;
+  return normalizeRelays(own && own.length > 0 ? own : runtimeConfig().defaultRelays);
 }
 
 export async function ingestRelayListEvent(ev: Event): Promise<void> {
@@ -69,11 +78,13 @@ export {
   activeOutboxRelays,
   authLoading,
   following,
+  relayConnectionStatus,
   relayLists,
   runtimeConfig,
   setActiveOutboxRelays,
   setAuthLoading,
   setFollowing,
+  setRelayConnectionStatus,
   setRelayLists,
   setRuntimeConfig,
   setSigner,

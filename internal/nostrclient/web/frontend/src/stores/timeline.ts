@@ -5,7 +5,11 @@ import { db, setAppState } from '../nostr/db';
 import { buildImetaTag, type ProcessedImage } from '../nostr/media/processor';
 import { uploadImage } from '../nostr/media/uploader';
 import { isEventMuted } from '../nostr/mute';
-import { buildRelayListTemplate, type RelayEntry } from '../nostr/outbox/relayList';
+import {
+  buildRelayListTemplate,
+  normalizeRelayUrl,
+  type RelayEntry,
+} from '../nostr/outbox/relayList';
 import { buildOutboxReadPlan, buildOutboxWriteRelays } from '../nostr/outbox/router';
 import { relayPool } from '../nostr/pool';
 import {
@@ -266,24 +270,29 @@ function buildFollowingRelayPlan(authors: string[]): Map<string, string[]> {
     relayPool.getUnhealthyRelays(),
   );
   for (const ownRead of getOwnReadRelays()) {
-    const existing = new Set(plan.relayToAuthors.get(ownRead) ?? []);
+    const normalized = normalizeRelayUrl(ownRead);
+    if (!normalized) continue;
+    const existing = new Set(plan.relayToAuthors.get(normalized) ?? []);
     for (const a of authors) existing.add(a);
-    plan.relayToAuthors.set(ownRead, Array.from(existing));
+    plan.relayToAuthors.set(normalized, Array.from(existing));
   }
   return plan.relayToAuthors;
 }
 
-export async function subscribeFollowingTimeline(): Promise<void> {
+export async function subscribeFollowingTimeline(opts?: { silent?: boolean }): Promise<void> {
+  const silent = Boolean(opts?.silent && timelineInitialLoaded);
   for (const s of timelineSubs) s.close();
   timelineSubs = [];
-  timelineInitialLoaded = false;
-  setTimelineLoading(true);
-  setHasMoreFollowing(true);
+  if (!silent) {
+    timelineInitialLoaded = false;
+    setTimelineLoading(true);
+    setHasMoreFollowing(true);
+  }
 
   const pk = userPubkey();
   const authors = pk ? Array.from(new Set([pk, ...following()])) : [];
   if (authors.length === 0) {
-    setTimelineLoading(false);
+    if (!silent) setTimelineLoading(false);
     return;
   }
 
@@ -291,7 +300,12 @@ export async function subscribeFollowingTimeline(): Promise<void> {
   setActiveOutboxRelays(Array.from(relayToAuthors.keys()));
 
   let eoseRemaining = relayToAuthors.size;
-  const since = Math.floor(Date.now() / 1000) - 86400 * 3;
+  const defaultSince = Math.floor(Date.now() / 1000) - 86400 * 3;
+  const latestKnownAt = followingTimelineIds().reduce(
+    (max, id) => Math.max(max, events[id]?.created_at ?? 0),
+    0,
+  );
+  const since = silent && latestKnownAt > 0 ? Math.max(defaultSince, latestKnownAt - 300) : defaultSince;
 
   for (const [relayUrl, relayAuthors] of relayToAuthors) {
     const sub = relayPool.subscribe(
@@ -311,10 +325,12 @@ export async function subscribeFollowingTimeline(): Promise<void> {
     timelineSubs.push(sub);
   }
 
-  setTimeout(() => {
-    timelineInitialLoaded = true;
-    setTimelineLoading(false);
-  }, 4000);
+  if (!silent) {
+    setTimeout(() => {
+      timelineInitialLoaded = true;
+      setTimelineLoading(false);
+    }, 4000);
+  }
 }
 
 export function subscribeGlobalTimeline(): void {
@@ -325,6 +341,15 @@ export function subscribeGlobalTimeline(): void {
     { kinds: [1, 6, 16], limit: 60 },
     { onevent: (ev) => enqueueIncoming(ev, 'global') },
   );
+}
+
+export async function resubscribeActiveTimelines(): Promise<void> {
+  if (userPubkey() && timelineSubs.length > 0) {
+    await subscribeFollowingTimeline({ silent: true });
+  }
+  if (globalSub) {
+    subscribeGlobalTimeline();
+  }
 }
 
 export async function loadOlderTimeline(feed: 'following' | 'global'): Promise<number> {
