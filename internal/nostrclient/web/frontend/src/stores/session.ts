@@ -12,6 +12,7 @@ export const UPLOAD_CONFIG_KEY = 'upload_config';
 export const LAST_READ_NOTIF_KEY = 'last_read_notif_at';
 export const READONLY_PUBKEY_KEY = 'readonly_pubkey';
 export const MUTE_LIST_KEY = 'mute_list';
+export const FOLLOWING_KEY = 'following_pubkeys';
 
 const [runtimeConfig, setRuntimeConfig] = createSignal<RuntimeConfig>(getRuntimeConfig());
 const [signer, setSigner] = createSignal<NostrSigner | null>(null);

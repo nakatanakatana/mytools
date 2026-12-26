@@ -12,8 +12,8 @@ type Config struct {
 	ListenAddr        string   `env:"NOSTR_CLIENT_LISTEN_ADDR" envDefault:":8080"`
 	AppName           string   `env:"NOSTR_CLIENT_APP_NAME" envDefault:"Nostr Client"`
 	DevProxyURL       string   `env:"NOSTR_CLIENT_DEV_PROXY_URL"`
-	BootstrapRelays   []string `env:"NOSTR_CLIENT_BOOTSTRAP_RELAYS" envSeparator:"," envDefault:"wss://purplepag.es,wss://indexer.coracle.social,wss://relay.damus.io,wss://nos.lol"`
-	DefaultRelays     []string `env:"NOSTR_CLIENT_DEFAULT_RELAYS" envSeparator:"," envDefault:"wss://relay.damus.io,wss://nos.lol,wss://relay.nostr.band,wss://yabu.me"`
+	BootstrapRelays   []string `env:"NOSTR_CLIENT_BOOTSTRAP_RELAYS" envSeparator:"," envDefault:"wss://purplepag.es,wss://indexer.coracle.social,wss://yabu.me,wss://nos.lol"`
+	DefaultRelays     []string `env:"NOSTR_CLIENT_DEFAULT_RELAYS" envSeparator:"," envDefault:"wss://yabu.me,wss://nos.lol,wss://relay.damus.io"`
 	Nip46Relays       []string `env:"NOSTR_CLIENT_NIP46_RELAYS" envSeparator:"," envDefault:"wss://relay.nsec.app,wss://relay.damus.io,wss://nos.lol"`
 	BlossomServers    []string `env:"NOSTR_CLIENT_BLOSSOM_SERVERS" envSeparator:"," envDefault:"https://blossom.primal.net,https://cdn.satellite.earth"`
 	DefaultNip96URL   string   `env:"NOSTR_CLIENT_DEFAULT_NIP96_URL" envDefault:"https://nostr.build/api/v2/nip96/upload"`

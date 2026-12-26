@@ -13,15 +13,10 @@ const FALLBACK_CONFIG: RuntimeConfig = {
   bootstrapRelays: [
     'wss://purplepag.es',
     'wss://indexer.coracle.social',
-    'wss://relay.damus.io',
-    'wss://nos.lol',
-  ],
-  defaultRelays: [
-    'wss://relay.damus.io',
-    'wss://nos.lol',
-    'wss://relay.nostr.band',
     'wss://yabu.me',
+    'wss://nos.lol',
   ],
+  defaultRelays: ['wss://yabu.me', 'wss://nos.lol', 'wss://relay.damus.io'],
   nip46Relays: ['wss://relay.nsec.app', 'wss://relay.damus.io', 'wss://nos.lol'],
   blossomServers: ['https://blossom.primal.net', 'https://cdn.satellite.earth'],
   defaultNip96Url: 'https://nostr.build/api/v2/nip96/upload',

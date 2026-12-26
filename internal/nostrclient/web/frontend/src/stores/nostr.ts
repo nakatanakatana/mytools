@@ -14,6 +14,8 @@ import type { NostrSigner } from '../nostr/signer/types';
 import { ingestProfileEvent, setEvents, setProfiles } from './events';
 import { applyMuteEvent, loadSavedMuteList, refreshMuteList, resetMuteList } from './mute';
 import {
+  FOLLOWING_KEY,
+  following,
   handleAuthUrl,
   ingestRelayListEvent,
   LAST_READ_NOTIF_KEY,
@@ -35,11 +37,14 @@ import {
 } from './session';
 import {
   closeAllSubscriptions,
+  hydrateTimelineFromCache,
   resetTimelines,
   setLastReadNotifAt,
   subscribeFollowingTimeline,
   subscribeNotifications,
 } from './timeline';
+
+let initialCachedEvents: Event[] = [];
 
 export async function initApp(): Promise<void> {
   const cfg = await loadRuntimeConfig();
@@ -61,6 +66,11 @@ export async function initApp(): Promise<void> {
     setLastReadNotifAt(savedLastRead);
   }
 
+  const savedFollowing = await getAppState<string[]>(FOLLOWING_KEY);
+  if (Array.isArray(savedFollowing) && savedFollowing.length > 0) {
+    setFollowing(savedFollowing);
+  }
+
   await loadSavedMuteList();
 
   const [cachedProfiles, cachedRelays, cachedEvents] = await Promise.all([
@@ -68,6 +78,7 @@ export async function initApp(): Promise<void> {
     db.relayLists.toArray(),
     db.events.orderBy('created_at').reverse().limit(150).toArray(),
   ]);
+  initialCachedEvents = cachedEvents;
 
   batch(() => {
     for (const p of cachedProfiles) setProfiles(p.pubkey, p.metadata);
@@ -111,9 +122,18 @@ export async function activateSigner(newSigner: NostrSigner): Promise<void> {
     relayPool.setAuthSigner(
       newSigner.method === 'nip46' ? (evt) => newSigner.signEvent(evt) : null,
     );
-    await bootstrapUserAccount(pk);
-  } finally {
+
+    // Immediately render cached timeline instead of blocking the UI on relay queries.
+    if (initialCachedEvents.length > 0) {
+      hydrateTimelineFromCache(pk, following(), initialCachedEvents);
+      initialCachedEvents = [];
+    }
+
     setAuthLoading(false);
+    void bootstrapUserAccount(pk);
+  } catch (err) {
+    setAuthLoading(false);
+    throw err;
   }
 }
 
@@ -134,6 +154,7 @@ export async function logout(): Promise<void> {
   if (s?.close) await s.close();
   await clearNip46Session();
   await setAppState(READONLY_PUBKEY_KEY, null);
+  await setAppState(FOLLOWING_KEY, null);
   batch(() => {
     setSigner(null);
     setUserPubkey(null);
@@ -146,6 +167,14 @@ export async function logout(): Promise<void> {
 async function bootstrapUserAccount(pubkey: string): Promise<void> {
   const cfg = runtimeConfig();
   const cachedOwn = relayListMap.get(pubkey);
+  const hadCachedFollowing = following().length > 0;
+
+  // Start subscriptions immediately if we already have cached following & relay data.
+  if (hadCachedFollowing) {
+    void subscribeFollowingTimeline();
+    void subscribeNotifications();
+  }
+
   const bootstrapRelays = Array.from(
     new Set([
       ...(cachedOwn?.read ?? []),
@@ -158,7 +187,7 @@ async function bootstrapUserAccount(pubkey: string): Promise<void> {
   const metaEvents = await relayPool.query(
     bootstrapRelays,
     { authors: [pubkey], kinds: [0, 3, 10000, 10002, 10063] },
-    4500,
+    3000,
   );
 
   const latestByKind = new Map<number, Event>();
@@ -170,12 +199,20 @@ async function bootstrapUserAccount(pubkey: string): Promise<void> {
   const profileEv = latestByKind.get(0);
   if (profileEv) ingestProfileEvent(profileEv);
 
+  const prevRelayUpdatedAt = relayListMap.get(pubkey)?.updated_at ?? 0;
   const relayEv = latestByKind.get(10002);
-  if (relayEv) await ingestRelayListEvent(relayEv);
+  let relayListChanged = false;
+  if (relayEv) {
+    await ingestRelayListEvent(relayEv);
+    relayListChanged = relayEv.created_at > prevRelayUpdatedAt;
+  }
 
+  // Refresh mute list in background without blocking timeline startup.
   const muteEv = latestByKind.get(10000);
-  if (muteEv) await applyMuteEvent(muteEv);
-  await refreshMuteList(pubkey);
+  void (async () => {
+    if (muteEv) await applyMuteEvent(muteEv);
+    await refreshMuteList(pubkey);
+  })();
 
   const blossomEv = latestByKind.get(10063);
   if (blossomEv) {
@@ -192,11 +229,25 @@ async function bootstrapUserAccount(pubkey: string): Promise<void> {
   const contactsEv = latestByKind.get(3);
   const follows = contactsEv
     ? Array.from(new Set(contactsEv.tags.filter((t) => t[0] === 'p' && t[1]).map((t) => t[1])))
-    : [];
-  setFollowing(follows);
+    : following();
 
-  await discoverRelayLists(follows);
-  await Promise.all([subscribeFollowingTimeline(), subscribeNotifications()]);
+  const followingChanged =
+    follows.length !== following().length ||
+    follows.some((pk, idx) => pk !== following()[idx]);
+
+  if (follows.length > 0) {
+    setFollowing(follows);
+    if (followingChanged) {
+      await setAppState(FOLLOWING_KEY, follows);
+    }
+  }
+
+  if (!hadCachedFollowing || followingChanged || relayListChanged) {
+    await discoverRelayLists(follows);
+    await Promise.all([subscribeFollowingTimeline(), subscribeNotifications()]);
+  } else {
+    void discoverRelayLists(follows);
+  }
   void pruneOldEvents();
 }
 

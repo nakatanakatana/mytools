@@ -82,6 +82,31 @@ export function resetTimelines(): void {
   setActiveOutboxRelays([]);
 }
 
+export function hydrateTimelineFromCache(
+  myPubkey: string,
+  followList: string[],
+  cachedEvents: Event[],
+): void {
+  if (cachedEvents.length === 0) return;
+  const authorSet = new Set([myPubkey, ...followList]);
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const ev of cachedEvents) {
+    if (
+      !seen.has(ev.id) &&
+      authorSet.has(ev.pubkey) &&
+      (ev.kind === 1 || isRepostEvent(ev))
+    ) {
+      seen.add(ev.id);
+      ids.push(ev.id);
+    }
+  }
+  if (ids.length > 0) {
+    ids.sort((a, b) => (events[b]?.created_at ?? 0) - (events[a]?.created_at ?? 0));
+    setFollowingTimelineIds(ids);
+  }
+}
+
 function hydrateRepostTarget(ev: Event, toPersist: Event[]): void {
   if (!isRepostEvent(ev)) return;
   const targetId = getTargetEventId(ev);
