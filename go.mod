@@ -12,7 +12,7 @@ require (
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
-	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261225202240-3877081c4158
+	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261226123228-795a7e3a95c6
 	github.com/fasthttp/websocket v1.5.12
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gorilla/feeds v1.2.0
