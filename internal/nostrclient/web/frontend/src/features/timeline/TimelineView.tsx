@@ -24,6 +24,7 @@ import {
   timelineLoading,
 } from '../../stores/nostr';
 import { feedTab, isEditableTarget, setFeedTab } from '../../stores/ui';
+import { getScrollState, saveScrollState, scheduleScrollRestore } from '../../stores/scroll';
 import { NoteCard } from './NoteCard';
 
 interface TimelineViewProps {
@@ -37,8 +38,12 @@ function resolveActionEvent(ev: Event): Event {
 
 export function TimelineView(props: TimelineViewProps) {
   const navigate = useNavigate();
-  const [focusedIndex, setFocusedIndex] = createSignal<number>(-1);
+  const initialTab = feedTab();
+  const initialSaved = getScrollState(`timeline:${initialTab}`);
+  const [focusedIndex, setFocusedIndex] = createSignal<number>(initialSaved?.focusedIndex ?? -1);
   let listRef: HTMLDivElement | undefined;
+  let activeTab = initialTab;
+  let lastScrollY = initialSaved?.scrollY ?? 0;
 
   createEffect(
     () => ({ tab: feedTab(), globalLen: globalTimelineIds().length }),
@@ -46,14 +51,6 @@ export function TimelineView(props: TimelineViewProps) {
       if (tab === 'global' && globalLen === 0) {
         subscribeGlobalTimeline();
       }
-    },
-  );
-
-  createEffect(
-    () => feedTab(),
-    () => {
-      // Reset focus when switching between Following and Global
-      setFocusedIndex(-1);
     },
   );
 
@@ -66,12 +63,33 @@ export function TimelineView(props: TimelineViewProps) {
   };
   const hasMore = () => (feedTab() === 'following' ? hasMoreFollowing() : hasMoreGlobal());
 
-  const virtualizer = createWindowVirtualizer({
+  const virtualizer = createWindowVirtualizer<string>({
     count: () => ids().length,
     estimateSize: () => 160,
     overscan: 6,
     scrollMargin: () => listRef?.offsetTop ?? 0,
+    getItemKey: (index) => ids()[index] ?? String(index),
+    initialOffset: initialSaved?.scrollY ?? 0,
+    initialMeasurementsCache: initialSaved?.measurements,
   });
+
+  createEffect(
+    () => feedTab(),
+    (tab) => {
+      if (tab === activeTab) return;
+      saveScrollState(`timeline:${activeTab}`, {
+        scrollY: lastScrollY,
+        measurements: virtualizer.takeSnapshot(),
+        focusedIndex: focusedIndex(),
+      });
+      activeTab = tab;
+      const saved = getScrollState(`timeline:${tab}`);
+      setFocusedIndex(saved?.focusedIndex ?? -1);
+      lastScrollY = saved?.scrollY ?? 0;
+      const cancelRestore = scheduleScrollRestore(lastScrollY);
+      return cancelRestore;
+    },
+  );
 
   function handleRefresh() {
     if (feedTab() === 'following') {
@@ -88,6 +106,15 @@ export function TimelineView(props: TimelineViewProps) {
   }
 
   onSettled(() => {
+    const cancelInitialRestore =
+      initialSaved && initialSaved.scrollY > 0
+        ? scheduleScrollRestore(initialSaved.scrollY)
+        : () => {};
+
+    const onScroll = () => {
+      lastScrollY = window.scrollY;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
@@ -156,8 +183,18 @@ export function TimelineView(props: TimelineViewProps) {
       }
     };
 
+    window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      cancelInitialRestore();
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('keydown', onKeyDown);
+      saveScrollState(`timeline:${activeTab}`, {
+        scrollY: lastScrollY,
+        measurements: virtualizer.takeSnapshot(),
+        focusedIndex: focusedIndex(),
+      });
+    };
   });
 
   return (

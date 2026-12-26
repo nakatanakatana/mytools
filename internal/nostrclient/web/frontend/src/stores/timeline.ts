@@ -16,6 +16,7 @@ import {
 } from '../nostr/repost';
 import {
   events,
+  indexReplyEvents,
   reactions,
   requestEvent,
   requestProfile,
@@ -175,6 +176,7 @@ function flushIncomingBuffer(): void {
         if (!draft[ev.id]) draft[ev.id] = ev;
       }
     });
+    indexReplyEvents(toPersist);
   }
 
   if (newFollowing.length > 0) {
@@ -389,6 +391,7 @@ export async function loadOlderTimeline(feed: 'following' | 'global'): Promise<n
           if (!draft[ev.id]) draft[ev.id] = ev;
         }
       });
+      indexReplyEvents(toPersist);
     }
 
     const addedIds = Array.from(freshById.keys());
@@ -533,6 +536,7 @@ export async function publishNote(
   setEvents((draft) => {
     draft[signed.id] = signed;
   });
+  indexReplyEvents([signed]);
   setFollowingTimelineIds((prev) => [signed.id, ...prev.filter((id) => id !== signed.id)]);
   void db.events.put(signed);
 

@@ -11,6 +11,7 @@ import {
   markNotificationsRead,
   profiles,
 } from '../../stores/nostr';
+import { getScrollState, saveScrollState, scheduleScrollRestore } from '../../stores/scroll';
 import { NoteCard } from '../timeline/NoteCard';
 
 interface NotificationsViewProps {
@@ -24,6 +25,20 @@ export function NotificationsView(props: NotificationsViewProps) {
   onSettled(() => {
     setPrevReadAt(lastReadNotifAt());
     void markNotificationsRead();
+
+    const saved = getScrollState('notifications');
+    let lastScrollY = saved?.scrollY ?? 0;
+    const cancelRestore = saved && saved.scrollY > 0 ? scheduleScrollRestore(saved.scrollY) : () => {};
+
+    const onScroll = () => {
+      lastScrollY = window.scrollY;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      cancelRestore();
+      window.removeEventListener('scroll', onScroll);
+      saveScrollState('notifications', { scrollY: lastScrollY });
+    };
   });
 
   const groups = () => getGroupedNotifications(filter());

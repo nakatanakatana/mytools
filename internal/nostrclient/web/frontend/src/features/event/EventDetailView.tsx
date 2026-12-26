@@ -5,7 +5,8 @@ import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
 import { ArrowLeft, Copy, Heart, MessageCircle, RefreshCw, Repeat2 } from '../../components/Icons';
 import { formatFullDateTime } from '../../nostr/content';
-import { getTargetEventId, getTargetRelayHint } from '../../nostr/repost';
+import { getReplyTargetEventId } from '../../nostr/reply';
+import { getTargetRelayHint } from '../../nostr/repost';
 import {
   events,
   fetchEventReplies,
@@ -15,6 +16,7 @@ import {
   publishReaction,
   publishRepost,
   reactions,
+  replyIds,
   requestEvent,
   requestProfile,
 } from '../../stores/nostr';
@@ -66,8 +68,8 @@ export function EventDetailView(props: EventDetailViewProps) {
 
   const parentId = createMemo(() => {
     const ev = event();
-    if (!ev || ev.kind !== 1) return undefined;
-    return getTargetEventId(ev);
+    if (!ev) return undefined;
+    return getReplyTargetEventId(ev);
   });
   const parentEvent = () => {
     const pid = parentId();
@@ -75,8 +77,36 @@ export function EventDetailView(props: EventDetailViewProps) {
   };
 
   const [replies, setReplies] = createSignal<Event[]>([]);
-  const visibleReplies = createMemo(() => replies().filter((r) => !isEventHiddenByMute(r)));
+  const visibleReplies = createMemo(() => {
+    const ev = event();
+    const byId = new Map<string, Event>();
+    if (ev) {
+      for (const id of replyIds[ev.id] ?? []) {
+        const cached = events[id];
+        if (cached && cached.id !== ev.id) {
+          byId.set(cached.id, cached);
+        }
+      }
+    }
+    for (const r of replies()) {
+      if (!ev || r.id !== ev.id) {
+        byId.set(r.id, r);
+      }
+    }
+    return Array.from(byId.values())
+      .filter((r) => !isEventHiddenByMute(r))
+      .sort((a, b) => a.created_at - b.created_at);
+  });
   const [loadingReplies, setLoadingReplies] = createSignal(false);
+
+  createEffect(
+    () => decoded()?.id,
+    (id) => {
+      if (id && typeof window !== 'undefined') {
+        window.scrollTo(0, 0);
+      }
+    },
+  );
 
   createEffect(
     () => {
@@ -118,6 +148,11 @@ export function EventDetailView(props: EventDetailViewProps) {
 
       if (state.pid && !state.hasParent) {
         requestEvent(state.pid, getTargetRelayHint(state.ev, state.pid));
+      }
+
+      for (const id of replyIds[state.ev.id] ?? []) {
+        const cachedReply = events[id];
+        if (cachedReply) requestProfile(cachedReply.pubkey);
       }
 
       setLoadingReplies(true);
@@ -318,7 +353,7 @@ export function EventDetailView(props: EventDetailViewProps) {
                       </div>
                     }
                   >
-                    {(reply) => <NoteCard event={reply} onReply={props.onReply} />}
+                    {(reply) => <NoteCard event={reply} onReply={props.onReply} hideReplyContext />}
                   </For>
                 </section>
               </div>
