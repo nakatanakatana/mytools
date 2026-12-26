@@ -1,5 +1,6 @@
 import { useNavigate } from '@solidjs/router';
-import { nip19, type Event } from 'nostr-tools';
+import * as nip19 from 'nostr-tools/nip19';
+import type { Event } from 'nostr-tools/pure';
 import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
 import { createWindowVirtualizer } from '../../components/createWindowVirtualizer';
 import { ArrowUp, Globe, Loader2, RefreshCw } from '../../components/Icons';

@@ -1,5 +1,6 @@
 import { useNavigate, useParams } from '@solidjs/router';
-import { nip19, type Event } from 'nostr-tools';
+import * as nip19 from 'nostr-tools/nip19';
+import type { Event } from 'nostr-tools/pure';
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
 import { ArrowLeft, Copy, Globe, Lock, RefreshCw, Volume2, VolumeX } from '../../components/Icons';

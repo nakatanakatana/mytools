@@ -1,4 +1,5 @@
-import { nip19, type Event } from 'nostr-tools';
+import * as nip19 from 'nostr-tools/nip19';
+import type { Event } from 'nostr-tools/pure';
 import { Show, createMemo } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
 import { Heart, MessageCircle, Repeat2 } from '../../components/Icons';

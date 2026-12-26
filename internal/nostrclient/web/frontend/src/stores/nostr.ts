@@ -1,6 +1,6 @@
 import type { Event } from 'nostr-tools';
 import { loadRuntimeConfig } from '../nostr/config';
-import { db, getAppState, pruneOldEvents, setAppState } from '../nostr/db';
+import { db, getAppState, getRecentEvents, pruneOldEvents, setAppState } from '../nostr/db';
 import type { UploadConfig } from '../nostr/media/uploader';
 import { relayPool } from '../nostr/pool';
 import {
@@ -75,7 +75,7 @@ export async function initApp(): Promise<void> {
   const [cachedProfiles, cachedRelays, cachedEvents] = await Promise.all([
     db.profiles.toArray(),
     db.relayLists.toArray(),
-    db.events.orderBy('created_at').reverse().limit(150).toArray(),
+    getRecentEvents(150),
   ]);
   initialCachedEvents = cachedEvents;
 

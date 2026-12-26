@@ -4,7 +4,7 @@ import {
   type Event,
   type EventTemplate,
   type VerifiedEvent,
-} from 'nostr-tools';
+} from 'nostr-tools/pure';
 import * as nip04 from 'nostr-tools/nip04';
 import * as nip44 from 'nostr-tools/nip44';
 import {

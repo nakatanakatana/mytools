@@ -1,5 +1,4 @@
-import { nip19 } from 'nostr-tools';
-import QRCode from 'qrcode';
+import * as nip19 from 'nostr-tools/nip19';
 import { Show, createEffect, createSignal, onSettled } from 'solid-js';
 import { Copy, ExternalLink, KeyRound, QrCode, Smartphone } from '../../components/Icons';
 import { beginNostrConnectFlow, type NostrConnectFlow } from '../../nostr/signer/nip46';
@@ -46,12 +45,16 @@ export function LoginView() {
     activeFlow = flow;
     setConnectUri(flow.uri);
 
-    void QRCode.toDataURL(flow.uri, {
-      width: 280,
-      margin: 4,
-      errorCorrectionLevel: 'M',
-      color: { dark: '#000000', light: '#ffffff' },
-    }).then(setQrDataUrl);
+    void import('qrcode')
+      .then((mod) =>
+        mod.default.toDataURL(flow.uri, {
+          width: 280,
+          margin: 4,
+          errorCorrectionLevel: 'M',
+          color: { dark: '#000000', light: '#ffffff' },
+        }),
+      )
+      .then(setQrDataUrl);
 
     setConnecting(true);
     setStatusMessage('リレーに接続してサイナーの承認を待機中...');

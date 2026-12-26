@@ -15,7 +15,6 @@
     "@solidjs/router": "^2.0.1",
     "@solidjs/web": "^2.0.6",
     "@tanstack/virtual-core": "^3.22.2",
-    "dexie": "^4.4.7",
     "lucide": "^1.95.0",
     "nostr-tools": "^2.26.1",
     "qrcode": "^1.5.4",

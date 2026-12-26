@@ -1,17 +1,36 @@
 import { createRouter, useNavigate, type RouteSectionProps } from '@solidjs/router';
-import type { Event } from 'nostr-tools';
-import { Show, createSignal, onSettled } from 'solid-js';
+import type { Event } from 'nostr-tools/pure';
+import { Loading, Show, createSignal, lazy, onSettled } from 'solid-js';
 import { BottomNav } from './components/BottomNav';
 import { Feather } from './components/Icons';
 import { ToastContainer } from './components/ToastContainer';
-import { LoginView } from './features/auth/LoginView';
-import { ComposerModal } from './features/composer/ComposerModal';
-import { EventDetailView } from './features/event/EventDetailView';
-import { NotificationsView } from './features/notifications/NotificationsView';
-import { ProfileView } from './features/profile/ProfileView';
-import { SettingsView } from './features/settings/SettingsView';
-import { ShortcutsHelpModal } from './features/shortcuts/ShortcutsHelpModal';
 import { TimelineView } from './features/timeline/TimelineView';
+
+const LoginView = lazy(() =>
+  import('./features/auth/LoginView').then((m) => ({ default: m.LoginView })),
+);
+const ComposerModal = lazy(() =>
+  import('./features/composer/ComposerModal').then((m) => ({ default: m.ComposerModal })),
+);
+const EventDetailView = lazy(() =>
+  import('./features/event/EventDetailView').then((m) => ({ default: m.EventDetailView })),
+);
+const NotificationsView = lazy(() =>
+  import('./features/notifications/NotificationsView').then((m) => ({
+    default: m.NotificationsView,
+  })),
+);
+const ProfileView = lazy(() =>
+  import('./features/profile/ProfileView').then((m) => ({ default: m.ProfileView })),
+);
+const SettingsView = lazy(() =>
+  import('./features/settings/SettingsView').then((m) => ({ default: m.SettingsView })),
+);
+const ShortcutsHelpModal = lazy(() =>
+  import('./features/shortcuts/ShortcutsHelpModal').then((m) => ({
+    default: m.ShortcutsHelpModal,
+  })),
+);
 import { authLoading, initApp, signer, userPubkey } from './stores/nostr';
 import { initTheme } from './stores/theme';
 import {
@@ -136,9 +155,30 @@ export function App() {
           </div>
         }
       >
-        <Show when={userPubkey()} fallback={<LoginView />}>
+        <Show
+          when={userPubkey()}
+          fallback={
+            <Loading
+              fallback={
+                <div class="min-h-[100dvh] flex items-center justify-center text-sm text-zinc-500 dark:text-zinc-400">
+                  読み込み中...
+                </div>
+              }
+            >
+              <LoginView />
+            </Loading>
+          }
+        >
           <div class="min-h-[100dvh] bg-white text-zinc-900 dark:bg-black dark:text-zinc-100">
-            {props.children}
+            <Loading
+              fallback={
+                <div class="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">
+                  読み込み中...
+                </div>
+              }
+            >
+              {props.children}
+            </Loading>
 
             <Show when={signer()?.method === 'nip46'}>
               <button
@@ -152,12 +192,20 @@ export function App() {
             </Show>
 
             <BottomNav />
-            <ComposerModal
-              open={composerOpen()}
-              replyTo={replyTarget()}
-              onClose={() => setComposerOpen(false)}
-            />
-            <ShortcutsHelpModal />
+            <Show when={composerOpen()}>
+              <Loading fallback={null}>
+                <ComposerModal
+                  open={composerOpen()}
+                  replyTo={replyTarget()}
+                  onClose={() => setComposerOpen(false)}
+                />
+              </Loading>
+            </Show>
+            <Show when={shortcutsHelpOpen()}>
+              <Loading fallback={null}>
+                <ShortcutsHelpModal />
+              </Loading>
+            </Show>
           </div>
         </Show>
       </Show>
