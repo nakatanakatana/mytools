@@ -32,4 +32,4 @@ jobs:
             --account-type=user \
             --cut-off-days=7 \
             --dry-run="${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}" \
-            --packages="mytools,sarif-to-codequality,nip05,wsl-keyring,nostr-relay,nostr-bridge,ff,litestream-controller,sandbox-control,credential-broker,pi-sandbox"
+            --packages="mytools,sarif-to-codequality,nip05,wsl-keyring,nostr-relay,nostr-bridge,ff,litestream-controller,sandbox-control,credential-broker,pi-sandbox,nostr-client"

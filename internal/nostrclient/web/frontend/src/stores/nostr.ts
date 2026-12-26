@@ -1,0 +1,337 @@
+import type { Event } from 'nostr-tools';
+import { loadRuntimeConfig } from '../nostr/config';
+import { db, getAppState, getRecentEvents, pruneOldEvents, setAppState } from '../nostr/db';
+import type { UploadConfig } from '../nostr/media/uploader';
+import { relayPool } from '../nostr/pool';
+import {
+  clearNip46Session,
+  connectWithBunkerInput,
+  ReadOnlySigner,
+  restoreNip46Session,
+} from '../nostr/signer/nip46';
+import type { NostrSigner } from '../nostr/signer/types';
+import { ingestProfileEvent, setEvents, setProfiles } from './events';
+import { applyMuteEvent, loadSavedMuteList, refreshMuteList, resetMuteList } from './mute';
+import {
+  FOLLOWING_KEY,
+  following,
+  handleAuthUrl,
+  ingestRelayListEvent,
+  LAST_READ_NOTIF_KEY,
+  READONLY_PUBKEY_KEY,
+  relayListMap,
+  runtimeConfig,
+  setAuthLoading,
+  setFollowing,
+  setRelayLists,
+  setRuntimeConfig,
+  setSigner,
+  setUploadConfigState,
+  setUserPubkey,
+  signer,
+  UPLOAD_CONFIG_KEY,
+  updateUploadConfig,
+  uploadConfig,
+  userPubkey,
+} from './session';
+import {
+  closeAllSubscriptions,
+  hydrateTimelineFromCache,
+  resetTimelines,
+  setLastReadNotifAt,
+  subscribeFollowingTimeline,
+  subscribeNotifications,
+} from './timeline';
+
+let initialCachedEvents: Event[] = [];
+
+export async function initApp(): Promise<void> {
+  const cfg = await loadRuntimeConfig();
+  setRuntimeConfig(cfg);
+
+  const savedUpload = await getAppState<UploadConfig>(UPLOAD_CONFIG_KEY);
+  if (savedUpload) {
+    setUploadConfigState(savedUpload);
+  } else {
+    setUploadConfigState({
+      provider: 'blossom',
+      blossomServer: cfg.blossomServers[0] ?? 'https://blossom.primal.net',
+      nip96Endpoint: cfg.defaultNip96Url,
+    });
+  }
+
+  const savedLastRead = await getAppState<number>(LAST_READ_NOTIF_KEY);
+  if (typeof savedLastRead === 'number') {
+    setLastReadNotifAt(savedLastRead);
+  }
+
+  const savedFollowing = await getAppState<string[]>(FOLLOWING_KEY);
+  if (Array.isArray(savedFollowing) && savedFollowing.length > 0) {
+    setFollowing(savedFollowing);
+  }
+
+  await loadSavedMuteList();
+
+  const [cachedProfiles, cachedRelays, cachedEvents] = await Promise.all([
+    db.profiles.toArray(),
+    db.relayLists.toArray(),
+    getRecentEvents(150),
+  ]);
+  initialCachedEvents = cachedEvents;
+
+  setProfiles((draft) => {
+    for (const p of cachedProfiles) draft[p.pubkey] = p.metadata;
+  });
+  setRelayLists((draft) => {
+    for (const r of cachedRelays) {
+      relayListMap.set(r.pubkey, r);
+      draft[r.pubkey] = r;
+    }
+  });
+  setEvents((draft) => {
+    for (const ev of cachedEvents) draft[ev.id] = ev;
+  });
+
+  relayPool.onReconnect(() => {
+    const currentSigner = signer();
+    if (currentSigner?.reconnect) void currentSigner.reconnect();
+    if (userPubkey()) void subscribeNotifications();
+  });
+
+  try {
+    const restored = await restoreNip46Session(handleAuthUrl);
+    if (restored) {
+      await activateSigner(restored);
+      return;
+    }
+    const roPubkey = await getAppState<string>(READONLY_PUBKEY_KEY);
+    if (roPubkey) {
+      await activateSigner(new ReadOnlySigner(roPubkey));
+      return;
+    }
+  } catch (err) {
+    console.warn('session restore failed', err);
+  } finally {
+    setAuthLoading(false);
+  }
+}
+
+export async function activateSigner(newSigner: NostrSigner): Promise<void> {
+  setAuthLoading(true);
+  try {
+    const pk = await newSigner.getPublicKey();
+    setSigner(newSigner);
+    setUserPubkey(pk);
+    relayPool.setAuthSigner(
+      newSigner.method === 'nip46' ? (evt) => newSigner.signEvent(evt) : null,
+    );
+
+    // Immediately render cached timeline instead of blocking the UI on relay queries.
+    if (initialCachedEvents.length > 0) {
+      hydrateTimelineFromCache(pk, following(), initialCachedEvents);
+      initialCachedEvents = [];
+    }
+
+    setAuthLoading(false);
+    void bootstrapUserAccount(pk);
+  } catch (err) {
+    setAuthLoading(false);
+    throw err;
+  }
+}
+
+export async function loginWithBunker(input: string): Promise<void> {
+  const adapter = await connectWithBunkerInput(input, handleAuthUrl);
+  await activateSigner(adapter);
+}
+
+export async function loginReadOnly(pubkeyHex: string): Promise<void> {
+  await setAppState(READONLY_PUBKEY_KEY, pubkeyHex);
+  await activateSigner(new ReadOnlySigner(pubkeyHex));
+}
+
+export async function logout(): Promise<void> {
+  closeAllSubscriptions();
+  relayPool.setAuthSigner(null);
+  const s = signer();
+  if (s?.close) await s.close();
+  await clearNip46Session();
+  await setAppState(READONLY_PUBKEY_KEY, null);
+  await setAppState(FOLLOWING_KEY, null);
+  setSigner(null);
+  setUserPubkey(null);
+  setFollowing([]);
+  resetMuteList();
+  resetTimelines();
+}
+
+async function bootstrapUserAccount(pubkey: string): Promise<void> {
+  const cfg = runtimeConfig();
+  const cachedOwn = relayListMap.get(pubkey);
+  const hadCachedFollowing = following().length > 0;
+
+  // Start subscriptions immediately if we already have cached following & relay data.
+  if (hadCachedFollowing) {
+    void subscribeFollowingTimeline();
+    void subscribeNotifications();
+  }
+
+  const bootstrapRelays = Array.from(
+    new Set([
+      ...(cachedOwn?.read ?? []),
+      ...(cachedOwn?.write ?? []),
+      ...cfg.bootstrapRelays,
+      ...cfg.defaultRelays,
+    ]),
+  );
+
+  const metaEvents = await relayPool.query(
+    bootstrapRelays,
+    { authors: [pubkey], kinds: [0, 3, 10000, 10002, 10063] },
+    3000,
+  );
+
+  const latestByKind = new Map<number, Event>();
+  for (const ev of metaEvents) {
+    const prev = latestByKind.get(ev.kind);
+    if (!prev || ev.created_at > prev.created_at) latestByKind.set(ev.kind, ev);
+  }
+
+  const profileEv = latestByKind.get(0);
+  if (profileEv) ingestProfileEvent(profileEv);
+
+  const prevRelayUpdatedAt = relayListMap.get(pubkey)?.updated_at ?? 0;
+  const relayEv = latestByKind.get(10002);
+  let relayListChanged = false;
+  if (relayEv) {
+    await ingestRelayListEvent(relayEv);
+    relayListChanged = relayEv.created_at > prevRelayUpdatedAt;
+  }
+
+  // Refresh mute list in background without blocking timeline startup.
+  const muteEv = latestByKind.get(10000);
+  void (async () => {
+    if (muteEv) await applyMuteEvent(muteEv);
+    await refreshMuteList(pubkey);
+  })();
+
+  const blossomEv = latestByKind.get(10063);
+  if (blossomEv) {
+    const servers = blossomEv.tags.filter((t) => t[0] === 'server' && t[1]).map((t) => t[1]);
+    if (servers.length > 0) {
+      await db.blossomLists.put({ pubkey, updated_at: blossomEv.created_at, servers });
+      const current = uploadConfig();
+      if (!current.blossomServer) {
+        await updateUploadConfig({ ...current, blossomServer: servers[0] });
+      }
+    }
+  }
+
+  const contactsEv = latestByKind.get(3);
+  const follows = contactsEv
+    ? Array.from(new Set(contactsEv.tags.filter((t) => t[0] === 'p' && t[1]).map((t) => t[1])))
+    : following();
+
+  const followingChanged =
+    follows.length !== following().length ||
+    follows.some((pk, idx) => pk !== following()[idx]);
+
+  if (follows.length > 0) {
+    setFollowing(follows);
+    if (followingChanged) {
+      await setAppState(FOLLOWING_KEY, follows);
+    }
+  }
+
+  if (!hadCachedFollowing || followingChanged || relayListChanged) {
+    await discoverRelayLists(follows);
+    await Promise.all([subscribeFollowingTimeline(), subscribeNotifications()]);
+  } else {
+    void discoverRelayLists(follows);
+  }
+  void pruneOldEvents();
+}
+
+async function discoverRelayLists(pubkeys: string[]): Promise<void> {
+  if (pubkeys.length === 0) return;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ttlSec = 24 * 3600;
+  const staleOrMissing = pubkeys.filter((pk) => {
+    const cached = relayListMap.get(pk);
+    return !cached || nowSec - cached.updated_at > ttlSec;
+  });
+  if (staleOrMissing.length === 0) return;
+
+  const cfg = runtimeConfig();
+  const chunkSize = 150;
+  for (let i = 0; i < staleOrMissing.length; i += chunkSize) {
+    const chunk = staleOrMissing.slice(i, i + chunkSize);
+    const evs = await relayPool.query(
+      cfg.bootstrapRelays,
+      { kinds: [10002], authors: chunk },
+      3500,
+    );
+    for (const ev of evs) await ingestRelayListEvent(ev);
+  }
+}
+
+export { getTargetEventId } from '../nostr/repost';
+export {
+  events,
+  fetchEventReplies,
+  fetchUserNotes,
+  missingEvents,
+  profiles,
+  reactions,
+  requestEvent,
+  requestProfile,
+  type ReactionSummary,
+} from './events';
+export {
+  addMuteHashtag,
+  addMuteWord,
+  isEventHiddenByMute,
+  isPubkeyMuted,
+  muteList,
+  refreshMuteList,
+  removeMuteHashtag,
+  removeMuteWord,
+  toggleMutePubkey,
+} from './mute';
+export {
+  activeOutboxRelays,
+  authLoading,
+  following,
+  getOwnReadRelays,
+  getOwnWriteRelays,
+  relayLists,
+  runtimeConfig,
+  signer,
+  updateUploadConfig,
+  uploadConfig,
+  userPubkey,
+} from './session';
+export {
+  flushPendingNewNotes,
+  followingTimelineIds,
+  getGroupedNotifications,
+  getUnreadNotificationCount,
+  globalTimelineIds,
+  hasMoreFollowing,
+  hasMoreGlobal,
+  lastReadNotifAt,
+  loadingOlder,
+  loadOlderTimeline,
+  markNotificationsRead,
+  notificationIds,
+  pendingNewIds,
+  publishNote,
+  publishOwnRelayList,
+  publishReaction,
+  publishRepost,
+  subscribeFollowingTimeline,
+  subscribeGlobalTimeline,
+  subscribeNotifications,
+  timelineLoading,
+  type NotificationGroup,
+} from './timeline';

@@ -31,6 +31,11 @@ go.work.sum
 dist/
 bin/
 .worktrees/
+node_modules/
+.vite/
+!internal/nostrclient/web/dist/
+internal/nostrclient/web/dist/*
+!internal/nostrclient/web/dist/.gitkeep
 
 # Superpowers local planning artifacts
 docs/superpowers/plans/

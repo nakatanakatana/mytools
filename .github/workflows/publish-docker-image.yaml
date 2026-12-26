@@ -113,6 +113,9 @@ jobs:
           - name: pi-sandbox
             context: .
             target: pi-sandbox
+          - name: nostr-client
+            context: .
+            target: nostr-client
     runs-on: ${{ matrix.platform.runner }}
     steps:
       - name: Prepare
@@ -178,6 +181,7 @@ jobs:
           - sandbox-control
           - credential-broker
           - pi-sandbox
+          - nostr-client
     runs-on: ubuntu-latest
     steps:
       - name: Download digests

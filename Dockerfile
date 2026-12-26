@@ -1,4 +1,11 @@
 ARG BUILDER=builder
+FROM docker.io/library/node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS nostr-client-frontend
+WORKDIR /app/frontend
+COPY internal/nostrclient/web/frontend/package.json internal/nostrclient/web/frontend/package-lock.json ./
+RUN npm ci
+COPY internal/nostrclient/web/frontend/ ./
+RUN npm run build
+
 FROM golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS builder
 
 WORKDIR /app/source
@@ -12,6 +19,8 @@ RUN mkdir /app/output
 RUN go mod download
 
 COPY ./ /app/source
+RUN rm -rf /app/source/internal/nostrclient/web/dist/assets
+COPY --from=nostr-client-frontend /app/dist /app/source/internal/nostrclient/web/dist
 
 ARG CGO_ENABLED=0
 
@@ -71,6 +80,12 @@ FROM base AS credential-broker
 COPY --from=builder-from /app/output/credential-broker /app/
 USER 1000:1000
 ENTRYPOINT ["/app/credential-broker"]
+
+# nostr-client image
+FROM base AS nostr-client
+COPY --from=builder-from /app/output/nostr-client /app/
+USER 1000:1000
+ENTRYPOINT ["/app/nostr-client"]
 
 # pi-sandbox image (Node.js + pi-coding-agent + pty-supervisor + bundled xterm.js)
 FROM docker.io/library/node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS pi-sandbox
