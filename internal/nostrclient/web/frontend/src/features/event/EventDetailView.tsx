@@ -1,8 +1,8 @@
-import { A, useNavigate, useParams } from '@solidjs/router';
-import { ArrowLeft, Copy, Heart, MessageCircle, RefreshCw, Repeat2 } from 'lucide-solid';
+import { useNavigate, useParams } from '@solidjs/router';
 import { nip19, type Event } from 'nostr-tools';
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
+import { ArrowLeft, Copy, Heart, MessageCircle, RefreshCw, Repeat2 } from '../../components/Icons';
 import { formatFullDateTime } from '../../nostr/content';
 import { getTargetEventId, getTargetRelayHint } from '../../nostr/repost';
 import {
@@ -77,30 +77,54 @@ export function EventDetailView(props: EventDetailViewProps) {
   const visibleReplies = createMemo(() => replies().filter((r) => !isEventHiddenByMute(r)));
   const [loadingReplies, setLoadingReplies] = createSignal(false);
 
-  createEffect(() => {
-    const d = decoded();
-    if (!d) return;
-    if (!events[d.id] && !missingEvents[d.id]) {
-      requestEvent(d.id, d.relays);
-    }
-  });
+  createEffect(
+    () => {
+      const d = decoded();
+      return d
+        ? {
+            id: d.id,
+            relays: d.relays,
+            hasEvent: Boolean(events[d.id]),
+            isMissing: Boolean(missingEvents[d.id]),
+          }
+        : null;
+    },
+    (state) => {
+      if (!state) return;
+      if (!state.hasEvent && !state.isMissing) {
+        requestEvent(state.id, state.relays);
+      }
+    },
+  );
 
-  createEffect(() => {
-    const ev = event();
-    const d = decoded();
-    if (!ev || !d) return;
-    requestProfile(ev.pubkey);
+  createEffect(
+    () => {
+      const ev = event();
+      const d = decoded();
+      const pid = parentId();
+      return ev && d
+        ? {
+            ev,
+            relays: d.relays,
+            pid,
+            hasParent: pid ? Boolean(events[pid]) : true,
+          }
+        : null;
+    },
+    (state) => {
+      if (!state) return;
+      requestProfile(state.ev.pubkey);
 
-    const pid = parentId();
-    if (pid && !events[pid]) {
-      requestEvent(pid, getTargetRelayHint(ev, pid));
-    }
+      if (state.pid && !state.hasParent) {
+        requestEvent(state.pid, getTargetRelayHint(state.ev, state.pid));
+      }
 
-    setLoadingReplies(true);
-    void fetchEventReplies(ev.id, ev.pubkey, d.relays)
-      .then(setReplies)
-      .finally(() => setLoadingReplies(false));
-  });
+      setLoadingReplies(true);
+      void fetchEventReplies(state.ev.id, state.ev.pubkey, state.relays)
+        .then(setReplies)
+        .finally(() => setLoadingReplies(false));
+    },
+  );
 
   const authorProfile = () => {
     const ev = event();
@@ -207,15 +231,15 @@ export function EventDetailView(props: EventDetailViewProps) {
 
                 <article class="px-4 py-4 border-b border-zinc-200 dark:border-zinc-800">
                   <div class="flex items-center gap-3 mb-3">
-                    <A href={authorHref()} class="shrink-0">
+                    <a href={authorHref()} class="shrink-0">
                       <Avatar pubkey={ev().pubkey} profile={authorProfile()} />
-                    </A>
+                    </a>
                     <div class="min-w-0 flex-1">
-                      <A href={authorHref()} class="block font-bold text-sm text-zinc-900 dark:text-zinc-100 hover:underline truncate">
+                      <a href={authorHref()} class="block font-bold text-sm text-zinc-900 dark:text-zinc-100 hover:underline truncate">
                         {authorProfile()?.display_name ||
                           authorProfile()?.name ||
                           `${ev().pubkey.slice(0, 12)}...`}
-                      </A>
+                      </a>
                       <span class="block text-xs text-zinc-500 truncate">
                         {authorProfile()?.nip05 ||
                           (authorProfile()?.name ? `@${authorProfile()!.name}` : ev().pubkey.slice(0, 12))}

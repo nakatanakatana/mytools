@@ -1,5 +1,5 @@
 import type { Event } from 'nostr-tools';
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { RichText } from '../../components/RichText';
 import {
   extractExternalUrls,
@@ -23,18 +23,21 @@ interface NoteContentProps {
 export function NoteContent(props: NoteContentProps) {
   const [lightboxUrl, setLightboxUrl] = createSignal<string | null>(null);
 
-  createEffect(() => {
-    if (!lightboxUrl()) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        setLightboxUrl(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    onCleanup(() => window.removeEventListener('keydown', onKeyDown, true));
-  });
+  createEffect(
+    () => Boolean(lightboxUrl()),
+    (open) => {
+      if (!open) return;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setLightboxUrl(null);
+        }
+      };
+      window.addEventListener('keydown', onKeyDown, true);
+      return () => window.removeEventListener('keydown', onKeyDown, true);
+    },
+  );
 
   const isLarge = () => props.size === 'large';
 

@@ -1,5 +1,4 @@
 import type { Event } from 'nostr-tools';
-import { batch } from 'solid-js';
 import { loadRuntimeConfig } from '../nostr/config';
 import { db, getAppState, pruneOldEvents, setAppState } from '../nostr/db';
 import type { UploadConfig } from '../nostr/media/uploader';
@@ -80,13 +79,17 @@ export async function initApp(): Promise<void> {
   ]);
   initialCachedEvents = cachedEvents;
 
-  batch(() => {
-    for (const p of cachedProfiles) setProfiles(p.pubkey, p.metadata);
+  setProfiles((draft) => {
+    for (const p of cachedProfiles) draft[p.pubkey] = p.metadata;
+  });
+  setRelayLists((draft) => {
     for (const r of cachedRelays) {
       relayListMap.set(r.pubkey, r);
-      setRelayLists(r.pubkey, r);
+      draft[r.pubkey] = r;
     }
-    for (const ev of cachedEvents) setEvents(ev.id, ev);
+  });
+  setEvents((draft) => {
+    for (const ev of cachedEvents) draft[ev.id] = ev;
   });
 
   relayPool.onReconnect(() => {
@@ -155,13 +158,11 @@ export async function logout(): Promise<void> {
   await clearNip46Session();
   await setAppState(READONLY_PUBKEY_KEY, null);
   await setAppState(FOLLOWING_KEY, null);
-  batch(() => {
-    setSigner(null);
-    setUserPubkey(null);
-    setFollowing([]);
-    resetMuteList();
-    resetTimelines();
-  });
+  setSigner(null);
+  setUserPubkey(null);
+  setFollowing([]);
+  resetMuteList();
+  resetTimelines();
 }
 
 async function bootstrapUserAccount(pubkey: string): Promise<void> {

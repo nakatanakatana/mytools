@@ -1,7 +1,7 @@
-import { A, useLocation } from '@solidjs/router';
-import { Bell, Home, Settings, User } from 'lucide-solid';
+import { useLocation } from '@solidjs/router';
 import { Show } from 'solid-js';
 import { getUnreadNotificationCount } from '../stores/nostr';
+import { Bell, Home, Settings, User } from './Icons';
 
 export function BottomNav() {
   const location = useLocation();
@@ -12,7 +12,7 @@ export function BottomNav() {
   return (
     <nav class="fixed bottom-0 inset-x-0 z-30 bg-white/90 dark:bg-black/90 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800/80 safe-bottom">
       <div class="max-w-xl mx-auto grid grid-cols-4 h-14">
-        <A
+        <a
           href="/"
           class={`flex flex-col items-center justify-center gap-0.5 text-xs ${
             isActive('/') ? 'text-violet-600 dark:text-violet-400' : 'text-zinc-500 dark:text-zinc-400'
@@ -20,9 +20,9 @@ export function BottomNav() {
         >
           <Home size={22} />
           <span>ホーム</span>
-        </A>
+        </a>
 
-        <A
+        <a
           href="/notifications"
           class={`relative flex flex-col items-center justify-center gap-0.5 text-xs ${
             isActive('/notifications') ? 'text-violet-600 dark:text-violet-400' : 'text-zinc-500 dark:text-zinc-400'
@@ -37,9 +37,9 @@ export function BottomNav() {
             </Show>
           </div>
           <span>通知</span>
-        </A>
+        </a>
 
-        <A
+        <a
           href="/profile"
           class={`flex flex-col items-center justify-center gap-0.5 text-xs ${
             isActive('/profile') ? 'text-violet-600 dark:text-violet-400' : 'text-zinc-500 dark:text-zinc-400'
@@ -47,9 +47,9 @@ export function BottomNav() {
         >
           <User size={22} />
           <span>プロフィール</span>
-        </A>
+        </a>
 
-        <A
+        <a
           href="/settings"
           class={`flex flex-col items-center justify-center gap-0.5 text-xs ${
             isActive('/settings') ? 'text-violet-600 dark:text-violet-400' : 'text-zinc-500 dark:text-zinc-400'
@@ -57,7 +57,7 @@ export function BottomNav() {
         >
           <Settings size={22} />
           <span>設定</span>
-        </A>
+        </a>
       </div>
     </nav>
   );

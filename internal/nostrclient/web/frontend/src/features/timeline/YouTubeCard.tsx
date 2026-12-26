@@ -1,5 +1,5 @@
-import { ExternalLink, Play } from 'lucide-solid';
 import { Show, createSignal } from 'solid-js';
+import { ExternalLink, Play } from '../../components/Icons';
 import type { YouTubeVideoRef } from '../../nostr/content';
 
 interface YouTubeCardProps {

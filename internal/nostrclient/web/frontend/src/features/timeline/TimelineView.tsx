@@ -1,8 +1,8 @@
 import { useNavigate } from '@solidjs/router';
-import { createWindowVirtualizer } from '@tanstack/solid-virtual';
-import { ArrowUp, Globe, Loader2, RefreshCw } from 'lucide-solid';
 import { nip19, type Event } from 'nostr-tools';
-import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
+import { createWindowVirtualizer } from '../../components/createWindowVirtualizer';
+import { ArrowUp, Globe, Loader2, RefreshCw } from '../../components/Icons';
 import { resolveRepostEvent } from '../../nostr/repost';
 import {
   activeOutboxRelays,
@@ -39,17 +39,22 @@ export function TimelineView(props: TimelineViewProps) {
   const [focusedIndex, setFocusedIndex] = createSignal<number>(-1);
   let listRef: HTMLDivElement | undefined;
 
-  createEffect(() => {
-    if (feedTab() === 'global' && globalTimelineIds().length === 0) {
-      subscribeGlobalTimeline();
-    }
-  });
+  createEffect(
+    () => ({ tab: feedTab(), globalLen: globalTimelineIds().length }),
+    ({ tab, globalLen }) => {
+      if (tab === 'global' && globalLen === 0) {
+        subscribeGlobalTimeline();
+      }
+    },
+  );
 
-  createEffect(() => {
-    // Reset focus when switching between Following and Global
-    feedTab();
-    setFocusedIndex(-1);
-  });
+  createEffect(
+    () => feedTab(),
+    () => {
+      // Reset focus when switching between Following and Global
+      setFocusedIndex(-1);
+    },
+  );
 
   const ids = () => {
     const raw = feedTab() === 'following' ? followingTimelineIds() : globalTimelineIds();
@@ -61,14 +66,10 @@ export function TimelineView(props: TimelineViewProps) {
   const hasMore = () => (feedTab() === 'following' ? hasMoreFollowing() : hasMoreGlobal());
 
   const virtualizer = createWindowVirtualizer({
-    get count() {
-      return ids().length;
-    },
+    count: () => ids().length,
     estimateSize: () => 160,
     overscan: 6,
-    get scrollMargin() {
-      return listRef?.offsetTop ?? 0;
-    },
+    scrollMargin: () => listRef?.offsetTop ?? 0,
   });
 
   function handleRefresh() {
@@ -85,7 +86,7 @@ export function TimelineView(props: TimelineViewProps) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  onMount(() => {
+  onSettled(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
@@ -155,7 +156,7 @@ export function TimelineView(props: TimelineViewProps) {
     };
 
     window.addEventListener('keydown', onKeyDown);
-    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
+    return () => window.removeEventListener('keydown', onKeyDown);
   });
 
   return (
@@ -241,7 +242,7 @@ export function TimelineView(props: TimelineViewProps) {
                       top: 0,
                       left: 0,
                       width: '100%',
-                      transform: `translateY(${vItem.start - virtualizer.options.scrollMargin}px)`,
+                      transform: `translateY(${vItem.start - virtualizer.getScrollMargin()}px)`,
                     }}
                   >
                     <Show when={ev()}>

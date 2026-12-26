@@ -1,8 +1,7 @@
-import { A } from '@solidjs/router';
-import { Heart, MessageCircle, Repeat2 } from 'lucide-solid';
 import { nip19, type Event } from 'nostr-tools';
 import { Show, createMemo } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
+import { Heart, MessageCircle, Repeat2 } from '../../components/Icons';
 import { formatRelativeTime } from '../../nostr/content';
 import {
   getTargetEventId,
@@ -110,12 +109,12 @@ export function NoteCard(props: NoteCardProps) {
       <Show when={isRepost()}>
         <div class="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 mb-1.5 ml-8">
           <Repeat2 size={13} class="text-emerald-600 dark:text-emerald-400" />
-          <A href={reposterHref()} class="hover:underline">
+          <a href={reposterHref()} class="hover:underline">
             {reposterProfile()?.display_name ||
               reposterProfile()?.name ||
               props.event.pubkey.slice(0, 8)}{' '}
             がリポスト
-          </A>
+          </a>
         </div>
       </Show>
 
@@ -128,23 +127,23 @@ export function NoteCard(props: NoteCardProps) {
         }
       >
         <div class="flex gap-3">
-          <A href={authorHref()} class="shrink-0">
+          <a href={authorHref()} class="shrink-0">
             <Avatar pubkey={displayEvent().pubkey} profile={authorProfile()} />
-          </A>
+          </a>
           <div class="flex-1 min-w-0">
             <div class="flex items-baseline gap-1.5 text-sm">
-              <A href={authorHref()} class="font-semibold text-zinc-900 dark:text-zinc-100 truncate hover:underline">
+              <a href={authorHref()} class="font-semibold text-zinc-900 dark:text-zinc-100 truncate hover:underline">
                 {authorName()}
-              </A>
+              </a>
               <span class="text-zinc-500 text-xs truncate">{authorHandle()}</span>
               <span class="text-zinc-400 dark:text-zinc-600 text-xs">·</span>
-              <A
+              <a
                 href={noteHref()}
                 class="text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 hover:underline text-xs shrink-0"
                 title="投稿を開く"
               >
                 {formatRelativeTime(displayEvent().created_at)}
-              </A>
+              </a>
             </div>
 
             <NoteContent event={displayEvent()} />

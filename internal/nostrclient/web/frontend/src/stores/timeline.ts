@@ -1,6 +1,6 @@
 import type { Event, EventTemplate } from 'nostr-tools';
 import type { SubCloser } from 'nostr-tools/pool';
-import { batch, createSignal } from 'solid-js';
+import { createSignal } from 'solid-js';
 import { db, setAppState } from '../nostr/db';
 import { buildImetaTag, type ProcessedImage } from '../nostr/media/processor';
 import { uploadImage } from '../nostr/media/uploader';
@@ -90,19 +90,19 @@ export function hydrateTimelineFromCache(
   if (cachedEvents.length === 0) return;
   const authorSet = new Set([myPubkey, ...followList]);
   const ids: string[] = [];
-  const seen = new Set<string>();
+  const createdAtById = new Map<string, number>();
   for (const ev of cachedEvents) {
     if (
-      !seen.has(ev.id) &&
+      !createdAtById.has(ev.id) &&
       authorSet.has(ev.pubkey) &&
       (ev.kind === 1 || isRepostEvent(ev))
     ) {
-      seen.add(ev.id);
+      createdAtById.set(ev.id, ev.created_at);
       ids.push(ev.id);
     }
   }
   if (ids.length > 0) {
-    ids.sort((a, b) => (events[b]?.created_at ?? 0) - (events[a]?.created_at ?? 0));
+    ids.sort((a, b) => (createdAtById.get(b) ?? 0) - (createdAtById.get(a) ?? 0));
     setFollowingTimelineIds(ids);
   }
 }
@@ -114,7 +114,9 @@ function hydrateRepostTarget(ev: Event, toPersist: Event[]): void {
   const embedded = extractEmbeddedRepost(ev);
   if (embedded) {
     if (!events[embedded.id]) {
-      setEvents(embedded.id, embedded);
+      setEvents((draft) => {
+        draft[embedded.id] = embedded;
+      });
       toPersist.push(embedded);
     }
     requestProfile(embedded.pubkey);
@@ -139,96 +141,104 @@ function flushIncomingBuffer(): void {
   const newGlobal: Event[] = [];
   const newNotifs: Event[] = [];
   const toPersist: Event[] = [];
+  const incomingCreatedAt = new Map<string, number>();
+  const getCreatedAt = (id: string) => incomingCreatedAt.get(id) ?? events[id]?.created_at ?? 0;
 
-  batch(() => {
-    for (const { event, target } of items) {
-      const existed = Boolean(events[event.id]);
-      if (!existed) {
-        setEvents(event.id, event);
-        toPersist.push(event);
-      }
-      requestProfile(event.pubkey);
+  for (const { event, target } of items) {
+    incomingCreatedAt.set(event.id, event.created_at);
+    const existed = Boolean(events[event.id]);
+    if (!existed) {
+      toPersist.push(event);
+    }
+    requestProfile(event.pubkey);
 
-      if (event.kind === 7 || isRepostEvent(event)) {
-        const targetId = getTargetEventId(event);
-        if (targetId && !existed) {
-          updateReactionCount(targetId, event.kind === 7 ? 7 : 6, event.pubkey === myPk, event.id);
-        }
-        hydrateRepostTarget(event, toPersist);
+    if (event.kind === 7 || isRepostEvent(event)) {
+      const targetId = getTargetEventId(event);
+      if (targetId && !existed) {
+        updateReactionCount(targetId, event.kind === 7 ? 7 : 6, event.pubkey === myPk, event.id);
       }
-
-      if (target === 'following' && (event.kind === 1 || isRepostEvent(event))) {
-        newFollowing.push(event);
-      } else if (target === 'global' && (event.kind === 1 || isRepostEvent(event))) {
-        newGlobal.push(event);
-      } else if (target === 'notification' && event.pubkey !== myPk) {
-        newNotifs.push(event);
-      }
+      hydrateRepostTarget(event, toPersist);
     }
 
-    if (newFollowing.length > 0) {
-      const existing = new Set(followingTimelineIds());
-      const freshById = new Map<string, Event>();
-      for (const e of newFollowing) {
-        if (!existing.has(e.id) && !freshById.has(e.id)) freshById.set(e.id, e);
+    if (target === 'following' && (event.kind === 1 || isRepostEvent(event))) {
+      newFollowing.push(event);
+    } else if (target === 'global' && (event.kind === 1 || isRepostEvent(event))) {
+      newGlobal.push(event);
+    } else if (target === 'notification' && event.pubkey !== myPk) {
+      newNotifs.push(event);
+    }
+  }
+
+  if (toPersist.length > 0) {
+    setEvents((draft) => {
+      for (const ev of toPersist) {
+        if (!draft[ev.id]) draft[ev.id] = ev;
       }
-      const fresh = Array.from(freshById.values());
-      if (fresh.length > 0) {
-        if (!timelineInitialLoaded) {
-          const merged = Array.from(new Set([...followingTimelineIds(), ...fresh.map((e) => e.id)]));
-          merged.sort((a, b) => (events[b]?.created_at ?? 0) - (events[a]?.created_at ?? 0));
-          setFollowingTimelineIds(merged);
-        } else {
-          const pendingSet = new Set(pendingNewIds());
-          const topTs = events[followingTimelineIds()[0]]?.created_at ?? 0;
-          const newer: string[] = [];
-          const older: string[] = [];
-          for (const e of fresh) {
-            if (e.created_at > topTs && e.pubkey !== myPk) {
-              if (!pendingSet.has(e.id)) {
-                pendingSet.add(e.id);
-                newer.push(e.id);
-              }
-            } else {
-              older.push(e.id);
+    });
+  }
+
+  if (newFollowing.length > 0) {
+    const existing = new Set(followingTimelineIds());
+    const freshById = new Map<string, Event>();
+    for (const e of newFollowing) {
+      if (!existing.has(e.id) && !freshById.has(e.id)) freshById.set(e.id, e);
+    }
+    const fresh = Array.from(freshById.values());
+    if (fresh.length > 0) {
+      if (!timelineInitialLoaded) {
+        const merged = Array.from(new Set([...followingTimelineIds(), ...fresh.map((e) => e.id)]));
+        merged.sort((a, b) => getCreatedAt(b) - getCreatedAt(a));
+        setFollowingTimelineIds(merged);
+      } else {
+        const pendingSet = new Set(pendingNewIds());
+        const topTs = getCreatedAt(followingTimelineIds()[0]);
+        const newer: string[] = [];
+        const older: string[] = [];
+        for (const e of fresh) {
+          if (e.created_at > topTs && e.pubkey !== myPk) {
+            if (!pendingSet.has(e.id)) {
+              pendingSet.add(e.id);
+              newer.push(e.id);
             }
+          } else {
+            older.push(e.id);
           }
-          if (newer.length > 0) {
-            setPendingNewIds((prev) => Array.from(new Set([...newer, ...prev])));
-          }
-          if (older.length > 0) {
-            const merged = Array.from(new Set([...followingTimelineIds(), ...older]));
-            merged.sort((a, b) => (events[b]?.created_at ?? 0) - (events[a]?.created_at ?? 0));
-            setFollowingTimelineIds(merged);
-          }
+        }
+        if (newer.length > 0) {
+          setPendingNewIds((prev) => Array.from(new Set([...newer, ...prev])));
+        }
+        if (older.length > 0) {
+          const merged = Array.from(new Set([...followingTimelineIds(), ...older]));
+          merged.sort((a, b) => getCreatedAt(b) - getCreatedAt(a));
+          setFollowingTimelineIds(merged);
         }
       }
     }
+  }
 
-    if (newGlobal.length > 0) {
-      const existing = new Set(globalTimelineIds());
-      const fresh = Array.from(
-        new Set(newGlobal.filter((e) => !existing.has(e.id)).map((e) => e.id)),
-      );
-      if (fresh.length > 0) {
-        const merged = Array.from(new Set([...globalTimelineIds(), ...fresh]));
-        merged.sort((a, b) => (events[b]?.created_at ?? 0) - (events[a]?.created_at ?? 0));
-        setGlobalTimelineIds(merged.slice(0, 300));
-      }
+  if (newGlobal.length > 0) {
+    const existing = new Set(globalTimelineIds());
+    const fresh = Array.from(
+      new Set(newGlobal.filter((e) => !existing.has(e.id)).map((e) => e.id)),
+    );
+    if (fresh.length > 0) {
+      const merged = Array.from(new Set([...globalTimelineIds(), ...fresh]));
+      merged.sort((a, b) => getCreatedAt(b) - getCreatedAt(a));
+      setGlobalTimelineIds(merged.slice(0, 300));
     }
+  }
 
-    if (newNotifs.length > 0) {
-      const existing = new Set(notificationIds());
-      const fresh = Array.from(
-        new Set(newNotifs.filter((e) => !existing.has(e.id)).map((e) => e.id)),
-      );
-      if (fresh.length > 0) {
-        const merged = Array.from(new Set([...notificationIds(), ...fresh]));
-        merged.sort((a, b) => (events[b]?.created_at ?? 0) - (events[a]?.created_at ?? 0));
-        setNotificationIds(merged.slice(0, 300));
-      }
+  if (newNotifs.length > 0) {
+    const existing = new Set(notificationIds());
+    const fresh = Array.from(
+      new Set(newNotifs.filter((e) => !existing.has(e.id)).map((e) => e.id)),
+    );
+    if (fresh.length > 0) {
+      const merged = Array.from(new Set([...notificationIds(), ...fresh]));
+      merged.sort((a, b) => getCreatedAt(b) - getCreatedAt(a));
+      setNotificationIds(merged.slice(0, 300));
     }
-  });
+  }
 
   if (toPersist.length > 0) {
     void db.events.bulkPut(toPersist);
@@ -238,12 +248,10 @@ function flushIncomingBuffer(): void {
 export function flushPendingNewNotes(): void {
   const pending = pendingNewIds();
   if (pending.length === 0) return;
-  batch(() => {
-    const merged = Array.from(new Set([...pending, ...followingTimelineIds()]));
-    merged.sort((a, b) => (events[b]?.created_at ?? 0) - (events[a]?.created_at ?? 0));
-    setFollowingTimelineIds(merged);
-    setPendingNewIds([]);
-  });
+  const merged = Array.from(new Set([...pending, ...followingTimelineIds()]));
+  merged.sort((a, b) => (events[b]?.created_at ?? 0) - (events[a]?.created_at ?? 0));
+  setFollowingTimelineIds(merged);
+  setPendingNewIds([]);
 }
 
 function buildFollowingRelayPlan(authors: string[]): Map<string, string[]> {
@@ -360,32 +368,40 @@ export async function loadOlderTimeline(feed: 'following' | 'global'): Promise<n
     const existingSet = new Set(currentIds);
     const freshById = new Map<string, Event>();
     const toPersist: Event[] = [];
+    const fetchedCreatedAt = new Map<string, number>();
+    const getCreatedAt = (id: string) => fetchedCreatedAt.get(id) ?? events[id]?.created_at ?? 0;
 
-    batch(() => {
-      for (const ev of fetched) {
-        if (!events[ev.id]) {
-          setEvents(ev.id, ev);
-          toPersist.push(ev);
-        }
-        requestProfile(ev.pubkey);
-        hydrateRepostTarget(ev, toPersist);
-        if (!existingSet.has(ev.id) && !freshById.has(ev.id)) {
-          freshById.set(ev.id, ev);
-        }
+    for (const ev of fetched) {
+      fetchedCreatedAt.set(ev.id, ev.created_at);
+      if (!events[ev.id]) {
+        toPersist.push(ev);
       }
+      requestProfile(ev.pubkey);
+      hydrateRepostTarget(ev, toPersist);
+      if (!existingSet.has(ev.id) && !freshById.has(ev.id)) {
+        freshById.set(ev.id, ev);
+      }
+    }
 
-      const addedIds = Array.from(freshById.keys());
-      if (addedIds.length > 0) {
-        const merged = Array.from(new Set([...currentIds, ...addedIds]));
-        merged.sort((a, b) => (events[b]?.created_at ?? 0) - (events[a]?.created_at ?? 0));
-        if (feed === 'following') setFollowingTimelineIds(merged);
-        else setGlobalTimelineIds(merged);
-      } else if (feed === 'following') {
-        setHasMoreFollowing(false);
-      } else {
-        setHasMoreGlobal(false);
-      }
-    });
+    if (toPersist.length > 0) {
+      setEvents((draft) => {
+        for (const ev of toPersist) {
+          if (!draft[ev.id]) draft[ev.id] = ev;
+        }
+      });
+    }
+
+    const addedIds = Array.from(freshById.keys());
+    if (addedIds.length > 0) {
+      const merged = Array.from(new Set([...currentIds, ...addedIds]));
+      merged.sort((a, b) => getCreatedAt(b) - getCreatedAt(a));
+      if (feed === 'following') setFollowingTimelineIds(merged);
+      else setGlobalTimelineIds(merged);
+    } else if (feed === 'following') {
+      setHasMoreFollowing(false);
+    } else {
+      setHasMoreGlobal(false);
+    }
 
     if (toPersist.length > 0) {
       void db.events.bulkPut(toPersist);
@@ -514,10 +530,10 @@ export async function publishNote(
 
   const signed = await currentSigner.signEvent(template);
 
-  batch(() => {
-    setEvents(signed.id, signed);
-    setFollowingTimelineIds((prev) => [signed.id, ...prev.filter((id) => id !== signed.id)]);
+  setEvents((draft) => {
+    draft[signed.id] = signed;
   });
+  setFollowingTimelineIds((prev) => [signed.id, ...prev.filter((id) => id !== signed.id)]);
   void db.events.put(signed);
 
   opts?.onProgress?.('リレーへ送信中...');
@@ -578,11 +594,13 @@ export async function publishReaction(target: Event, content = '+'): Promise<voi
   };
 
   if (prev.likedByMe) {
-    setReactions(target.id, {
-      ...prev,
-      likes: Math.max(0, prev.likes - 1),
-      likedByMe: false,
-      myLikeEventId: undefined,
+    setReactions((draft) => {
+      draft[target.id] = {
+        ...prev,
+        likes: Math.max(0, prev.likes - 1),
+        likedByMe: false,
+        myLikeEventId: undefined,
+      };
     });
     try {
       let idsToDelete = prev.myLikeEventId ? [prev.myLikeEventId] : [];
@@ -597,13 +615,17 @@ export async function publishReaction(target: Event, content = '+'): Promise<voi
       await publishDeletion(idsToDelete, 7, target.pubkey);
       showToast('いいねを取り消しました', 'info');
     } catch (err) {
-      setReactions(target.id, prev);
+      setReactions((draft) => {
+        draft[target.id] = prev;
+      });
       showToast(err instanceof Error ? err.message : 'いいねの取り消しに失敗しました', 'error');
     }
     return;
   }
 
-  setReactions(target.id, { ...prev, likes: prev.likes + 1, likedByMe: true });
+  setReactions((draft) => {
+    draft[target.id] = { ...prev, likes: prev.likes + 1, likedByMe: true };
+  });
   try {
     const signed = await currentSigner.signEvent({
       kind: 7,
@@ -614,7 +636,11 @@ export async function publishReaction(target: Event, content = '+'): Promise<voi
       ],
       content,
     });
-    setReactions(target.id, 'myLikeEventId', signed.id);
+    setReactions((draft) => {
+      if (draft[target.id]) {
+        draft[target.id].myLikeEventId = signed.id;
+      }
+    });
     const targets = buildOutboxWriteRelays(
       getOwnWriteRelays(),
       [target.pubkey],
@@ -623,7 +649,9 @@ export async function publishReaction(target: Event, content = '+'): Promise<voi
     );
     await relayPool.publish(targets, signed);
   } catch (err) {
-    setReactions(target.id, prev);
+    setReactions((draft) => {
+      draft[target.id] = prev;
+    });
     showToast(err instanceof Error ? err.message : 'いいねに失敗しました', 'error');
   }
 }
@@ -644,11 +672,13 @@ export async function publishRepost(target: Event): Promise<void> {
   };
 
   if (prev.repostedByMe) {
-    setReactions(target.id, {
-      ...prev,
-      reposts: Math.max(0, prev.reposts - 1),
-      repostedByMe: false,
-      myRepostEventId: undefined,
+    setReactions((draft) => {
+      draft[target.id] = {
+        ...prev,
+        reposts: Math.max(0, prev.reposts - 1),
+        repostedByMe: false,
+        myRepostEventId: undefined,
+      };
     });
     try {
       let idsToDelete = prev.myRepostEventId ? [prev.myRepostEventId] : [];
@@ -663,20 +693,22 @@ export async function publishRepost(target: Event): Promise<void> {
       await publishDeletion(idsToDelete, 6, target.pubkey);
       if (idsToDelete.length > 0) {
         const delSet = new Set(idsToDelete);
-        batch(() => {
-          setFollowingTimelineIds((list) => list.filter((id) => !delSet.has(id)));
-          setGlobalTimelineIds((list) => list.filter((id) => !delSet.has(id)));
-        });
+        setFollowingTimelineIds((list) => list.filter((id) => !delSet.has(id)));
+        setGlobalTimelineIds((list) => list.filter((id) => !delSet.has(id)));
       }
       showToast('リポストを取り消しました', 'info');
     } catch (err) {
-      setReactions(target.id, prev);
+      setReactions((draft) => {
+        draft[target.id] = prev;
+      });
       showToast(err instanceof Error ? err.message : 'リポストの取り消しに失敗しました', 'error');
     }
     return;
   }
 
-  setReactions(target.id, { ...prev, reposts: prev.reposts + 1, repostedByMe: true });
+  setReactions((draft) => {
+    draft[target.id] = { ...prev, reposts: prev.reposts + 1, repostedByMe: true };
+  });
   try {
     const signed = await currentSigner.signEvent({
       kind: 6,
@@ -687,7 +719,11 @@ export async function publishRepost(target: Event): Promise<void> {
       ],
       content: JSON.stringify(target),
     });
-    setReactions(target.id, 'myRepostEventId', signed.id);
+    setReactions((draft) => {
+      if (draft[target.id]) {
+        draft[target.id].myRepostEventId = signed.id;
+      }
+    });
     const targets = buildOutboxWriteRelays(
       getOwnWriteRelays(),
       [target.pubkey],
@@ -697,7 +733,9 @@ export async function publishRepost(target: Event): Promise<void> {
     await relayPool.publish(targets, signed);
     showToast('リポストしました', 'success');
   } catch (err) {
-    setReactions(target.id, prev);
+    setReactions((draft) => {
+      draft[target.id] = prev;
+    });
     showToast(err instanceof Error ? err.message : 'リポストに失敗しました', 'error');
   }
 }

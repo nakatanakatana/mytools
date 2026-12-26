@@ -1,5 +1,5 @@
-import { ExternalLink } from 'lucide-solid';
-import { Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { Show, createSignal, onSettled } from 'solid-js';
+import { ExternalLink } from '../../components/Icons';
 import { fetchOgp, getCachedOgp, type OgpMetadata } from '../../nostr/ogp';
 
 interface OgpCardProps {
@@ -7,12 +7,13 @@ interface OgpCardProps {
 }
 
 export function OgpCard(props: OgpCardProps) {
-  const initial = getCachedOgp(props.url);
-  const [meta, setMeta] = createSignal<OgpMetadata | null | undefined>(initial);
+  const [meta, setMeta] = createSignal<OgpMetadata | null | undefined>(() =>
+    getCachedOgp(props.url),
+  );
   const [imgFailed, setImgFailed] = createSignal(false);
   let containerRef: HTMLDivElement | undefined;
 
-  onMount(() => {
+  onSettled(() => {
     if (meta() !== undefined) return;
     if (typeof IntersectionObserver === 'undefined' || !containerRef) {
       void fetchOgp(props.url).then(setMeta);
@@ -29,7 +30,7 @@ export function OgpCard(props: OgpCardProps) {
       { rootMargin: '200px' },
     );
     observer.observe(containerRef);
-    onCleanup(() => observer.disconnect());
+    return () => observer.disconnect();
   });
 
   const hostname = () => {

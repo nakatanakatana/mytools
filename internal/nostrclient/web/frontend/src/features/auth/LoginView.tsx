@@ -1,7 +1,7 @@
-import { Copy, ExternalLink, KeyRound, QrCode, Smartphone } from 'lucide-solid';
 import { nip19 } from 'nostr-tools';
 import QRCode from 'qrcode';
-import { Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import { Show, createEffect, createSignal, onSettled } from 'solid-js';
+import { Copy, ExternalLink, KeyRound, QrCode, Smartphone } from '../../components/Icons';
 import { beginNostrConnectFlow, type NostrConnectFlow } from '../../nostr/signer/nip46';
 import {
   activateSigner,
@@ -25,15 +25,18 @@ export function LoginView() {
 
   let activeFlow: NostrConnectFlow | null = null;
 
-  onCleanup(() => {
+  onSettled(() => () => {
     activeFlow?.abort();
   });
 
-  createEffect(() => {
-    if (tab() === 'amber' && !connectUri()) {
-      startAmberFlow();
-    }
-  });
+  createEffect(
+    () => tab() === 'amber' && !connectUri(),
+    (shouldStart) => {
+      if (shouldStart) {
+        startAmberFlow();
+      }
+    },
+  );
 
   function startAmberFlow() {
     activeFlow?.abort();

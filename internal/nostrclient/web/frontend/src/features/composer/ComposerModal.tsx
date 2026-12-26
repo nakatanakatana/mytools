@@ -1,6 +1,6 @@
-import { ImagePlus, Loader2, X } from 'lucide-solid';
 import type { Event as NostrEvent } from 'nostr-tools';
-import { For, Show, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createSignal, onSettled } from 'solid-js';
+import { ImagePlus, Loader2, X } from '../../components/Icons';
 import { processImageForUpload, type ProcessedImage } from '../../nostr/media/processor';
 import { profiles, publishNote, uploadConfig } from '../../stores/nostr';
 import { showToast } from '../../stores/toast';
@@ -24,7 +24,7 @@ export function ComposerModal(props: ComposerModalProps) {
 
   let fileInputRef: HTMLInputElement | undefined;
 
-  onCleanup(() => {
+  onSettled(() => () => {
     for (const img of images()) URL.revokeObjectURL(img.previewUrl);
   });
 

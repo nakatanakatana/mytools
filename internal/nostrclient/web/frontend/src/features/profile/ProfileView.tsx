@@ -1,8 +1,8 @@
 import { useNavigate, useParams } from '@solidjs/router';
-import { ArrowLeft, Copy, Globe, Lock, RefreshCw, Volume2, VolumeX } from 'lucide-solid';
 import { nip19, type Event } from 'nostr-tools';
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
+import { ArrowLeft, Copy, Globe, Lock, RefreshCw, Volume2, VolumeX } from '../../components/Icons';
 import { RichText } from '../../components/RichText';
 import {
   extractExternalUrls,
@@ -99,13 +99,15 @@ export function ProfileView(props: ProfileViewProps) {
     }
   }
 
-  createEffect(() => {
-    const pk = targetPubkey();
-    if (pk) {
-      setFetchedNotes([]);
-      void loadNotes(pk);
-    }
-  });
+  createEffect(
+    () => targetPubkey(),
+    (pk) => {
+      if (pk) {
+        setFetchedNotes([]);
+        void loadNotes(pk);
+      }
+    },
+  );
 
   const displayNotes = createMemo(() => {
     const pk = targetPubkey();

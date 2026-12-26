@@ -1,8 +1,7 @@
-import { A } from '@solidjs/router';
-import { Heart, MessageCircle, Repeat2 } from 'lucide-solid';
 import { nip19, type Event } from 'nostr-tools';
-import { For, Show, createSignal, onMount } from 'solid-js';
+import { For, Show, createSignal, onSettled } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
+import { Heart, MessageCircle, Repeat2 } from '../../components/Icons';
 import { formatRelativeTime } from '../../nostr/content';
 import {
   events,
@@ -19,9 +18,10 @@ interface NotificationsViewProps {
 
 export function NotificationsView(props: NotificationsViewProps) {
   const [filter, setFilter] = createSignal<'all' | 'replies' | 'reactions'>('all');
-  const [prevReadAt] = createSignal(lastReadNotifAt());
+  const [prevReadAt, setPrevReadAt] = createSignal(0);
 
-  onMount(() => {
+  onSettled(() => {
+    setPrevReadAt(lastReadNotifAt());
     void markNotificationsRead();
   });
 
@@ -116,9 +116,9 @@ export function NotificationsView(props: NotificationsViewProps) {
                     <div class="flex items-center gap-1.5 mb-1.5">
                       <For each={group.events.slice(0, 5)}>
                         {(ev) => (
-                          <A href={`/u/${nip19.npubEncode(ev.pubkey)}`}>
+                          <a href={`/u/${nip19.npubEncode(ev.pubkey)}`}>
                             <Avatar pubkey={ev.pubkey} profile={profiles[ev.pubkey]} size="sm" />
-                          </A>
+                          </a>
                         )}
                       </For>
                       <span class="ml-auto text-xs text-zinc-500">
@@ -126,9 +126,9 @@ export function NotificationsView(props: NotificationsViewProps) {
                       </span>
                     </div>
                     <p class="text-sm text-zinc-800 dark:text-zinc-200">
-                      <A href={`/u/${nip19.npubEncode(firstActor())}`} class="font-semibold hover:underline">
+                      <a href={`/u/${nip19.npubEncode(firstActor())}`} class="font-semibold hover:underline">
                         {firstName()}
-                      </A>
+                      </a>
                       <Show when={group.events.length > 1}>
                         <span> さん他 {group.events.length - 1} 人</span>
                       </Show>
@@ -138,12 +138,12 @@ export function NotificationsView(props: NotificationsViewProps) {
                     </p>
                     <Show when={targetNote()}>
                       {(note) => (
-                        <A
+                        <a
                           href={`/e/${nip19.neventEncode({ id: note().id, author: note().pubkey })}`}
                           class="mt-1.5 block text-xs text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 line-clamp-2 border-l-2 border-zinc-300 dark:border-zinc-700 pl-2"
                         >
                           {note().content}
-                        </A>
+                        </a>
                       )}
                     </Show>
                   </div>

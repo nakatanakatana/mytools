@@ -1,8 +1,8 @@
-import { Route, Router, useNavigate, type RouteSectionProps } from '@solidjs/router';
-import { Feather } from 'lucide-solid';
+import { createRouter, useNavigate, type RouteSectionProps } from '@solidjs/router';
 import type { Event } from 'nostr-tools';
-import { Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { Show, createSignal, onSettled } from 'solid-js';
 import { BottomNav } from './components/BottomNav';
+import { Feather } from './components/Icons';
 import { ToastContainer } from './components/ToastContainer';
 import { LoginView } from './features/auth/LoginView';
 import { ComposerModal } from './features/composer/ComposerModal';
@@ -25,7 +25,7 @@ export function App() {
   const [composerOpen, setComposerOpen] = createSignal(false);
   const [replyTarget, setReplyTarget] = createSignal<Event | null>(null);
 
-  onMount(() => {
+  onSettled(() => {
     initTheme();
     void initApp();
   });
@@ -46,7 +46,7 @@ export function App() {
   const AuthenticatedShell = (props: RouteSectionProps) => {
     const navigate = useNavigate();
 
-    onMount(() => {
+    onSettled(() => {
       let awaitingG = false;
       let gTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -121,10 +121,10 @@ export function App() {
       };
 
       window.addEventListener('keydown', onKeyDown);
-      onCleanup(() => {
+      return () => {
         clearG();
         window.removeEventListener('keydown', onKeyDown);
-      });
+      };
     });
 
     return (
@@ -164,24 +164,43 @@ export function App() {
     );
   };
 
+  const Router = createRouter({
+    routes: [
+      {
+        path: '/',
+        component: () => <TimelineView onReply={openReply} modalOpen={anyModalOpen} />,
+      },
+      {
+        path: '/notifications',
+        component: () => <NotificationsView onReply={openReply} />,
+      },
+      {
+        path: '/profile',
+        component: () => <ProfileView onReply={openReply} />,
+      },
+      {
+        path: '/u/:id',
+        component: () => <ProfileView onReply={openReply} />,
+      },
+      {
+        path: '/e/:id',
+        component: () => <EventDetailView onReply={openReply} />,
+      },
+      {
+        path: '/settings',
+        component: SettingsView,
+      },
+      {
+        path: '*404',
+        component: () => <TimelineView onReply={openReply} modalOpen={anyModalOpen} />,
+      },
+    ],
+  });
+
   return (
     <>
       <ToastContainer />
-      <Router root={AuthenticatedShell}>
-        <Route
-          path="/"
-          component={() => <TimelineView onReply={openReply} modalOpen={anyModalOpen} />}
-        />
-        <Route path="/notifications" component={() => <NotificationsView onReply={openReply} />} />
-        <Route path="/profile" component={() => <ProfileView onReply={openReply} />} />
-        <Route path="/u/:id" component={() => <ProfileView onReply={openReply} />} />
-        <Route path="/e/:id" component={() => <EventDetailView onReply={openReply} />} />
-        <Route path="/settings" component={SettingsView} />
-        <Route
-          path="*404"
-          component={() => <TimelineView onReply={openReply} modalOpen={anyModalOpen} />}
-        />
-      </Router>
+      <Router>{(props) => <AuthenticatedShell {...props} />}</Router>
     </>
   );
 }

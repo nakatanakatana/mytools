@@ -1,4 +1,3 @@
-import { A } from '@solidjs/router';
 import { nip19 } from 'nostr-tools';
 import { For, createMemo } from 'solid-js';
 import { profiles, requestProfile } from '../stores/nostr';
@@ -74,12 +73,12 @@ export function RichText(props: RichTextProps) {
               return `@${p?.display_name || p?.name || `${tok.npub.slice(0, 10)}...`}`;
             };
             return (
-              <A
+              <a
                 href={`/u/${tok.npub}`}
                 class="text-violet-600 dark:text-violet-400 hover:underline font-medium"
               >
                 {label()}
-              </A>
+              </a>
             );
           }
           if (tok.kind === 'link') {

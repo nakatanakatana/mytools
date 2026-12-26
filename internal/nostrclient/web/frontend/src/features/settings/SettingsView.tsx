@@ -1,7 +1,18 @@
-import { A } from '@solidjs/router';
-import { Globe, Lock, LogOut, Monitor, Moon, Plus, RefreshCw, Save, Sun, Trash2, VolumeX } from 'lucide-solid';
 import { nip19 } from 'nostr-tools';
 import { For, Show, createEffect, createSignal } from 'solid-js';
+import {
+  Globe,
+  Lock,
+  LogOut,
+  Monitor,
+  Moon,
+  Plus,
+  RefreshCw,
+  Save,
+  Sun,
+  Trash2,
+  VolumeX,
+} from '../../components/Icons';
 import type { UploadProvider } from '../../nostr/media/uploader';
 import { getMuteTagVisibility, type MuteVisibility } from '../../nostr/mute';
 import {
@@ -37,9 +48,9 @@ export function SettingsView() {
   const [newRelayUrl, setNewRelayUrl] = createSignal('');
   const [savingRelays, setSavingRelays] = createSignal(false);
 
-  const [provider, setProvider] = createSignal<UploadProvider>(uploadConfig().provider);
-  const [blossomServer, setBlossomServer] = createSignal(uploadConfig().blossomServer);
-  const [nip96Endpoint, setNip96Endpoint] = createSignal(uploadConfig().nip96Endpoint);
+  const [provider, setProvider] = createSignal<UploadProvider>(() => uploadConfig().provider);
+  const [blossomServer, setBlossomServer] = createSignal(() => uploadConfig().blossomServer);
+  const [nip96Endpoint, setNip96Endpoint] = createSignal(() => uploadConfig().nip96Endpoint);
 
   const [newMuteWord, setNewMuteWord] = createSignal('');
   const [newMuteTag, setNewMuteTag] = createSignal('');
@@ -91,15 +102,19 @@ export function SettingsView() {
     }
   }
 
-  createEffect(() => {
-    const pk = userPubkey();
-    const own = pk ? relayLists[pk] : undefined;
-    const entries = toRelayEntries({
-      read: own?.read ?? getOwnReadRelays(),
-      write: own?.write ?? getOwnWriteRelays(),
-    });
-    setRelays(entries);
-  });
+  createEffect(
+    () => {
+      const pk = userPubkey();
+      const own = pk ? relayLists[pk] : undefined;
+      return toRelayEntries({
+        read: own?.read ?? getOwnReadRelays(),
+        write: own?.write ?? getOwnWriteRelays(),
+      });
+    },
+    (entries) => {
+      setRelays(entries);
+    },
+  );
 
   function addRelay() {
     const normalized = normalizeRelayUrl(newRelayUrl());
@@ -425,14 +440,14 @@ export function SettingsView() {
                           >
                             {vis() === 'public' ? <Globe size={12} /> : <Lock size={12} />}
                           </span>
-                          <A
+                          <a
                             href={`/u/${nip19.npubEncode(pk)}`}
                             class="truncate font-medium text-zinc-800 dark:text-zinc-200 hover:underline"
                           >
                             {profiles[pk]?.display_name ||
                               profiles[pk]?.name ||
                               `${nip19.npubEncode(pk).slice(0, 18)}...`}
-                          </A>
+                          </a>
                         </div>
                         <button
                           type="button"

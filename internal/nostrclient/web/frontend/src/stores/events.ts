@@ -1,6 +1,5 @@
 import type { Event } from 'nostr-tools';
-import { batch } from 'solid-js';
-import { createStore } from 'solid-js/store';
+import { createStore } from 'solid-js';
 import { db, type ProfileMetadata } from '../nostr/db';
 import { relayPool } from '../nostr/pool';
 import {
@@ -35,7 +34,9 @@ let eventTimer: ReturnType<typeof setTimeout> | null = null;
 export function ingestProfileEvent(ev: Event): void {
   try {
     const parsed = JSON.parse(ev.content) as ProfileMetadata;
-    setProfiles(ev.pubkey, parsed);
+    setProfiles((draft) => {
+      draft[ev.pubkey] = parsed;
+    });
     void db.profiles.put({
       pubkey: ev.pubkey,
       updated_at: ev.created_at,
@@ -63,9 +64,7 @@ export function requestProfile(pubkey: string): void {
         const prev = latest.get(ev.pubkey);
         if (!prev || ev.created_at > prev.created_at) latest.set(ev.pubkey, ev);
       }
-      batch(() => {
-        for (const ev of latest.values()) ingestProfileEvent(ev);
-      });
+      for (const ev of latest.values()) ingestProfileEvent(ev);
     });
   }, 200);
 }
@@ -77,7 +76,9 @@ export function requestEvent(
 ): void {
   if (!eventId || events[eventId]) return;
   if (forceRetry && missingEvents[eventId]) {
-    setMissingEvents(eventId, false);
+    setMissingEvents((draft) => {
+      draft[eventId] = false;
+    });
   }
   eventQueue.add(eventId);
   const hintsList = Array.isArray(relayHints) ? relayHints : relayHints ? [relayHints] : [];
@@ -101,21 +102,27 @@ export function requestEvent(
     );
     void relayPool.query(relays, { ids: batchIds }, 5000).then((evs) => {
       const foundIds = new Set<string>();
-      batch(() => {
+      setEvents((draft) => {
         for (const ev of evs) {
           foundIds.add(ev.id);
-          if (!events[ev.id]) {
-            setEvents(ev.id, ev);
-          }
-          setMissingEvents(ev.id, false);
-          requestProfile(ev.pubkey);
-        }
-        for (const id of batchIds) {
-          if (!foundIds.has(id) && !events[id]) {
-            setMissingEvents(id, true);
+          if (!draft[ev.id]) {
+            draft[ev.id] = ev;
           }
         }
       });
+      setMissingEvents((draft) => {
+        for (const ev of evs) {
+          draft[ev.id] = false;
+        }
+        for (const id of batchIds) {
+          if (!foundIds.has(id) && !events[id]) {
+            draft[id] = true;
+          }
+        }
+      });
+      for (const ev of evs) {
+        requestProfile(ev.pubkey);
+      }
       if (evs.length > 0) {
         void db.events.bulkPut(evs);
       }
@@ -129,27 +136,29 @@ export function updateReactionCount(
   isMine: boolean,
   eventId?: string,
 ): void {
-  const prev = reactions[targetId] ?? {
-    likes: 0,
-    likedByMe: false,
-    reposts: 0,
-    repostedByMe: false,
-  };
-  if (kind === 7) {
-    setReactions(targetId, {
-      ...prev,
-      likes: prev.likes + 1,
-      likedByMe: prev.likedByMe || isMine,
-      myLikeEventId: isMine && eventId ? eventId : prev.myLikeEventId,
-    });
-  } else {
-    setReactions(targetId, {
-      ...prev,
-      reposts: prev.reposts + 1,
-      repostedByMe: prev.repostedByMe || isMine,
-      myRepostEventId: isMine && eventId ? eventId : prev.myRepostEventId,
-    });
-  }
+  setReactions((draft) => {
+    const prev = draft[targetId] ?? {
+      likes: 0,
+      likedByMe: false,
+      reposts: 0,
+      repostedByMe: false,
+    };
+    if (kind === 7) {
+      draft[targetId] = {
+        ...prev,
+        likes: prev.likes + 1,
+        likedByMe: prev.likedByMe || isMine,
+        myLikeEventId: isMine && eventId ? eventId : prev.myLikeEventId,
+      };
+    } else {
+      draft[targetId] = {
+        ...prev,
+        reposts: prev.reposts + 1,
+        repostedByMe: prev.repostedByMe || isMine,
+        myRepostEventId: isMine && eventId ? eventId : prev.myRepostEventId,
+      };
+    }
+  });
 }
 
 export async function fetchUserNotes(pubkey: string): Promise<Event[]> {
@@ -179,13 +188,15 @@ export async function fetchUserNotes(pubkey: string): Promise<Event[]> {
   );
 
   const dedup = new Map<string, Event>();
-  batch(() => {
+  setEvents((draft) => {
     for (const ev of fetched) {
       dedup.set(ev.id, ev);
-      if (!events[ev.id]) setEvents(ev.id, ev);
-      requestProfile(ev.pubkey);
+      if (!draft[ev.id]) draft[ev.id] = ev;
     }
   });
+  for (const ev of dedup.values()) {
+    requestProfile(ev.pubkey);
+  }
   if (fetched.length > 0) {
     void db.events.bulkPut(fetched);
   }
@@ -210,14 +221,16 @@ export async function fetchEventReplies(
   );
 
   const dedup = new Map<string, Event>();
-  batch(() => {
+  setEvents((draft) => {
     for (const ev of fetched) {
       if (ev.id === eventId) continue;
       dedup.set(ev.id, ev);
-      if (!events[ev.id]) setEvents(ev.id, ev);
-      requestProfile(ev.pubkey);
+      if (!draft[ev.id]) draft[ev.id] = ev;
     }
   });
+  for (const ev of dedup.values()) {
+    requestProfile(ev.pubkey);
+  }
   if (fetched.length > 0) {
     void db.events.bulkPut(fetched);
   }

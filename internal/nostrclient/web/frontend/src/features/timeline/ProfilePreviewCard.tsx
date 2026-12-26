@@ -1,4 +1,3 @@
-import { A } from '@solidjs/router';
 import { Show, createEffect } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
 import type { MentionedProfileRef } from '../../nostr/content';
@@ -11,11 +10,14 @@ interface ProfilePreviewCardProps {
 export function ProfilePreviewCard(props: ProfilePreviewCardProps) {
   const profile = () => profiles[props.profileRef.pubkey];
 
-  createEffect(() => {
-    if (!profile()) {
-      requestProfile(props.profileRef.pubkey);
-    }
-  });
+  createEffect(
+    () => ({ pubkey: props.profileRef.pubkey, hasProfile: Boolean(profile()) }),
+    ({ pubkey, hasProfile }) => {
+      if (!hasProfile) {
+        requestProfile(pubkey);
+      }
+    },
+  );
 
   const displayName = () => {
     const p = profile();
@@ -23,7 +25,7 @@ export function ProfilePreviewCard(props: ProfilePreviewCardProps) {
   };
 
   return (
-    <A
+    <a
       href={`/u/${props.profileRef.bech32}`}
       class="mt-2.5 flex items-start gap-3 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/80 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors"
     >
@@ -52,6 +54,6 @@ export function ProfilePreviewCard(props: ProfilePreviewCardProps) {
           </p>
         </Show>
       </div>
-    </A>
+    </a>
   );
 }

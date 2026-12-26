@@ -1,8 +1,7 @@
-import { A } from '@solidjs/router';
-import { RefreshCw } from 'lucide-solid';
 import { nip19 } from 'nostr-tools';
 import { Show, createEffect, createMemo } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
+import { RefreshCw } from '../../components/Icons';
 import { RichText } from '../../components/RichText';
 import {
   extractMediaImages,
@@ -27,14 +26,21 @@ export function QuotedEventCard(props: QuotedEventCardProps) {
   const event = () => events[props.quote.id];
   const isMissing = () => Boolean(missingEvents[props.quote.id]) && !event();
 
-  createEffect(() => {
-    const ev = event();
-    if (!ev && !missingEvents[props.quote.id]) {
-      requestEvent(props.quote.id, props.quote.relays);
-    } else if (ev) {
-      requestProfile(ev.pubkey);
-    }
-  });
+  createEffect(
+    () => ({
+      ev: event(),
+      id: props.quote.id,
+      relays: props.quote.relays,
+      missing: Boolean(missingEvents[props.quote.id]),
+    }),
+    ({ ev, id, relays, missing }) => {
+      if (!ev && !missing) {
+        requestEvent(id, relays);
+      } else if (ev) {
+        requestProfile(ev.pubkey);
+      }
+    },
+  );
 
   const eventHref = createMemo(() => {
     if (props.quote.bech32) return `/e/${props.quote.bech32}`;
@@ -109,9 +115,9 @@ export function QuotedEventCard(props: QuotedEventCardProps) {
             }
           >
             <div class="p-3 flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-              <A href={eventHref()} class="hover:text-zinc-800 dark:hover:text-zinc-200 truncate">
+              <a href={eventHref()} class="hover:text-zinc-800 dark:hover:text-zinc-200 truncate">
                 引用イベントを取得できませんでした ({props.quote.id.slice(0, 10)}...)
-              </A>
+              </a>
               <button
                 type="button"
                 onClick={() => requestEvent(props.quote.id, props.quote.relays, true)}
@@ -127,17 +133,17 @@ export function QuotedEventCard(props: QuotedEventCardProps) {
         {(ev) => (
           <div class="p-3">
             <div class="flex items-center gap-2 text-xs mb-1.5">
-              <A href={authorHref()} class="flex items-center gap-1.5 min-w-0 hover:underline">
+              <a href={authorHref()} class="flex items-center gap-1.5 min-w-0 hover:underline">
                 <Avatar pubkey={ev().pubkey} profile={authorProfile()} size="sm" />
                 <span class="font-semibold text-zinc-800 dark:text-zinc-200 truncate">{authorName()}</span>
-              </A>
+              </a>
               <span class="text-zinc-400 dark:text-zinc-600">·</span>
-              <A href={eventHref()} class="text-zinc-500 hover:underline shrink-0">
+              <a href={eventHref()} class="text-zinc-500 hover:underline shrink-0">
                 {formatRelativeTime(ev().created_at)}
-              </A>
+              </a>
             </div>
 
-            <A href={eventHref()} class="block">
+            <a href={eventHref()} class="block">
               <Show when={textBody()}>
                 <RichText
                   text={textBody()}
@@ -156,7 +162,7 @@ export function QuotedEventCard(props: QuotedEventCardProps) {
                   />
                 </div>
               </Show>
-            </A>
+            </a>
 
             <Show when={videos().length > 0}>
               <div class="mt-2 rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-black">

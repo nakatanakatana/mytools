@@ -1,5 +1,5 @@
-import { Keyboard, X } from 'lucide-solid';
 import { For, Show } from 'solid-js';
+import { Keyboard, X } from '../../components/Icons';
 import { setShortcutsHelpOpen, shortcutsHelpOpen } from '../../stores/ui';
 
 interface ShortcutGroup {

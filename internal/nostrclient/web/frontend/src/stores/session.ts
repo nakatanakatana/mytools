@@ -1,6 +1,5 @@
 import type { Event } from 'nostr-tools';
-import { createSignal } from 'solid-js';
-import { createStore } from 'solid-js/store';
+import { createSignal, createStore } from 'solid-js';
 import { getRuntimeConfig, type RuntimeConfig } from '../nostr/config';
 import { db, setAppState, type StoredRelayList } from '../nostr/db';
 import type { UploadConfig } from '../nostr/media/uploader';
@@ -55,7 +54,9 @@ export async function ingestRelayListEvent(ev: Event): Promise<void> {
   const prev = relayListMap.get(parsed.pubkey);
   if (prev && prev.updated_at >= parsed.updated_at) return;
   relayListMap.set(parsed.pubkey, parsed);
-  setRelayLists(parsed.pubkey, parsed);
+  setRelayLists((draft) => {
+    draft[parsed.pubkey] = parsed;
+  });
   await db.relayLists.put(parsed);
 }
 
