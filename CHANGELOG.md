@@ -1,5 +1,43 @@
 # Changelog
 
+## [v0.19.0](https://github.com/nakatanakatana/mytools/compare/v0.18.7...v0.19.0) - 2026-12-26
+
+### Maintenance & Others
+- Update dependency @earendil-works/pi-coding-agent to v1.9.1 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/511
+- Update dependency aquaproj/aqua-registry to v4.604.1 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/512
+- Update dependency @earendil-works/pi-coding-agent to v1.10.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/515
+- Update dependency aquaproj/aqua-registry to v4.605.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/516
+- Update module github.com/benbjohnson/litestream to v0.5.21 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/517
+- Update module golang.org/x/crypto to v0.62.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/470
+- Update dependency aquaproj/aqua-registry to v4.606.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/518
+- Update dependency aquaproj/aqua to v2.66.2 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/521
+- Update dependency aqua to v2.66.2 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/520
+- Update module sigs.k8s.io/agent-sandbox to v1.0.15 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/522
+- Update dependency aquaproj/aqua-registry to v4.607.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/524
+- Update module github.com/coder/websocket to v1.8.17 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/525
+- Update dependency aqua to v2.66.5 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/529
+- Update dependency aqua to v2.66.6 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/530
+- Update dependency aquaproj/aqua-registry to v4.608.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/531
+- Update dependency aquaproj/aqua-registry to v4.609.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/532
+- Update dependency aqua to v2.66.7 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/533
+- Update dependency goreleaser/goreleaser to v2.20.7 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/534
+- Update module github.com/sqldef/sqldef/v3 to v3.11.32 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/535
+- Update dependency aquaproj/aqua-registry to v4.610.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/536
+- ci: restore octocov-action for artifact report upload by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/538
+- Update golang:1.27 Docker digest to 3e9fdd8 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/528
+- Update Songmu/tagpr digest to 7318650 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/527
+- Update Node.js to 91800df by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/523
+- Update google.golang.org/genproto/googleapis/rpc digest to 6871568 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/514
+- Update github.com/envoyproxy/go-control-plane/envoy digest to 3b7f6ad by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/510
+- Update fiatjaf.com/nostr digest to 8f05cbe by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/509
+- Update actions/create-github-app-token digest to acaece7 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/526
+- Update module github.com/sqldef/sqldef/v3 to v3.12.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/539
+- Update dependency sqlc-dev/sqlc to v1.32.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/537
+- Update dependency @earendil-works/pi-coding-agent to v1.11.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/540
+- feat(nostr-client): add SolidJS mobile Nostr client embedded in Go binary by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/542
+- Update dependency typescript to v7 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/543
+- Update dependency aquaproj/aqua-registry to v4.611.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/544
+
 ## [v0.18.7](https://github.com/nakatanakatana/mytools/compare/v0.18.6...v0.18.7) - 2026-12-13
 
 ### Maintenance & Others
