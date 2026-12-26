@@ -1,0 +1,187 @@
+import { Route, Router, useNavigate, type RouteSectionProps } from '@solidjs/router';
+import { Feather } from 'lucide-solid';
+import type { Event } from 'nostr-tools';
+import { Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { BottomNav } from './components/BottomNav';
+import { ToastContainer } from './components/ToastContainer';
+import { LoginView } from './features/auth/LoginView';
+import { ComposerModal } from './features/composer/ComposerModal';
+import { EventDetailView } from './features/event/EventDetailView';
+import { NotificationsView } from './features/notifications/NotificationsView';
+import { ProfileView } from './features/profile/ProfileView';
+import { SettingsView } from './features/settings/SettingsView';
+import { ShortcutsHelpModal } from './features/shortcuts/ShortcutsHelpModal';
+import { TimelineView } from './features/timeline/TimelineView';
+import { authLoading, initApp, signer, userPubkey } from './stores/nostr';
+import { initTheme } from './stores/theme';
+import {
+  isEditableTarget,
+  setFeedTab,
+  setShortcutsHelpOpen,
+  shortcutsHelpOpen,
+} from './stores/ui';
+
+export function App() {
+  const [composerOpen, setComposerOpen] = createSignal(false);
+  const [replyTarget, setReplyTarget] = createSignal<Event | null>(null);
+
+  onMount(() => {
+    initTheme();
+    void initApp();
+  });
+
+  function openNewPost() {
+    if (signer()?.method !== 'nip46') return;
+    setReplyTarget(null);
+    setComposerOpen(true);
+  }
+
+  function openReply(event: Event) {
+    setReplyTarget(event);
+    setComposerOpen(true);
+  }
+
+  const anyModalOpen = () => composerOpen() || shortcutsHelpOpen();
+
+  const AuthenticatedShell = (props: RouteSectionProps) => {
+    const navigate = useNavigate();
+
+    onMount(() => {
+      let awaitingG = false;
+      let gTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const clearG = () => {
+        awaitingG = false;
+        if (gTimer) {
+          clearTimeout(gTimer);
+          gTimer = null;
+        }
+      };
+
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (!userPubkey()) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+        if (e.key === 'Escape') {
+          clearG();
+          if (shortcutsHelpOpen()) {
+            e.preventDefault();
+            setShortcutsHelpOpen(false);
+          } else if (composerOpen()) {
+            e.preventDefault();
+            setComposerOpen(false);
+          }
+          return;
+        }
+
+        if (isEditableTarget(e.target)) return;
+
+        if (e.key === '?') {
+          e.preventDefault();
+          clearG();
+          setShortcutsHelpOpen((prev) => !prev);
+          return;
+        }
+
+        if (anyModalOpen()) return;
+
+        if (awaitingG) {
+          clearG();
+          if (e.key === 'h') {
+            e.preventDefault();
+            setFeedTab('following');
+            navigate('/');
+          } else if (e.key === 'n') {
+            e.preventDefault();
+            navigate('/notifications');
+          } else if (e.key === 'p') {
+            e.preventDefault();
+            navigate('/profile');
+          } else if (e.key === 's') {
+            e.preventDefault();
+            navigate('/settings');
+          } else if (e.key === 'a') {
+            e.preventDefault();
+            setFeedTab((prev) => (prev === 'following' ? 'global' : 'following'));
+            navigate('/');
+          }
+          return;
+        }
+
+        if (e.key === 'g') {
+          awaitingG = true;
+          gTimer = setTimeout(clearG, 800);
+          return;
+        }
+
+        if (e.key === 'n') {
+          e.preventDefault();
+          openNewPost();
+        }
+      };
+
+      window.addEventListener('keydown', onKeyDown);
+      onCleanup(() => {
+        clearG();
+        window.removeEventListener('keydown', onKeyDown);
+      });
+    });
+
+    return (
+      <Show
+        when={!authLoading()}
+        fallback={
+          <div class="min-h-[100dvh] flex items-center justify-center text-sm text-zinc-500 dark:text-zinc-400">
+            読み込み中...
+          </div>
+        }
+      >
+        <Show when={userPubkey()} fallback={<LoginView />}>
+          <div class="min-h-[100dvh] bg-white text-zinc-900 dark:bg-black dark:text-zinc-100">
+            {props.children}
+
+            <Show when={signer()?.method === 'nip46'}>
+              <button
+                type="button"
+                onClick={openNewPost}
+                aria-label="新規投稿"
+                class="fixed right-4 bottom-20 z-30 w-14 h-14 rounded-full bg-violet-600 hover:bg-violet-500 active:scale-95 text-white shadow-xl shadow-violet-950/60 flex items-center justify-center transition"
+              >
+                <Feather size={24} />
+              </button>
+            </Show>
+
+            <BottomNav />
+            <ComposerModal
+              open={composerOpen()}
+              replyTo={replyTarget()}
+              onClose={() => setComposerOpen(false)}
+            />
+            <ShortcutsHelpModal />
+          </div>
+        </Show>
+      </Show>
+    );
+  };
+
+  return (
+    <>
+      <ToastContainer />
+      <Router root={AuthenticatedShell}>
+        <Route
+          path="/"
+          component={() => <TimelineView onReply={openReply} modalOpen={anyModalOpen} />}
+        />
+        <Route path="/notifications" component={() => <NotificationsView onReply={openReply} />} />
+        <Route path="/profile" component={() => <ProfileView onReply={openReply} />} />
+        <Route path="/u/:id" component={() => <ProfileView onReply={openReply} />} />
+        <Route path="/e/:id" component={() => <EventDetailView onReply={openReply} />} />
+        <Route path="/settings" component={SettingsView} />
+        <Route
+          path="*404"
+          component={() => <TimelineView onReply={openReply} modalOpen={anyModalOpen} />}
+        />
+      </Router>
+    </>
+  );
+}

@@ -39,6 +39,9 @@ A single-binary Web UI, Tailscale-authenticated dev-server preview reverse proxy
 ### 9. [credential-broker](cmd/credential-broker/README.md)
 An Envoy `ext_authz` credential broker for agent-sandbox workloads: owner-scoped grants, encrypted SQLite OAuth state, downscoped GitHub/GCP credentials, and dynamic metadata for `agentgateway`.
 
+### 10. [nostr-client](cmd/nostr-client/README.md)
+A mobile-first Twitter-like Nostr client built with SolidJS (NIP-46 Amber/Bunker auth, NIP-65 Outbox routing, Blossom/NIP-96 image uploads, notifications) embedded into a single Go binary.
+
 ## Development and Build
 
 This repository uses [aqua](https://aquaproj.github.io/) to manage development tools (Go, GolangCI-Lint, GoReleaser, etc.).
@@ -112,6 +115,9 @@ docker build --target sandbox-control -t sandbox-control .
 
 # For credential-broker only
 docker build --target credential-broker -t credential-broker .
+
+# For nostr-client only
+docker build --target nostr-client -t nostr-client .
 ```
 
 ### Build All Tools Image

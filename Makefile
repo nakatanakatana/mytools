@@ -1,4 +1,4 @@
-.PHONY: build build-otel test lint clean gen-sqlc check-sqlc gen-sqletch check-sqletch generate manifests check-litestream-manifests
+.PHONY: build build-nostr-client-frontend build-nostr-client build-otel test lint clean gen-sqlc check-sqlc gen-sqletch check-sqletch generate manifests check-litestream-manifests
 
 BINARY_NAME=mytools
 BUILD_DIR=dist
@@ -8,7 +8,15 @@ SQLETCH_VERSION ?= v0.0.9
 CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN_VERSION)
 SQLETCH ?= go run github.com/moznion/go-sqletch/cmd/sqletch@$(SQLETCH_VERSION)
 
-build:
+build-nostr-client-frontend:
+	rm -rf internal/nostrclient/web/dist/assets
+	npm --prefix internal/nostrclient/web/frontend run build
+
+build-nostr-client: build-nostr-client-frontend
+	mkdir -p $(BUILD_DIR)
+	go build -o ./$(BUILD_DIR)/nostr-client ./cmd/nostr-client
+
+build: build-nostr-client-frontend
 	mkdir -p $(BUILD_DIR)
 	go build -o ./$(BUILD_DIR)/ ./cmd/...
 

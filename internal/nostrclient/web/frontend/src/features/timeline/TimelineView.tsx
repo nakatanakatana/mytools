@@ -1,0 +1,286 @@
+import { useNavigate } from '@solidjs/router';
+import { createWindowVirtualizer } from '@tanstack/solid-virtual';
+import { ArrowUp, Globe, Loader2, RefreshCw } from 'lucide-solid';
+import { nip19, type Event } from 'nostr-tools';
+import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
+import { resolveRepostEvent } from '../../nostr/repost';
+import {
+  activeOutboxRelays,
+  events,
+  flushPendingNewNotes,
+  followingTimelineIds,
+  globalTimelineIds,
+  hasMoreFollowing,
+  hasMoreGlobal,
+  isEventHiddenByMute,
+  loadOlderTimeline,
+  loadingOlder,
+  pendingNewIds,
+  publishReaction,
+  publishRepost,
+  subscribeFollowingTimeline,
+  subscribeGlobalTimeline,
+  timelineLoading,
+} from '../../stores/nostr';
+import { feedTab, isEditableTarget, setFeedTab } from '../../stores/ui';
+import { NoteCard } from './NoteCard';
+
+interface TimelineViewProps {
+  onReply: (event: Event) => void;
+  modalOpen?: () => boolean;
+}
+
+function resolveActionEvent(ev: Event): Event {
+  return resolveRepostEvent(ev, (id) => events[id]) ?? ev;
+}
+
+export function TimelineView(props: TimelineViewProps) {
+  const navigate = useNavigate();
+  const [focusedIndex, setFocusedIndex] = createSignal<number>(-1);
+  let listRef: HTMLDivElement | undefined;
+
+  createEffect(() => {
+    if (feedTab() === 'global' && globalTimelineIds().length === 0) {
+      subscribeGlobalTimeline();
+    }
+  });
+
+  createEffect(() => {
+    // Reset focus when switching between Following and Global
+    feedTab();
+    setFocusedIndex(-1);
+  });
+
+  const ids = () => {
+    const raw = feedTab() === 'following' ? followingTimelineIds() : globalTimelineIds();
+    return raw.filter((id) => {
+      const ev = events[id];
+      return ev ? !isEventHiddenByMute(ev) : true;
+    });
+  };
+  const hasMore = () => (feedTab() === 'following' ? hasMoreFollowing() : hasMoreGlobal());
+
+  const virtualizer = createWindowVirtualizer({
+    get count() {
+      return ids().length;
+    },
+    estimateSize: () => 160,
+    overscan: 6,
+    get scrollMargin() {
+      return listRef?.offsetTop ?? 0;
+    },
+  });
+
+  function handleRefresh() {
+    if (feedTab() === 'following') {
+      void subscribeFollowingTimeline();
+    } else {
+      subscribeGlobalTimeline();
+    }
+  }
+
+  function handleShowNew() {
+    flushPendingNewNotes();
+    setFocusedIndex(0);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  onMount(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableTarget(e.target)) return;
+      if (props.modalOpen?.()) return;
+
+      const list = ids();
+
+      if (e.key === 'j') {
+        if (list.length === 0) return;
+        e.preventDefault();
+        const next = Math.min(list.length - 1, focusedIndex() + 1);
+        setFocusedIndex(next);
+        virtualizer.scrollToIndex(next, { align: 'auto' });
+        return;
+      }
+
+      if (e.key === 'k') {
+        if (list.length === 0) return;
+        e.preventDefault();
+        const prev = focusedIndex() <= 0 ? 0 : focusedIndex() - 1;
+        setFocusedIndex(prev);
+        virtualizer.scrollToIndex(prev, { align: 'auto' });
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (focusedIndex() !== -1) {
+          setFocusedIndex(-1);
+        }
+        return;
+      }
+
+      if (e.key === '.') {
+        e.preventDefault();
+        if (feedTab() === 'following' && pendingNewIds().length > 0) {
+          handleShowNew();
+        } else {
+          handleRefresh();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      const idx = focusedIndex();
+      if (idx < 0 || idx >= list.length) return;
+      const rawEv = events[list[idx]];
+      if (!rawEv) return;
+      const targetEv = resolveActionEvent(rawEv);
+
+      if (e.key === 'Enter' || e.key === 'o') {
+        e.preventDefault();
+        const nevent = nip19.neventEncode({ id: targetEv.id, author: targetEv.pubkey });
+        navigate(`/e/${nevent}`);
+      } else if (e.key === 'l') {
+        e.preventDefault();
+        void publishReaction(targetEv);
+      } else if (e.key === 't') {
+        e.preventDefault();
+        void publishRepost(targetEv);
+      } else if (e.key === 'r') {
+        e.preventDefault();
+        props.onReply(targetEv);
+      } else if (e.key === 'u') {
+        e.preventDefault();
+        navigate(`/u/${nip19.npubEncode(targetEv.pubkey)}`);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
+  });
+
+  return (
+    <div class="pb-20">
+      <header class="sticky top-0 z-20 bg-white/85 dark:bg-black/85 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800/80 safe-top">
+        <div class="max-w-xl mx-auto">
+          <div class="flex items-center justify-between px-4 h-12">
+            <span class="font-bold text-base tracking-tight">
+              {feedTab() === 'following' ? 'ホーム' : 'グローバル'}
+            </span>
+            <div class="flex items-center gap-1.5">
+              <Show when={feedTab() === 'following' && activeOutboxRelays().length > 0}>
+                <span class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400">
+                  Outbox {activeOutboxRelays().length}
+                </span>
+              </Show>
+              <button
+                type="button"
+                onClick={() => setFeedTab((prev) => (prev === 'following' ? 'global' : 'following'))}
+                class={`p-1.5 rounded-full transition ${
+                  feedTab() === 'global'
+                    ? 'text-violet-600 dark:text-violet-400 bg-violet-500/15'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900'
+                }`}
+                aria-label={feedTab() === 'global' ? 'フォロー中へ戻る' : 'グローバルを表示'}
+                title={feedTab() === 'global' ? 'フォロー中へ戻る' : 'グローバルタイムライン'}
+              >
+                <Globe size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={handleRefresh}
+                class="p-1.5 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900"
+                aria-label="更新"
+              >
+                <RefreshCw size={16} class={timelineLoading() ? 'animate-spin' : ''} />
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <Show when={feedTab() === 'following' && pendingNewIds().length > 0}>
+        <div class="sticky top-14 z-20 flex justify-center py-2 pointer-events-none">
+          <button
+            type="button"
+            onClick={handleShowNew}
+            class="pointer-events-auto px-4 py-1.5 rounded-full bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-lg flex items-center gap-1.5"
+          >
+            <ArrowUp size={14} />
+            <span>新しい投稿 {pendingNewIds().length} 件</span>
+          </button>
+        </div>
+      </Show>
+
+      <div ref={listRef} class="max-w-xl mx-auto">
+        <Show
+          when={ids().length > 0}
+          fallback={
+            <div class="py-16 text-center text-sm text-zinc-500 px-6">
+              {timelineLoading()
+                ? 'NIP-65 Outbox リレーからタイムラインを読み込み中...'
+                : '表示できる投稿がまだありません'}
+            </div>
+          }
+        >
+          <div
+            style={{
+              height: `${virtualizer.getTotalSize()}px`,
+              width: '100%',
+              position: 'relative',
+            }}
+          >
+            <For each={virtualizer.getVirtualItems()}>
+              {(vItem) => {
+                const ev = () => events[ids()[vItem.index]];
+                return (
+                  <div
+                    data-index={vItem.index}
+                    ref={(el) => queueMicrotask(() => virtualizer.measureElement(el))}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      transform: `translateY(${vItem.start - virtualizer.options.scrollMargin}px)`,
+                    }}
+                  >
+                    <Show when={ev()}>
+                      {(note) => (
+                        <NoteCard
+                          event={note()}
+                          focused={focusedIndex() === vItem.index}
+                          onReply={props.onReply}
+                        />
+                      )}
+                    </Show>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+
+          <div class="px-4 py-6 flex justify-center">
+            <Show
+              when={hasMore()}
+              fallback={
+                <p class="text-xs text-zinc-500">これ以上古い投稿はありません</p>
+              }
+            >
+              <button
+                type="button"
+                disabled={loadingOlder()}
+                onClick={() => void loadOlderTimeline(feedTab())}
+                class="w-full max-w-xs py-2.5 px-4 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-200 disabled:opacity-50 flex items-center justify-center gap-2 transition"
+              >
+                <Show when={loadingOlder()}>
+                  <Loader2 size={14} class="animate-spin" />
+                </Show>
+                <span>{loadingOlder() ? '読み込み中...' : 'さらに過去の投稿を読み込む'}</span>
+              </button>
+            </Show>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}

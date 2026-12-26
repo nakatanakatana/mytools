@@ -103,6 +103,9 @@ jobs:
       - run: node --check cmd/nostr-bridge/web/static/app.js
       - run: node --check cmd/nostr-bridge/web/static/sw.js
       - run: node --test cmd/nostr-bridge/web/static/app.test.mjs cmd/nostr-bridge/web/static/sw.test.mjs
+      - run: npm --prefix internal/nostrclient/web/frontend ci
+      - run: npm --prefix internal/nostrclient/web/frontend run typecheck
+      - run: npm --prefix internal/nostrclient/web/frontend run test
       - run: golangci-lint run
 
   build:
@@ -132,6 +135,8 @@ jobs:
           key: go-build-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('aqua.yaml', 'go.mod', 'go.sum') }}
           restore-keys: |
             go-build-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
+      - run: npm --prefix internal/nostrclient/web/frontend ci
+      - run: npm --prefix internal/nostrclient/web/frontend run build
       - run: go build -o dist/ ./cmd/...
 
   test:

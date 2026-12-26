@@ -1,5 +1,10 @@
 version: 2
 
+before:
+  hooks:
+    - npm --prefix internal/nostrclient/web/frontend ci
+    - npm --prefix internal/nostrclient/web/frontend run build
+
 builds:
   - id: ff
     main: ./cmd/ff
@@ -48,6 +53,17 @@ builds:
   - id: credential-broker
     main: ./cmd/credential-broker
     binary: credential-broker
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+  - id: nostr-client
+    main: ./cmd/nostr-client
+    binary: nostr-client
     env:
       - CGO_ENABLED=0
     goos:
