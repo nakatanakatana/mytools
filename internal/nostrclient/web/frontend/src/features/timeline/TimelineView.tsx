@@ -1,15 +1,17 @@
 import { useNavigate } from '@solidjs/router';
 import * as nip19 from 'nostr-tools/nip19';
 import type { Event } from 'nostr-tools/pure';
-import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
 import { createWindowVirtualizer } from '../../components/createWindowVirtualizer';
 import { ArrowUp, Globe, Loader2, RefreshCw } from '../../components/Icons';
+import { normalizeRelayUrl } from '../../nostr/outbox/relayList';
 import { resolveRepostEvent } from '../../nostr/repost';
 import {
   activeOutboxRelays,
   events,
   flushPendingNewNotes,
   followingTimelineIds,
+  getOwnReadRelays,
   globalTimelineIds,
   hasMoreFollowing,
   hasMoreGlobal,
@@ -19,9 +21,12 @@ import {
   pendingNewIds,
   publishReaction,
   publishRepost,
+  relayConnectionStatus,
+  relayLists,
   subscribeFollowingTimeline,
   subscribeGlobalTimeline,
   timelineLoading,
+  userPubkey,
 } from '../../stores/nostr';
 import { feedTab, isEditableTarget, setFeedTab } from '../../stores/ui';
 import { getScrollState, saveScrollState, scheduleScrollRestore } from '../../stores/scroll';
@@ -63,6 +68,46 @@ export function TimelineView(props: TimelineViewProps) {
     });
   };
   const hasMore = () => (feedTab() === 'following' ? hasMoreFollowing() : hasMoreGlobal());
+
+  const relaySummary = createMemo(() => {
+    const pk = userPubkey();
+    if (pk) void relayLists[pk];
+    const outbox = activeOutboxRelays();
+    const rawRelays =
+      feedTab() === 'following' && outbox.length > 0 ? outbox : getOwnReadRelays();
+    const urls = Array.from(
+      new Set(
+        rawRelays.map((u) => normalizeRelayUrl(u) ?? u).filter(Boolean),
+      ),
+    );
+    const status = relayConnectionStatus();
+    const items = urls.map((url) => ({
+      url,
+      connected: Boolean(status[url]),
+    }));
+    const connected = items.filter((item) => item.connected).length;
+    return {
+      label: feedTab() === 'following' ? 'Outbox' : 'Relays',
+      connected,
+      total: items.length,
+      items,
+    };
+  });
+
+  const relayTooltip = () => {
+    const { connected, total, items } = relaySummary();
+    return [
+      `接続中: ${connected} / ${total} リレー`,
+      ...items.map((item) => `${item.connected ? '●' : '○'} ${item.url}`),
+    ].join('\n');
+  };
+
+  const relayStatusDotClass = () => {
+    const { connected, total } = relaySummary();
+    if (total > 0 && connected === total) return 'bg-emerald-500';
+    if (connected > 0) return 'bg-amber-500';
+    return 'bg-rose-500';
+  };
 
   const virtualizer = createWindowVirtualizer<string>({
     count: () => ids().length,
@@ -211,9 +256,15 @@ export function TimelineView(props: TimelineViewProps) {
               {feedTab() === 'following' ? 'ホーム' : 'グローバル'}
             </span>
             <div class="flex items-center gap-1.5">
-              <Show when={feedTab() === 'following' && activeOutboxRelays().length > 0}>
-                <span class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400">
-                  Outbox {activeOutboxRelays().length}
+              <Show when={relaySummary().total > 0}>
+                <span
+                  class="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300"
+                  title={relayTooltip()}
+                >
+                  <span class={`w-1.5 h-1.5 rounded-full ${relayStatusDotClass()}`} aria-hidden="true" />
+                  <span>
+                    {relaySummary().label} {relaySummary().connected}/{relaySummary().total}
+                  </span>
                 </span>
               </Show>
               <button

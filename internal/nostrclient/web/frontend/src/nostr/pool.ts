@@ -8,18 +8,31 @@ export interface RelayHealth {
 
 export type RelayAuthSigner = (evt: EventTemplate) => Promise<VerifiedEvent>;
 
+export interface ReconnectEvent {
+  reason: 'visibility' | 'online';
+  hiddenDurationMs: number;
+}
+
 const FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
 const FAILURE_THRESHOLD = 3;
+const RESUBSCRIBE_BACKOFF_MS = [3_000, 6_000, 12_000, 30_000, 60_000];
 
 export class RelayPoolManager {
   private pool: SimplePool;
   private health = new Map<string, RelayHealth>();
-  private reconnectListeners = new Set<() => void>();
+  private reconnectListeners = new Set<(ev: ReconnectEvent) => void>();
+  private connectionListeners = new Set<() => void>();
   private authSigner: RelayAuthSigner | null = null;
   private inflightAuth = new Map<string, Promise<VerifiedEvent>>();
+  private hiddenAt: number | null = null;
 
   constructor() {
-    this.pool = new SimplePool({ enableReconnect: true });
+    this.pool = new SimplePool({
+      enableReconnect: true,
+      enablePing: true,
+    });
+    this.pool.onRelayConnectionSuccess = () => this.notifyConnectionChange();
+    this.pool.onRelayConnectionFailure = () => this.notifyConnectionChange();
     this.pool.automaticallyAuth = (url: string) => {
       if (!this.authSigner) return null;
       return (evt: EventTemplate) => this.signAuthForRelay(url, evt);
@@ -27,14 +40,18 @@ export class RelayPoolManager {
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          this.notifyReconnect();
+        if (document.visibilityState === 'hidden') {
+          this.hiddenAt = Date.now();
+        } else if (document.visibilityState === 'visible') {
+          const hiddenDurationMs = this.hiddenAt !== null ? Date.now() - this.hiddenAt : 0;
+          this.hiddenAt = null;
+          this.notifyReconnect({ reason: 'visibility', hiddenDurationMs });
         }
       });
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
-        this.notifyReconnect();
+        this.notifyReconnect({ reason: 'online', hiddenDurationMs: 0 });
       });
     }
   }
@@ -68,13 +85,32 @@ export class RelayPoolManager {
     };
   }
 
-  onReconnect(listener: () => void): () => void {
+  onReconnect(listener: (ev: ReconnectEvent) => void): () => void {
     this.reconnectListeners.add(listener);
     return () => this.reconnectListeners.delete(listener);
   }
 
-  private notifyReconnect(): void {
+  private notifyReconnect(ev: ReconnectEvent): void {
     for (const listener of this.reconnectListeners) {
+      try {
+        listener(ev);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+
+  getConnectionStatus(): Map<string, boolean> {
+    return this.pool.listConnectionStatus();
+  }
+
+  onConnectionChange(listener: () => void): () => void {
+    this.connectionListeners.add(listener);
+    return () => this.connectionListeners.delete(listener);
+  }
+
+  private notifyConnectionChange(): void {
+    for (const listener of this.connectionListeners) {
       try {
         listener();
       } catch {
@@ -118,11 +154,68 @@ export class RelayPoolManager {
     if (unique.length === 0) {
       return { close: () => {} };
     }
-    return this.pool.subscribeMany(unique, filter, {
-      onevent: handlers.onevent,
-      oneose: handlers.oneose,
-      onauth: this.getOnAuth(),
-    });
+
+    let closedByCaller = false;
+    let currentSub: SubCloser | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    let lastEventAt: number | null = null;
+    let eoseDelivered = false;
+
+    const open = () => {
+      if (closedByCaller) return;
+      const effectiveFilter: Filter =
+        lastEventAt !== null
+          ? {
+              ...filter,
+              since: Math.max(filter.since ?? 0, lastEventAt - 5),
+            }
+          : filter;
+
+      currentSub = this.pool.subscribeMany(unique, effectiveFilter, {
+        onevent: (ev) => {
+          attempt = 0;
+          if (lastEventAt === null || ev.created_at > lastEventAt) {
+            lastEventAt = ev.created_at;
+          }
+          handlers.onevent(ev);
+        },
+        oneose: () => {
+          attempt = 0;
+          if (!eoseDelivered) {
+            eoseDelivered = true;
+            handlers.oneose?.();
+          }
+        },
+        onclose: () => {
+          this.notifyConnectionChange();
+          if (closedByCaller) return;
+          if (retryTimer) clearTimeout(retryTimer);
+          const delay =
+            RESUBSCRIBE_BACKOFF_MS[Math.min(attempt, RESUBSCRIBE_BACKOFF_MS.length - 1)];
+          attempt++;
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            open();
+          }, delay);
+        },
+        onauth: this.getOnAuth(),
+      });
+    };
+
+    open();
+
+    return {
+      close: (reason?: string) => {
+        closedByCaller = true;
+        if (retryTimer) {
+          clearTimeout(retryTimer);
+          retryTimer = null;
+        }
+        currentSub?.close(reason);
+        currentSub = null;
+      },
+    };
   }
 
   async query(relays: string[], filter: Filter, maxWaitMs = 5000): Promise<Event[]> {

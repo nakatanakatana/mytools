@@ -2,6 +2,7 @@ import type { Event } from 'nostr-tools';
 import { loadRuntimeConfig } from '../nostr/config';
 import { db, getAppState, getRecentEvents, pruneOldEvents, setAppState } from '../nostr/db';
 import type { UploadConfig } from '../nostr/media/uploader';
+import { normalizeRelayUrl } from '../nostr/outbox/relayList';
 import { relayPool } from '../nostr/pool';
 import {
   clearNip46Session,
@@ -20,10 +21,12 @@ import {
   ingestRelayListEvent,
   LAST_READ_NOTIF_KEY,
   READONLY_PUBKEY_KEY,
+  relayConnectionStatus,
   relayListMap,
   runtimeConfig,
   setAuthLoading,
   setFollowing,
+  setRelayConnectionStatus,
   setRelayLists,
   setRuntimeConfig,
   setSigner,
@@ -39,12 +42,33 @@ import {
   closeAllSubscriptions,
   hydrateTimelineFromCache,
   resetTimelines,
+  resubscribeActiveTimelines,
   setLastReadNotifAt,
   subscribeFollowingTimeline,
   subscribeNotifications,
 } from './timeline';
 
 let initialCachedEvents: Event[] = [];
+let connectionStatusPollTimer: ReturnType<typeof setInterval> | null = null;
+
+function syncRelayConnectionStatus(): void {
+  const raw = relayPool.getConnectionStatus();
+  const next: Record<string, boolean> = {};
+  for (const [url, connected] of raw) {
+    const normalized = normalizeRelayUrl(url) ?? url;
+    next[normalized] = Boolean(next[normalized] || connected);
+  }
+  const prev = relayConnectionStatus();
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  if (
+    prevKeys.length === nextKeys.length &&
+    nextKeys.every((k) => prev[k] === next[k])
+  ) {
+    return;
+  }
+  setRelayConnectionStatus(next);
+}
 
 export async function initApp(): Promise<void> {
   const cfg = await loadRuntimeConfig();
@@ -94,10 +118,26 @@ export async function initApp(): Promise<void> {
   });
   indexReplyEvents(cachedEvents);
 
-  relayPool.onReconnect(() => {
+  relayPool.onConnectionChange(syncRelayConnectionStatus);
+  syncRelayConnectionStatus();
+  if (typeof window !== 'undefined' && !connectionStatusPollTimer) {
+    connectionStatusPollTimer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        syncRelayConnectionStatus();
+      }
+    }, 3000);
+  }
+
+  relayPool.onReconnect(({ reason, hiddenDurationMs }) => {
+    syncRelayConnectionStatus();
     const currentSigner = signer();
     if (currentSigner?.reconnect) void currentSigner.reconnect();
-    if (userPubkey()) void subscribeNotifications();
+    if (!userPubkey()) return;
+    const shouldResubscribe = reason === 'online' || hiddenDurationMs >= 30_000;
+    if (shouldResubscribe) {
+      void subscribeNotifications();
+      void resubscribeActiveTimelines();
+    }
   });
 
   try {
@@ -171,13 +211,10 @@ export async function logout(): Promise<void> {
 async function bootstrapUserAccount(pubkey: string): Promise<void> {
   const cfg = runtimeConfig();
   const cachedOwn = relayListMap.get(pubkey);
-  const hadCachedFollowing = following().length > 0;
 
-  // Start subscriptions immediately if we already have cached following & relay data.
-  if (hadCachedFollowing) {
-    void subscribeFollowingTimeline();
-    void subscribeNotifications();
-  }
+  // Start subscriptions immediately so the timeline and relay status are active right after reload.
+  void subscribeFollowingTimeline();
+  void subscribeNotifications();
 
   const bootstrapRelays = Array.from(
     new Set([
@@ -246,27 +283,32 @@ async function bootstrapUserAccount(pubkey: string): Promise<void> {
     }
   }
 
-  if (!hadCachedFollowing || followingChanged || relayListChanged) {
+  if (followingChanged || relayListChanged) {
     await discoverRelayLists(follows);
     await Promise.all([subscribeFollowingTimeline(), subscribeNotifications()]);
   } else {
-    void discoverRelayLists(follows);
+    void discoverRelayLists(follows).then((updated) => {
+      if (updated && userPubkey() === pubkey) {
+        void subscribeFollowingTimeline({ silent: true });
+      }
+    });
   }
   void pruneOldEvents();
 }
 
-async function discoverRelayLists(pubkeys: string[]): Promise<void> {
-  if (pubkeys.length === 0) return;
+async function discoverRelayLists(pubkeys: string[]): Promise<boolean> {
+  if (pubkeys.length === 0) return false;
   const nowSec = Math.floor(Date.now() / 1000);
   const ttlSec = 24 * 3600;
   const staleOrMissing = pubkeys.filter((pk) => {
     const cached = relayListMap.get(pk);
     return !cached || nowSec - cached.updated_at > ttlSec;
   });
-  if (staleOrMissing.length === 0) return;
+  if (staleOrMissing.length === 0) return false;
 
   const cfg = runtimeConfig();
   const chunkSize = 150;
+  let updated = false;
   for (let i = 0; i < staleOrMissing.length; i += chunkSize) {
     const chunk = staleOrMissing.slice(i, i + chunkSize);
     const evs = await relayPool.query(
@@ -274,8 +316,15 @@ async function discoverRelayLists(pubkeys: string[]): Promise<void> {
       { kinds: [10002], authors: chunk },
       3500,
     );
-    for (const ev of evs) await ingestRelayListEvent(ev);
+    for (const ev of evs) {
+      const prevUpdatedAt = relayListMap.get(ev.pubkey)?.updated_at ?? 0;
+      await ingestRelayListEvent(ev);
+      if (ev.created_at > prevUpdatedAt) {
+        updated = true;
+      }
+    }
   }
+  return updated;
 }
 
 export { getTargetEventId } from '../nostr/repost';
@@ -310,6 +359,7 @@ export {
   following,
   getOwnReadRelays,
   getOwnWriteRelays,
+  relayConnectionStatus,
   relayLists,
   runtimeConfig,
   signer,
