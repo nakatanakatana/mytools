@@ -23,6 +23,9 @@ const NotificationsView = lazy(() =>
 const ProfileView = lazy(() =>
   import('./features/profile/ProfileView').then((m) => ({ default: m.ProfileView })),
 );
+const FollowListView = lazy(() =>
+  import('./features/profile/FollowListView').then((m) => ({ default: m.FollowListView })),
+);
 const SettingsView = lazy(() =>
   import('./features/settings/SettingsView').then((m) => ({ default: m.SettingsView })),
 );
@@ -230,6 +233,14 @@ export function App() {
       {
         path: '/u/:id',
         component: () => <ProfileView onReply={openReply} />,
+      },
+      {
+        path: '/u/:id/following',
+        component: () => <FollowListView mode="following" />,
+      },
+      {
+        path: '/u/:id/followers',
+        component: () => <FollowListView mode="followers" />,
       },
       {
         path: '/e/:id',

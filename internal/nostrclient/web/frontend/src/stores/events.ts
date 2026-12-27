@@ -1,6 +1,7 @@
 import type { Event } from 'nostr-tools';
 import { createStore } from 'solid-js';
 import { db, type ProfileMetadata } from '../nostr/db';
+import { extractFollowersFromContacts, extractFollowingFromContacts } from '../nostr/follows';
 import { relayPool } from '../nostr/pool';
 import {
   buildReplyBatchPlan,
@@ -29,6 +30,12 @@ const [missingEvents, setMissingEvents] = createStore<Record<string, boolean>>({
 const [profiles, setProfiles] = createStore<Record<string, ProfileMetadata>>({});
 const [reactions, setReactions] = createStore<Record<string, ReactionSummary>>({});
 const [replyIds, setReplyIds] = createStore<Record<string, string[]>>({});
+const [userFollowing, setUserFollowing] = createStore<Record<string, string[]>>({});
+const [userFollowers, setUserFollowers] = createStore<Record<string, string[]>>({});
+
+const followingFetchedAt = new Map<string, number>();
+const followersFetchedAt = new Map<string, number>();
+const FOLLOW_LIST_TTL_MS = 120_000;
 
 const replyIdSets = new Map<string, Set<string>>();
 const replyQueue = new Map<string, string | undefined>();
@@ -346,6 +353,58 @@ export function requestEventReplies(eventId: string, authorPubkey?: string): voi
   }, REPLY_BATCH_DEBOUNCE_MS);
 }
 
+export async function fetchUserFollowing(pubkey: string, force = false): Promise<string[]> {
+  if (!pubkey) return [];
+  const lastFetched = followingFetchedAt.get(pubkey);
+  if (!force && lastFetched !== undefined && Date.now() - lastFetched < FOLLOW_LIST_TTL_MS) {
+    return userFollowing[pubkey] ?? [];
+  }
+
+  const cfg = runtimeConfig();
+  const userWrites = relayListMap.get(pubkey)?.write ?? [];
+  const relays = Array.from(
+    new Set([...userWrites, ...cfg.bootstrapRelays, ...getOwnReadRelays(), ...cfg.defaultRelays]),
+  ).slice(0, cfg.maxOutboxRelays);
+
+  const fetched = await relayPool.query(
+    relays,
+    { kinds: [3], authors: [pubkey], limit: 3 },
+    4500,
+  );
+  const list = extractFollowingFromContacts(fetched, pubkey);
+  setUserFollowing((draft) => {
+    draft[pubkey] = list;
+  });
+  followingFetchedAt.set(pubkey, Date.now());
+  return list;
+}
+
+export async function fetchUserFollowers(pubkey: string, force = false): Promise<string[]> {
+  if (!pubkey) return [];
+  const lastFetched = followersFetchedAt.get(pubkey);
+  if (!force && lastFetched !== undefined && Date.now() - lastFetched < FOLLOW_LIST_TTL_MS) {
+    return userFollowers[pubkey] ?? [];
+  }
+
+  const cfg = runtimeConfig();
+  const userReads = relayListMap.get(pubkey)?.read ?? [];
+  const relays = Array.from(
+    new Set([...userReads, ...cfg.bootstrapRelays, ...getOwnReadRelays(), ...cfg.defaultRelays]),
+  ).slice(0, cfg.maxOutboxRelays);
+
+  const fetched = await relayPool.query(
+    relays,
+    { kinds: [3], '#p': [pubkey], limit: 500 },
+    5000,
+  );
+  const list = extractFollowersFromContacts(fetched, pubkey);
+  setUserFollowers((draft) => {
+    draft[pubkey] = list;
+  });
+  followersFetchedAt.set(pubkey, Date.now());
+  return list;
+}
+
 export async function fetchEventReplies(
   eventId: string,
   authorPubkey?: string,
@@ -392,4 +451,8 @@ export {
   setMissingEvents,
   setProfiles,
   setReactions,
+  setUserFollowers,
+  setUserFollowing,
+  userFollowers,
+  userFollowing,
 };

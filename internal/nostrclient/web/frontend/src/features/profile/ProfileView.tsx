@@ -13,6 +13,8 @@ import {
 import type { MuteVisibility } from '../../nostr/mute';
 import {
   events,
+  fetchUserFollowers,
+  fetchUserFollowing,
   fetchUserNotes,
   following,
   followingTimelineIds,
@@ -21,6 +23,8 @@ import {
   relayLists,
   signer,
   toggleMutePubkey,
+  userFollowers,
+  userFollowing,
   userPubkey,
 } from '../../stores/nostr';
 import { getScrollState, saveScrollState, scheduleScrollRestore } from '../../stores/scroll';
@@ -73,8 +77,26 @@ export function ProfileView(props: ProfileViewProps) {
 
   const [fetchedNotes, setFetchedNotes] = createSignal<Event[]>([]);
   const [loadingNotes, setLoadingNotes] = createSignal(false);
+  const [loadingFollowCounts, setLoadingFollowCounts] = createSignal(false);
   const [muting, setMuting] = createSignal(false);
   const [muteMenuOpen, setMuteMenuOpen] = createSignal(false);
+
+  const followingCount = createMemo<number | null>(() => {
+    const pk = targetPubkey();
+    if (!pk) return null;
+    const cached = userFollowing[pk];
+    if (cached !== undefined) return cached.length;
+    if (isOwnProfile()) return following().length;
+    return null;
+  });
+
+  const followerCount = createMemo<number | null>(() => {
+    const pk = targetPubkey();
+    if (!pk) return null;
+    const cached = userFollowers[pk];
+    if (cached !== undefined) return cached.length;
+    return null;
+  });
 
   let activePubkey = '';
   let lastScrollY = 0;
@@ -95,11 +117,16 @@ export function ProfileView(props: ProfileViewProps) {
     }
   }
 
-  async function loadNotes(pk: string) {
+  async function loadNotes(pk: string, forceFollows = false) {
     if (!pk) return;
     setLoadingNotes(true);
+    setLoadingFollowCounts(true);
     try {
-      const list = await fetchUserNotes(pk);
+      const [list] = await Promise.all([
+        fetchUserNotes(pk),
+        fetchUserFollowing(pk, forceFollows),
+        fetchUserFollowers(pk, forceFollows),
+      ]);
       setFetchedNotes(list);
       if (pendingRestoreY !== null && !userScrolled && activePubkey === pk) {
         const y = pendingRestoreY;
@@ -108,6 +135,7 @@ export function ProfileView(props: ProfileViewProps) {
       }
     } finally {
       setLoadingNotes(false);
+      setLoadingFollowCounts(false);
     }
   }
 
@@ -201,7 +229,7 @@ export function ProfileView(props: ProfileViewProps) {
         </div>
         <button
           type="button"
-          onClick={() => void loadNotes(targetPubkey())}
+          onClick={() => void loadNotes(targetPubkey(), true)}
           class="p-1.5 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900"
           aria-label="更新"
         >
@@ -313,11 +341,24 @@ export function ProfileView(props: ProfileViewProps) {
           </Show>
 
           <div class="mt-3 flex flex-wrap gap-4 text-xs text-zinc-500 dark:text-zinc-400">
-            <Show when={isOwnProfile()}>
-              <span>
-                <strong class="text-zinc-900 dark:text-zinc-100">{following().length}</strong> フォロー中
-              </span>
-            </Show>
+            <a
+              href={`/u/${npub()}/following`}
+              class="hover:underline"
+            >
+              <strong class="text-zinc-900 dark:text-zinc-100">
+                {followingCount() !== null ? followingCount() : loadingFollowCounts() ? '...' : 0}
+              </strong>{' '}
+              フォロー中
+            </a>
+            <a
+              href={`/u/${npub()}/followers`}
+              class="hover:underline"
+            >
+              <strong class="text-zinc-900 dark:text-zinc-100">
+                {followerCount() !== null ? followerCount() : loadingFollowCounts() ? '...' : 0}
+              </strong>{' '}
+              フォロワー
+            </a>
             <Show when={userRelayList()}>
               {(rl) => (
                 <span>
