@@ -79,7 +79,8 @@ export function App() {
 
       const onKeyDown = (e: KeyboardEvent) => {
         if (!userPubkey()) return;
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.ctrlKey || e.metaKey) return;
+        if (e.altKey && e.key !== '?') return;
 
         if (e.key === 'Escape') {
           clearG();
