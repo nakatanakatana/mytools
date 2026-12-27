@@ -35,6 +35,7 @@ const ShortcutsHelpModal = lazy(() =>
   })),
 );
 import { authLoading, initApp, signer, userPubkey } from './stores/nostr';
+import { initI18n, t } from './stores/i18n';
 import { initTheme } from './stores/theme';
 import {
   isEditableTarget,
@@ -49,6 +50,7 @@ export function App() {
 
   onSettled(() => {
     initTheme();
+    initI18n();
     void initApp();
   });
 
@@ -155,7 +157,7 @@ export function App() {
         when={!authLoading()}
         fallback={
           <div class="min-h-[100dvh] flex items-center justify-center text-sm text-zinc-500 dark:text-zinc-400">
-            読み込み中...
+            {t('common.loading')}
           </div>
         }
       >
@@ -165,7 +167,7 @@ export function App() {
             <Loading
               fallback={
                 <div class="min-h-[100dvh] flex items-center justify-center text-sm text-zinc-500 dark:text-zinc-400">
-                  読み込み中...
+                  {t('common.loading')}
                 </div>
               }
             >
@@ -177,7 +179,7 @@ export function App() {
             <Loading
               fallback={
                 <div class="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">
-                  読み込み中...
+                  {t('common.loading')}
                 </div>
               }
             >
@@ -188,7 +190,7 @@ export function App() {
               <button
                 type="button"
                 onClick={openNewPost}
-                aria-label="新規投稿"
+                aria-label={t('nav.newPost')}
                 class="fixed right-4 bottom-20 z-30 w-14 h-14 rounded-full bg-violet-600 hover:bg-violet-500 active:scale-95 text-white shadow-xl shadow-violet-950/60 flex items-center justify-center transition"
               >
                 <Feather size={24} />

@@ -1,6 +1,7 @@
 import { Show, createSignal } from 'solid-js';
 import { ExternalLink, Play } from '../../components/Icons';
 import type { YouTubeVideoRef } from '../../nostr/content';
+import { t } from '../../stores/i18n';
 
 interface YouTubeCardProps {
   video: YouTubeVideoRef;
@@ -22,7 +23,7 @@ export function YouTubeCard(props: YouTubeCardProps) {
               type="button"
               onClick={() => setPlaying(true)}
               class="group relative w-full h-full block text-left"
-              aria-label="YouTube 動画を再生"
+              aria-label={t('note.playYouTube')}
             >
               <img
                 src={thumbUrl()}
@@ -56,7 +57,7 @@ export function YouTubeCard(props: YouTubeCardProps) {
           rel="noopener noreferrer"
           class="inline-flex items-center gap-1 hover:text-zinc-800 dark:hover:text-zinc-200"
         >
-          <span>YouTube で開く</span>
+          <span>{t('note.openOnYouTube')}</span>
           <ExternalLink size={11} />
         </a>
       </div>

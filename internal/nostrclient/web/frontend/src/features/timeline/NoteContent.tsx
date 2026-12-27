@@ -2,6 +2,7 @@ import type { Event } from 'nostr-tools';
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { X } from '../../components/Icons';
 import { RichText } from '../../components/RichText';
+import { t } from '../../stores/i18n';
 import {
   extractExternalUrls,
   extractMediaImages,
@@ -181,7 +182,7 @@ export function NoteContent(props: NoteContentProps) {
               setLightboxDialog(el);
               onCleanup(() => setLightboxDialog(null));
             }}
-            aria-label="添付画像の拡大表示"
+            aria-label={t('note.lightboxLabel')}
             {...({ closedby: 'any' } as Record<string, string>)}
             onClose={() => setLightboxUrl(null)}
             class="m-auto max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-2rem)] bg-transparent p-0 border-0 overflow-hidden backdrop:bg-black/90"
@@ -191,7 +192,7 @@ export function NoteContent(props: NoteContentProps) {
                 type="button"
                 autofocus
                 onClick={() => lightboxDialog()?.close()}
-                aria-label="閉じる"
+                aria-label={t('common.close')}
                 class="absolute top-2 right-2 z-10 p-2 rounded-full bg-black/70 text-white hover:bg-black/90 transition"
               >
                 <X size={20} />

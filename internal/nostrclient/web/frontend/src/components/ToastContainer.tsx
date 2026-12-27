@@ -1,4 +1,5 @@
 import { For, Show } from 'solid-js';
+import { t } from '../stores/i18n';
 import { dismissToast, toasts } from '../stores/toast';
 
 export function ToastContainer() {
@@ -24,7 +25,7 @@ export function ToastContainer() {
                   rel="noopener noreferrer"
                   class="px-2.5 py-1 rounded-lg bg-violet-600 text-white text-xs font-medium"
                 >
-                  {toast.actionLabel ?? '開く'}
+                  {toast.actionLabel ?? t('common.open')}
                 </a>
               </Show>
               <button

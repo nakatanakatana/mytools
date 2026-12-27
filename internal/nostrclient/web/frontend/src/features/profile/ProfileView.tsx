@@ -27,6 +27,7 @@ import {
   userFollowing,
   userPubkey,
 } from '../../stores/nostr';
+import { t } from '../../stores/i18n';
 import { getScrollState, saveScrollState, scheduleScrollRestore } from '../../stores/scroll';
 import { showToast } from '../../stores/toast';
 import { NoteCard } from '../timeline/NoteCard';
@@ -111,7 +112,7 @@ export function ProfileView(props: ProfileViewProps) {
     try {
       await toggleMutePubkey(pk, visibility);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'ミュート更新に失敗しました', 'error');
+      showToast(err instanceof Error ? err.message : t('profile.muteUpdateFailed'), 'error');
     } finally {
       setMuting(false);
     }
@@ -206,7 +207,7 @@ export function ProfileView(props: ProfileViewProps) {
   async function copyNpub() {
     if (!npub()) return;
     await navigator.clipboard.writeText(npub());
-    showToast('npub をコピーしました', 'success');
+    showToast(t('profile.npubCopied'), 'success');
   }
 
   return (
@@ -218,20 +219,20 @@ export function ProfileView(props: ProfileViewProps) {
               type="button"
               onClick={() => navigate(-1)}
               class="p-1.5 -ml-1.5 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-300"
-              aria-label="戻る"
+              aria-label={t('common.back')}
             >
               <ArrowLeft size={18} />
             </button>
           </Show>
           <span class="font-bold text-base truncate">
-            {profile()?.display_name || profile()?.name || 'プロフィール'}
+            {profile()?.display_name || profile()?.name || t('profile.title')}
           </span>
         </div>
         <button
           type="button"
           onClick={() => void loadNotes(targetPubkey(), true)}
           class="p-1.5 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900"
-          aria-label="更新"
+          aria-label={t('common.refresh')}
         >
           <RefreshCw size={16} class={loadingNotes() ? 'animate-spin' : ''} />
         </button>
@@ -241,7 +242,7 @@ export function ProfileView(props: ProfileViewProps) {
         when={targetPubkey()}
         fallback={
           <div class="py-16 text-center text-sm text-zinc-500">
-            無効なユーザー ID です
+            {t('profile.invalidUser')}
           </div>
         }
       >
@@ -258,7 +259,7 @@ export function ProfileView(props: ProfileViewProps) {
             </div>
             <Show when={isOwnProfile()}>
               <span class="text-xs px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300">
-                {signer()?.method === 'nip46' ? 'NIP-46 接続中' : '閲覧専用'}
+                {signer()?.method === 'nip46' ? t('profile.nip46Connected') : t('profile.readOnly')}
               </span>
             </Show>
             <Show when={!isOwnProfile() && signer()?.method === 'nip46'}>
@@ -280,7 +281,7 @@ export function ProfileView(props: ProfileViewProps) {
                   }`}
                 >
                   {isPubkeyMuted(targetPubkey()) ? <Volume2 size={14} /> : <VolumeX size={14} />}
-                  <span>{isPubkeyMuted(targetPubkey()) ? 'ミュート解除' : 'ミュート'}</span>
+                  <span>{isPubkeyMuted(targetPubkey()) ? t('profile.unmute') : t('profile.mute')}</span>
                 </button>
                 <Show when={muteMenuOpen()}>
                   <div class="absolute right-0 mt-1.5 w-48 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 z-30 text-xs">
@@ -290,7 +291,7 @@ export function ProfileView(props: ProfileViewProps) {
                       class="w-full px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center gap-2 text-zinc-800 dark:text-zinc-200"
                     >
                       <Lock size={13} class="text-violet-500" />
-                      <span>非公開でミュート（推奨）</span>
+                      <span>{t('profile.mutePrivate')}</span>
                     </button>
                     <button
                       type="button"
@@ -298,7 +299,7 @@ export function ProfileView(props: ProfileViewProps) {
                       class="w-full px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center gap-2 text-zinc-800 dark:text-zinc-200"
                     >
                       <Globe size={13} class="text-zinc-400" />
-                      <span>公開でミュート</span>
+                      <span>{t('profile.mutePublic')}</span>
                     </button>
                   </div>
                 </Show>
@@ -348,7 +349,7 @@ export function ProfileView(props: ProfileViewProps) {
               <strong class="text-zinc-900 dark:text-zinc-100">
                 {followingCount() !== null ? followingCount() : loadingFollowCounts() ? '...' : 0}
               </strong>{' '}
-              フォロー中
+              {t('profile.following')}
             </a>
             <a
               href={`/u/${npub()}/followers`}
@@ -357,7 +358,7 @@ export function ProfileView(props: ProfileViewProps) {
               <strong class="text-zinc-900 dark:text-zinc-100">
                 {followerCount() !== null ? followerCount() : loadingFollowCounts() ? '...' : 0}
               </strong>{' '}
-              フォロワー
+              {t('profile.followers')}
             </a>
             <Show when={userRelayList()}>
               {(rl) => (
@@ -374,7 +375,7 @@ export function ProfileView(props: ProfileViewProps) {
             each={displayNotes()}
             fallback={
               <div class="py-12 text-center text-sm text-zinc-500">
-                {loadingNotes() ? '投稿を読み込み中...' : '最近の投稿はまだ見つかりませんでした'}
+                {loadingNotes() ? t('profile.loadingNotes') : t('profile.noNotes')}
               </div>
             }
           >

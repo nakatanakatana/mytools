@@ -1,5 +1,6 @@
 import * as nip19 from 'nostr-tools/nip19';
 import type { Event } from 'nostr-tools/pure';
+import { t } from '../stores/i18n';
 
 export interface ParsedImeta {
   url: string;
@@ -243,10 +244,10 @@ export function stripImageUrlsFromText(content: string, imageUrls: string[]): st
 
 export function formatRelativeTime(unixSec: number): string {
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
-  if (diff < 60) return `${diff}秒`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}分`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}時間`;
-  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)}日`;
+  if (diff < 60) return t('time.seconds', { count: diff });
+  if (diff < 3600) return t('time.minutes', { count: Math.floor(diff / 60) });
+  if (diff < 86400) return t('time.hours', { count: Math.floor(diff / 3600) });
+  if (diff < 86400 * 7) return t('time.days', { count: Math.floor(diff / 86400) });
   const d = new Date(unixSec * 1000);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }

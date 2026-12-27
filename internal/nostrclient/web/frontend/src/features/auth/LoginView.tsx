@@ -2,6 +2,7 @@ import * as nip19 from 'nostr-tools/nip19';
 import { Show, createEffect, createSignal, onSettled } from 'solid-js';
 import { Copy, ExternalLink, KeyRound, QrCode, Smartphone } from '../../components/Icons';
 import { beginNostrConnectFlow, type NostrConnectFlow } from '../../nostr/signer/nip46';
+import { resolveLocale, setLanguageMode, t } from '../../stores/i18n';
 import {
   activateSigner,
   loginReadOnly,
@@ -57,25 +58,25 @@ export function LoginView() {
       .then(setQrDataUrl);
 
     setConnecting(true);
-    setStatusMessage('リレーに接続してサイナーの承認を待機中...');
+    setStatusMessage(t('login.waitingApproval'));
     void flow
       .waitForConnection({
         onStatus: setStatusMessage,
         onAuthUrl: (authUrl) => {
-          showToast('サイナー承認が必要です', 'info', {
+          showToast(t('login.authRequired'), 'info', {
             durationMs: 12000,
-            actionLabel: '承認画面を開く',
+            actionLabel: t('login.openAuthScreen'),
             actionUrl: authUrl,
           });
         },
       })
       .then(async (adapter) => {
         await activateSigner(adapter);
-        showToast('NIP-46 でログインしました', 'success');
+        showToast(t('login.nip46LoggedIn'), 'success');
       })
       .catch((err) => {
         if (activeFlow === flow) {
-          const msg = err instanceof Error ? err.message : '接続に失敗しました';
+          const msg = err instanceof Error ? err.message : t('login.connectFailed');
           console.warn('nostrconnect error', err);
           setConnecting(false);
           setStatusMessage('');
@@ -89,7 +90,7 @@ export function LoginView() {
     const uri = connectUri();
     if (!uri) return;
     await navigator.clipboard.writeText(uri);
-    showToast('nostrconnect:// URI をコピーしました', 'success');
+    showToast(t('login.uriCopied'), 'success');
   }
 
   async function handleBunkerSubmit(e: SubmitEvent) {
@@ -98,9 +99,9 @@ export function LoginView() {
     setConnecting(true);
     try {
       await loginWithBunker(bunkerInput());
-      showToast('Bunker に接続しました', 'success');
+      showToast(t('login.bunkerConnected'), 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Bunker 接続に失敗しました', 'error');
+      showToast(err instanceof Error ? err.message : t('login.bunkerFailed'), 'error');
     } finally {
       setConnecting(false);
     }
@@ -115,15 +116,15 @@ export function LoginView() {
       let hex = raw;
       if (raw.startsWith('npub1')) {
         const decoded = nip19.decode(raw);
-        if (decoded.type !== 'npub') throw new Error('無効な npub です');
+        if (decoded.type !== 'npub') throw new Error(t('login.invalidNpub'));
         hex = decoded.data;
       } else if (!/^[0-9a-f]{64}$/i.test(raw)) {
-        throw new Error('npub1... または 64文字の hex 公開鍵を入力してください');
+        throw new Error(t('login.invalidPubkeyFormat'));
       }
       await loginReadOnly(hex);
-      showToast('読み取り専用モードでログインしました', 'success');
+      showToast(t('login.readOnlyLoggedIn'), 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'ログインに失敗しました', 'error');
+      showToast(err instanceof Error ? err.message : t('login.loginFailed'), 'error');
     } finally {
       setConnecting(false);
     }
@@ -131,13 +132,22 @@ export function LoginView() {
 
   return (
     <div class="min-h-[100dvh] flex flex-col justify-center px-5 py-8 max-w-md mx-auto">
+      <div class="flex justify-end mb-2">
+        <button
+          type="button"
+          onClick={() => setLanguageMode(resolveLocale() === 'ja' ? 'en' : 'ja')}
+          class="px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition"
+        >
+          {resolveLocale() === 'ja' ? 'English' : '日本語'}
+        </button>
+      </div>
       <div class="mb-6 text-center">
         <div class="w-14 h-14 mx-auto mb-3 rounded-2xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-400">
           <KeyRound size={28} />
         </div>
         <h1 class="text-2xl font-bold tracking-tight">{runtimeConfig().appName}</h1>
         <p class="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-          NIP-46 (Amber / Bunker) で安全にログイン
+          {t('login.subtitle')}
         </p>
       </div>
 
@@ -149,7 +159,7 @@ export function LoginView() {
             tab() === 'amber' ? 'bg-violet-600 text-white' : 'text-zinc-600 dark:text-zinc-400'
           }`}
         >
-          Amber / QR
+          {t('login.tabAmber')}
         </button>
         <button
           type="button"
@@ -158,7 +168,7 @@ export function LoginView() {
             tab() === 'bunker' ? 'bg-violet-600 text-white' : 'text-zinc-600 dark:text-zinc-400'
           }`}
         >
-          Bunker URI
+          {t('login.tabBunker')}
         </button>
         <button
           type="button"
@@ -167,14 +177,14 @@ export function LoginView() {
             tab() === 'readonly' ? 'bg-violet-600 text-white' : 'text-zinc-600 dark:text-zinc-400'
           }`}
         >
-          閲覧のみ
+          {t('login.tabReadOnly')}
         </button>
       </div>
 
       <Show when={tab() === 'amber'}>
         <div class="rounded-2xl bg-zinc-50 dark:bg-zinc-900/80 border border-zinc-200 dark:border-zinc-800 p-5 flex flex-col items-center gap-4">
           <p class="text-xs text-zinc-500 dark:text-zinc-400 text-center leading-relaxed">
-            Android 端末で Amber を使用している場合は下のボタンから直接接続できます。別端末のサイナーからは QR コードを読み取ってください。
+            {t('login.amberDesc')}
           </p>
 
           <Show when={connectUri()}>
@@ -183,7 +193,7 @@ export function LoginView() {
               class="w-full py-3 px-4 rounded-xl bg-violet-600 hover:bg-violet-500 active:scale-[0.99] text-white font-semibold text-sm flex items-center justify-center gap-2 transition"
             >
               <Smartphone size={18} />
-              <span>Amber / サイナーアプリで開く</span>
+              <span>{t('login.openAmber')}</span>
               <ExternalLink size={14} />
             </a>
           </Show>
@@ -201,7 +211,7 @@ export function LoginView() {
               class="flex-1 py-2.5 px-3 rounded-xl bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-xs font-medium flex items-center justify-center gap-1.5"
             >
               <Copy size={14} />
-              <span>URI をコピー</span>
+              <span>{t('login.copyUri')}</span>
             </button>
             <button
               type="button"
@@ -209,7 +219,7 @@ export function LoginView() {
               class="py-2.5 px-3 rounded-xl bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-xs font-medium flex items-center justify-center gap-1.5"
             >
               <QrCode size={14} />
-              <span>再生成</span>
+              <span>{t('login.regenerate')}</span>
             </button>
           </div>
 
@@ -224,7 +234,7 @@ export function LoginView() {
           </Show>
 
           <p class="text-[11px] text-zinc-500 text-center break-all">
-            接続リレー: {runtimeConfig().nip46Relays.join(', ')}
+            {t('login.connectRelays', { relays: runtimeConfig().nip46Relays.join(', ') })}
           </p>
         </div>
       </Show>
@@ -236,13 +246,13 @@ export function LoginView() {
         >
           <div>
             <label class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
-              bunker:// URI または NIP-05 (nsec.app 等)
+              {t('login.bunkerLabel')}
             </label>
             <textarea
               rows={3}
               value={bunkerInput()}
               onInput={(e) => setBunkerInput(e.currentTarget.value)}
-              placeholder="bunker://... または name@nsec.app"
+              placeholder={t('login.bunkerPlaceholder')}
               class="w-full rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-violet-500"
             />
           </div>
@@ -251,7 +261,7 @@ export function LoginView() {
             disabled={connecting()}
             class="w-full py-3 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white font-semibold text-sm transition"
           >
-            {connecting() ? '接続中...' : 'Bunker に接続'}
+            {connecting() ? t('login.connecting') : t('login.connectBunker')}
           </button>
         </form>
       </Show>
@@ -263,7 +273,7 @@ export function LoginView() {
         >
           <div>
             <label class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
-              公開鍵 (npub1... または hex)
+              {t('login.pubkeyLabel')}
             </label>
             <input
               type="text"
@@ -278,7 +288,7 @@ export function LoginView() {
             disabled={connecting()}
             class="w-full py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-white font-semibold text-sm transition"
           >
-            読み取り専用で閲覧
+            {t('login.viewReadOnly')}
           </button>
         </form>
       </Show>

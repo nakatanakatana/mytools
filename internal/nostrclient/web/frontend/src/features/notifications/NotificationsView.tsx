@@ -11,6 +11,7 @@ import {
   markNotificationsRead,
   profiles,
 } from '../../stores/nostr';
+import { t } from '../../stores/i18n';
 import { getScrollState, saveScrollState, scheduleScrollRestore } from '../../stores/scroll';
 import { NoteCard } from '../timeline/NoteCard';
 
@@ -48,7 +49,7 @@ export function NotificationsView(props: NotificationsViewProps) {
       <header class="sticky top-0 z-20 bg-white/85 dark:bg-black/85 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800/80 safe-top">
         <div class="max-w-xl mx-auto">
           <div class="px-4 h-12 flex items-center justify-between">
-            <span class="font-bold text-base">通知</span>
+            <span class="font-bold text-base">{t('notifications.title')}</span>
           </div>
           <div class="grid grid-cols-3 text-xs font-medium">
             <button
@@ -58,7 +59,7 @@ export function NotificationsView(props: NotificationsViewProps) {
                 filter() === 'all' ? 'border-violet-500 text-zinc-900 dark:text-zinc-100' : 'border-transparent text-zinc-500'
               }`}
             >
-              すべて
+              {t('notifications.tabAll')}
             </button>
             <button
               type="button"
@@ -69,7 +70,7 @@ export function NotificationsView(props: NotificationsViewProps) {
                   : 'border-transparent text-zinc-500'
               }`}
             >
-              リプライ
+              {t('notifications.tabReplies')}
             </button>
             <button
               type="button"
@@ -80,7 +81,7 @@ export function NotificationsView(props: NotificationsViewProps) {
                   : 'border-transparent text-zinc-500'
               }`}
             >
-              リアクション
+              {t('notifications.tabReactions')}
             </button>
           </div>
         </div>
@@ -91,7 +92,7 @@ export function NotificationsView(props: NotificationsViewProps) {
           when={groups().length > 0}
           fallback={
             <div class="py-16 text-center text-sm text-zinc-500">
-              通知はまだありません
+              {t('notifications.empty')}
             </div>
           }
         >
@@ -146,10 +147,10 @@ export function NotificationsView(props: NotificationsViewProps) {
                         {firstName()}
                       </a>
                       <Show when={group.events.length > 1}>
-                        <span> さん他 {group.events.length - 1} 人</span>
+                        <span>{t('notifications.andOthers', { count: group.events.length - 1 })}</span>
                       </Show>
                       <span>
-                        {group.kind === 7 ? ' がいいねしました' : ' がリポストしました'}
+                        {group.kind === 7 ? t('notifications.liked') : t('notifications.reposted')}
                       </span>
                     </p>
                     <Show when={targetNote()}>

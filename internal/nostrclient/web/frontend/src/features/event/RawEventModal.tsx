@@ -1,6 +1,7 @@
 import type { Event } from 'nostr-tools/pure';
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { Copy, X } from '../../components/Icons';
+import { t } from '../../stores/i18n';
 import { showToast } from '../../stores/toast';
 
 interface RawEventModalProps {
@@ -62,9 +63,9 @@ export function RawEventModal(props: RawEventModalProps) {
     if (!json) return;
     try {
       await navigator.clipboard.writeText(json);
-      showToast('イベント JSON をコピーしました', 'success');
+      showToast(t('event.jsonCopied'), 'success');
     } catch {
-      showToast('コピーに失敗しました', 'error');
+      showToast(t('common.copyFailed'), 'error');
     }
   }
 
@@ -83,7 +84,7 @@ export function RawEventModal(props: RawEventModalProps) {
         >
           <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 shrink-0">
             <h1 id="raw-event-dialog-title" class="text-sm font-bold truncate">
-              イベント JSON (kind: {ev().kind})
+              {t('event.rawModalTitle', { kind: ev().kind })}
             </h1>
             <div class="flex items-center gap-1.5 shrink-0">
               <button
@@ -92,13 +93,13 @@ export function RawEventModal(props: RawEventModalProps) {
                 class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition"
               >
                 <Copy size={14} />
-                <span>JSON をコピー</span>
+                <span>{t('event.copyJson')}</span>
               </button>
               <button
                 type="button"
                 autofocus
                 onClick={() => dialogEl()?.close()}
-                aria-label="閉じる"
+                aria-label={t('common.close')}
                 class="p-1.5 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition"
               >
                 <X size={18} />

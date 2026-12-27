@@ -22,6 +22,7 @@ import {
   signer,
   userPubkey,
 } from './session';
+import { t } from './i18n';
 import { showToast } from './toast';
 
 const [muteList, setMuteList] = createSignal<MuteList>(EMPTY_MUTE_LIST);
@@ -112,7 +113,7 @@ export function isPubkeyMuted(pubkey: string): boolean {
 async function saveAndPublishMuteList(next: MuteList): Promise<void> {
   const currentSigner = signer();
   const pk = userPubkey();
-  if (!currentSigner || !pk) throw new Error('ログインが必要です');
+  if (!currentSigner || !pk) throw new Error(t('auth.loginRequired'));
 
   const prev = muteList();
   const updated: MuteList = {
@@ -148,8 +149,10 @@ export async function toggleMutePubkey(
   await saveAndPublishMuteList(next);
   showToast(
     exists
-      ? 'ミュートを解除しました'
-      : `ユーザーを${visibility === 'private' ? '非公開' : '公開'}ミュートに追加しました`,
+      ? t('mute.unmutedToast')
+      : visibility === 'private'
+        ? t('mute.userAddedPrivate')
+        : t('mute.userAddedPublic'),
     'info',
   );
 }
@@ -164,7 +167,9 @@ export async function addMuteWord(
   if (cur.words.includes(word)) return;
   await saveAndPublishMuteList(withAddedMuteTag(cur, 'word', word, visibility));
   showToast(
-    `「${word}」を${visibility === 'private' ? '非公開' : '公開'}ミュートワードに追加しました`,
+    visibility === 'private'
+      ? t('mute.wordAddedPrivate', { word })
+      : t('mute.wordAddedPublic', { word }),
     'success',
   );
 }
@@ -172,7 +177,7 @@ export async function addMuteWord(
 export async function removeMuteWord(word: string): Promise<void> {
   const cur = muteList();
   await saveAndPublishMuteList(withRemovedMuteTag(cur, 'word', word));
-  showToast(`「${word}」を削除しました`, 'info');
+  showToast(t('mute.wordRemoved', { word }), 'info');
 }
 
 export async function addMuteHashtag(
@@ -185,7 +190,9 @@ export async function addMuteHashtag(
   if (cur.hashtags.includes(tag)) return;
   await saveAndPublishMuteList(withAddedMuteTag(cur, 't', tag, visibility));
   showToast(
-    `#${tag} を${visibility === 'private' ? '非公開' : '公開'}ミュートに追加しました`,
+    visibility === 'private'
+      ? t('mute.tagAddedPrivate', { tag })
+      : t('mute.tagAddedPublic', { tag }),
     'success',
   );
 }
@@ -193,7 +200,7 @@ export async function addMuteHashtag(
 export async function removeMuteHashtag(tag: string): Promise<void> {
   const cur = muteList();
   await saveAndPublishMuteList(withRemovedMuteTag(cur, 't', tag));
-  showToast(`#${tag} を削除しました`, 'info');
+  showToast(t('mute.tagRemoved', { tag }), 'info');
 }
 
 export { muteList };

@@ -3,6 +3,7 @@ import { For, Show, createSignal, onSettled } from 'solid-js';
 import { ImagePlus, Loader2, X } from '../../components/Icons';
 import { processImageForUpload, type ProcessedImage } from '../../nostr/media/processor';
 import { profiles, publishNote, uploadConfig } from '../../stores/nostr';
+import { t } from '../../stores/i18n';
 import { showToast } from '../../stores/toast';
 
 interface ComposerModalProps {
@@ -47,7 +48,7 @@ export function ComposerModal(props: ComposerModalProps) {
         const previewUrl = URL.createObjectURL(processed.blob);
         setImages((prev) => [...prev, { previewUrl, processed }]);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '画像の処理に失敗しました', 'error');
+        showToast(err instanceof Error ? err.message : t('composer.imageProcessFailed'), 'error');
       }
     }
   }
@@ -73,7 +74,7 @@ export function ComposerModal(props: ComposerModalProps) {
       });
       resetAndClose();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '投稿に失敗しました', 'error');
+      showToast(err instanceof Error ? err.message : t('composer.postFailed'), 'error');
     } finally {
       setSubmitting(false);
       setStatusText('');
@@ -90,7 +91,7 @@ export function ComposerModal(props: ComposerModalProps) {
               onClick={resetAndClose}
               class="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
             >
-              キャンセル
+              {t('common.cancel')}
             </button>
             <button
               type="button"
@@ -101,7 +102,7 @@ export function ComposerModal(props: ComposerModalProps) {
               <Show when={submitting()}>
                 <Loader2 size={14} class="animate-spin" />
               </Show>
-              <span>{props.replyTo ? '返信' : '投稿'}</span>
+              <span>{props.replyTo ? t('composer.reply') : t('composer.post')}</span>
             </button>
           </div>
 
@@ -113,7 +114,7 @@ export function ComposerModal(props: ComposerModalProps) {
                     profiles[target().pubkey]?.name ||
                     target().pubkey.slice(0, 8)}
                 </span>{' '}
-                への返信:
+                {t('composer.replyingTo')}
                 <p class="mt-0.5 line-clamp-2 text-zinc-700 dark:text-zinc-300">{target().content}</p>
               </div>
             )}
@@ -134,7 +135,7 @@ export function ComposerModal(props: ComposerModalProps) {
                   resetAndClose();
                 }
               }}
-              placeholder="いまどうしてる？ (Ctrl+Enter で送信)"
+              placeholder={t('composer.placeholder')}
               class="w-full bg-transparent text-base text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none resize-none"
             />
 
@@ -183,12 +184,12 @@ export function ComposerModal(props: ComposerModalProps) {
                 disabled={images().length >= 4 || submitting()}
                 onClick={() => fileInputRef?.click()}
                 class="p-2 rounded-full text-violet-400 hover:bg-violet-500/10 disabled:opacity-40"
-                title="画像を追加 (EXIF自動削除)"
+                title={t('composer.addImageTitle')}
               >
                 <ImagePlus size={20} />
               </button>
               <span class="text-[11px] text-zinc-500">
-                {uploadConfig().provider === 'blossom' ? 'Blossom' : 'NIP-96'} · EXIF除去
+                {uploadConfig().provider === 'blossom' ? 'Blossom' : 'NIP-96'} · {t('composer.exifStripped')}
               </span>
             </div>
             <span class="text-xs text-zinc-500">{content().length}</span>
