@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.20.0](https://github.com/nakatanakatana/mytools/compare/v0.19.3...v0.20.0) - 2026-12-27
+
+### Maintenance & Others
+- feat(nostr-client): add raw event JSON modal in event detail view by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/555
+- Update dependency vite to v8.4.6 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/558
+- Update module github.com/moznion/go-sqletch to v0.0.13 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/559
+- fix(nostr-client): ignore npub embedded in HTTP URLs when extracting profile mentions by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/556
+- Update github.com/envoyproxy/go-control-plane/envoy digest to 797fe30 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/554
+- fix(nostr-client): reliably scroll to top when showing pending new notes by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/560
+- fix(nostr-client): allow alt-modified ? and . symbol shortcuts on compact keyboards by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/561
+- feat(nostr-client): display following/follower counts and add follow list pages by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/562
+
 ## [v0.19.3](https://github.com/nakatanakatana/mytools/compare/v0.19.2...v0.19.3) - 2026-12-26
 
 ### Maintenance & Others
