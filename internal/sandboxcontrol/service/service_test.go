@@ -586,3 +586,53 @@ func TestService_OverviewExcludesUnclaimedWarmPoolStandbySandboxes(t *testing.T)
 	require.Len(t, data.Sandboxes, 1)
 	assert.Equal(t, "active-1", data.Sandboxes[0].Name)
 }
+
+func TestService_AutomationSandboxOperatorTakeoverAndUserIsolation(t *testing.T) {
+	fc := newFakeClient()
+	fc.sandboxes["auto-sb"] = k8s.SandboxInfo{Name: "auto-sb", UID: "uid-auto", Owner: "automation", Ready: true}
+	fc.sandboxes["bob-sb"] = k8s.SandboxInfo{Name: "bob-sb", UID: "uid-bob", Owner: "bob@example.com", Ready: true}
+	fc.sandboxes["alice-sb"] = k8s.SandboxInfo{Name: "alice-sb", UID: "uid-alice", Owner: "alice@example.com", Ready: true}
+
+	cfg := config.Default()
+	cfg.AutomationOwner = "automation"
+	svc := New(cfg, fc)
+
+	ctx := t.Context()
+
+	// Authenticated human operator (alice) can preview, read logs, verify access, and see automation-owned sandbox.
+	sb, err := svc.EnsureRunningAndReady(ctx, "alice@example.com", "auto-sb")
+	require.NoError(t, err)
+	assert.Equal(t, "auto-sb", sb.Name)
+
+	logs, err := svc.GetLogs(ctx, "alice@example.com", "auto-sb", 50)
+	require.NoError(t, err)
+	assert.Equal(t, "hello log\n", logs)
+
+	sb, err = svc.VerifySandboxAccess(ctx, "alice@example.com", "auto-sb")
+	require.NoError(t, err)
+	assert.Equal(t, "uid-auto", sb.UID)
+
+	ov, err := svc.OverviewFor(ctx, "alice@example.com")
+	require.NoError(t, err)
+	names := make([]string, 0, len(ov.Sandboxes))
+	for _, s := range ov.Sandboxes {
+		names = append(names, s.Name)
+	}
+	assert.ElementsMatch(t, []string{"alice-sb", "auto-sb"}, names)
+
+	// Strict isolation between human users is preserved: alice cannot access bob's sandbox.
+	_, err = svc.EnsureRunningAndReady(ctx, "alice@example.com", "bob-sb")
+	assert.ErrorIs(t, err, owner.ErrForbidden)
+	_, err = svc.GetLogs(ctx, "alice@example.com", "bob-sb", 50)
+	assert.ErrorIs(t, err, owner.ErrForbidden)
+	_, err = svc.VerifySandboxAccess(ctx, "alice@example.com", "bob-sb")
+	assert.ErrorIs(t, err, owner.ErrForbidden)
+
+	// Unauthenticated callers cannot access automation-owned sandboxes.
+	_, err = svc.VerifySandboxAccess(ctx, "", "auto-sb")
+	assert.ErrorIs(t, err, owner.ErrForbidden)
+
+	// Missing sandbox returns ErrSandboxNotFound.
+	_, err = svc.VerifySandboxAccess(ctx, "alice@example.com", "does-not-exist")
+	assert.ErrorIs(t, err, ErrSandboxNotFound)
+}

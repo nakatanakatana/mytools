@@ -22,9 +22,10 @@ type Grant struct {
 	Repositories []string          `json:"repositories,omitempty"`
 	Permissions  map[string]string `json:"permissions,omitempty"`
 	GCPSA        string            `json:"gcp_sa,omitempty"`
-	GCPScopes    []string          `json:"gcp_scopes,omitempty"`
-	AllowedTools []string          `json:"allowed_tools,omitempty"`
-	ExpiresAt    *time.Time        `json:"expires_at,omitempty"`
+	GCPScopes         []string          `json:"gcp_scopes,omitempty"`
+	AllowedTools      []string          `json:"allowed_tools,omitempty"`
+	AllowedNamespaces []string          `json:"allowed_namespaces,omitempty"`
+	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
 	CreatedAt    *time.Time        `json:"created_at,omitempty"`
 	UpdatedAt    *time.Time        `json:"updated_at,omitempty"`
 }
@@ -36,9 +37,10 @@ type GrantRequest struct {
 	Repositories []string          `json:"repositories,omitempty"`
 	Permissions  map[string]string `json:"permissions,omitempty"`
 	GCPSA        string            `json:"gcp_sa,omitempty"`
-	GCPScopes    []string          `json:"gcp_scopes,omitempty"`
-	AllowedTools []string          `json:"allowed_tools,omitempty"`
-	TTLSeconds   int64             `json:"ttl_seconds,omitempty"`
+	GCPScopes         []string          `json:"gcp_scopes,omitempty"`
+	AllowedTools      []string          `json:"allowed_tools,omitempty"`
+	AllowedNamespaces []string          `json:"allowed_namespaces,omitempty"`
+	TTLSeconds        int64             `json:"ttl_seconds,omitempty"`
 	ExpiresAt    *time.Time        `json:"expires_at,omitempty"`
 	OAuth        *OAuthTokens      `json:"oauth,omitempty"`
 }
@@ -105,6 +107,16 @@ func (c *Client) DeleteGrant(ctx context.Context, sandboxID, provider string) er
 	if err != nil {
 		return err
 	}
+	return c.do(httpReq, nil)
+}
+
+// RevokeGrant explicitly revokes one provider grant via POST .../revoke.
+func (c *Client) RevokeGrant(ctx context.Context, sandboxID, provider string) error {
+	httpReq, err := c.newRequest(ctx, http.MethodPost, sandboxID, provider, nil)
+	if err != nil {
+		return err
+	}
+	httpReq.URL.Path += "/revoke"
 	return c.do(httpReq, nil)
 }
 

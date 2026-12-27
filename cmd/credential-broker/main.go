@@ -214,7 +214,7 @@ func buildProviders(cfg config.Config, tokenStore provider.OAuthTokenStore) (*pr
 	if err != nil {
 		return nil, fmt.Errorf("init Slack provider: %w", err)
 	}
-	providers = append(providers, github, provider.NewGrafana(), slack)
+	providers = append(providers, github, provider.NewGrafana(), slack, provider.NewK8s())
 	if cfg.GCPWIFAudience != "" {
 		gcp, err := provider.NewGCP(provider.GCPOptions{
 			WIFAudience:       cfg.GCPWIFAudience,

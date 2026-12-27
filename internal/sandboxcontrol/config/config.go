@@ -35,6 +35,7 @@ const (
 	DefaultIdleSuspendInterval      = time.Minute
 	DefaultPushPollInterval         = 10 * time.Second
 	DefaultVAPIDSubject             = "mailto:sandbox-control@example.com"
+	DefaultAutomationOwner          = "automation"
 )
 
 var (
@@ -86,6 +87,11 @@ type Config struct {
 	VAPIDPublicKey                  string
 	VAPIDPrivateKey                 string
 	VAPIDSubject                    string
+	TriggerRulesPath                string
+	AlertmanagerHookID              string
+	AlertmanagerHookToken           string
+	AutomationDBPath                string
+	AutomationOwner                 string
 	Kubeconfig                      string
 }
 
@@ -133,6 +139,11 @@ func Default() Config {
 		VAPIDPublicKey:                  os.Getenv("VAPID_PUBLIC_KEY"),
 		VAPIDPrivateKey:                 os.Getenv("VAPID_PRIVATE_KEY"),
 		VAPIDSubject:                    envOrDefault("VAPID_SUBJECT", DefaultVAPIDSubject),
+		TriggerRulesPath:                os.Getenv("TRIGGER_RULES_PATH"),
+		AlertmanagerHookID:              os.Getenv("ALERTMANAGER_HOOK_ID"),
+		AlertmanagerHookToken:           os.Getenv("ALERTMANAGER_HOOK_TOKEN"),
+		AutomationDBPath:                os.Getenv("AUTOMATION_DB_PATH"),
+		AutomationOwner:                 envOrDefault("AUTOMATION_OWNER", DefaultAutomationOwner),
 		Kubeconfig:                      os.Getenv("KUBECONFIG"),
 	}
 	return cfg
@@ -177,6 +188,11 @@ func Parse(args []string) (Config, error) {
 	fs.BoolVar(&cfg.DisablePodExec, "disable-pod-exec", cfg.DisablePodExec, "Disable direct pods/exec access.")
 	fs.BoolVar(&cfg.IdleSuspendEnabled, "idle-suspend-enabled", cfg.IdleSuspendEnabled, "Automatically suspend idle persistent sandboxes when pty-supervisor reports can_suspend=true.")
 	fs.DurationVar(&cfg.IdleSuspendInterval, "idle-suspend-interval", cfg.IdleSuspendInterval, "Polling interval for automatic idle sandbox suspension.")
+	fs.StringVar(&cfg.TriggerRulesPath, "trigger-rules-path", cfg.TriggerRulesPath, "Path to declarative trigger rules YAML file.")
+	fs.StringVar(&cfg.AlertmanagerHookID, "alertmanager-hook-id", cfg.AlertmanagerHookID, "Initial dynamic webhook ID registered for Alertmanager.")
+	fs.StringVar(&cfg.AlertmanagerHookToken, "alertmanager-hook-token", cfg.AlertmanagerHookToken, "Bearer token for the initial Alertmanager dynamic webhook.")
+	fs.StringVar(&cfg.AutomationDBPath, "automation-db-path", cfg.AutomationDBPath, "Path to SQLite database for dynamic hooks and runs.")
+	fs.StringVar(&cfg.AutomationOwner, "automation-owner", cfg.AutomationOwner, "Owner label assigned to automation-created sandboxes.")
 	fs.StringVar(&cfg.Kubeconfig, "kubeconfig", cfg.Kubeconfig, "Path to kubeconfig file (uses in-cluster config if empty).")
 
 	if err := fs.Parse(args); err != nil {

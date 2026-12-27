@@ -343,16 +343,57 @@ func (s *Supervisor) handleOSC(code int, body string) {
 	}
 }
 
+// ErrPTYNotRunning is returned when input is sent before the supervised PTY is active.
+var ErrPTYNotRunning = errors.New("pty is not running")
+
 // WriteInput forwards user keystrokes to the active PTY.
 func (s *Supervisor) WriteInput(p []byte) error {
 	s.mu.Lock()
 	ptmx := s.ptmx
 	s.mu.Unlock()
 	if ptmx == nil {
-		return errors.New("pty is not running")
+		return ErrPTYNotRunning
 	}
 	_, err := ptmx.Write(p)
 	return err
+}
+
+// SendPrompt injects a prompt string into the active PTY. Multi-line prompts are
+// wrapped in bracketed paste sequences so interactive TUIs treat them as a single
+// input block. When submit is true, a carriage return is appended to submit the prompt.
+func (s *Supervisor) SendPrompt(prompt string, submit bool) (int, error) {
+	if strings.TrimSpace(prompt) == "" {
+		return 0, errors.New("prompt must not be empty")
+	}
+	s.mu.Lock()
+	ptmx := s.ptmx
+	s.mu.Unlock()
+	if ptmx == nil {
+		return 0, ErrPTYNotRunning
+	}
+
+	var payload []byte
+	if strings.ContainsAny(prompt, "\r\n") {
+		payload = make([]byte, 0, len(prompt)+16)
+		payload = append(payload, "\x1b[200~"...)
+		payload = append(payload, prompt...)
+		payload = append(payload, "\x1b[201~"...)
+	} else {
+		payload = []byte(prompt)
+	}
+
+	n, err := ptmx.Write(payload)
+	if err != nil {
+		return n, err
+	}
+	if submit {
+		m, err := ptmx.Write([]byte{'\r'})
+		n += m
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // Resize updates the active PTY window dimensions.

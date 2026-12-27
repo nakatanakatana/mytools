@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nakatanakatana/mytools/internal/ptysupervisor"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/automation"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
@@ -24,7 +26,7 @@ import (
 	"github.com/nakatanakatana/mytools/internal/webpush"
 )
 
-//go:embed templates/index.html templates/sw.js templates/manifest.json
+//go:embed templates/index.html templates/runs.html templates/run_detail.html templates/sw.js templates/manifest.json
 var templateFS embed.FS
 
 // ControlService is the subset of service.Service needed by the HTTP layer.
@@ -45,6 +47,7 @@ type ControlService interface {
 	PutGrant(ctx context.Context, requester, sandboxName, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error)
 	DeleteGrant(ctx context.Context, requester, sandboxName, provider string) error
 	SyncSandboxMCP(ctx context.Context, sandboxName string)
+	VerifySandboxAccess(ctx context.Context, requester, name string) (*k8s.SandboxInfo, error)
 }
 
 // GitHubAuthService abstracts GitHub App Device Flow and credential-broker GitHub grant operations.
@@ -74,6 +77,17 @@ type SlackAuthService interface {
 	CompleteAuth(ctx context.Context, code, state, cookieState, userOwner string) (sandboxID string, err error)
 }
 
+// AutomationService handles dynamic webhooks, trigger rules, and automation Runs.
+type AutomationService interface {
+	HandleWebhook(ctx context.Context, hookID, authHeader, sigHeader string, body []byte) (automation.WebhookResult, int, error)
+	CreateHook(ctx context.Context, req automation.CreateHookRequest) (*automation.CreateHookResponse, error)
+	GetHook(ctx context.Context, id string) (*automation.Hook, error)
+	ListHooks(ctx context.Context) ([]automation.Hook, error)
+	DeleteHook(ctx context.Context, id string) error
+	ListRuns(ctx context.Context, limit int) ([]automation.Run, error)
+	GetRun(ctx context.Context, id string) (*automation.Run, error)
+}
+
 const slackOAuthStateCookie = "sandbox_slack_oauth_state"
 
 // Server serves the Web UI, health probes, JSON API, and preview reverse proxy.
@@ -83,8 +97,11 @@ type Server struct {
 	slackAuth     SlackAuthService
 	statusFetcher StatusFetcher
 	pushSvc       PushService
+	automation    AutomationService
 	preview       *proxy.PreviewHandler
 	tmpl          *template.Template
+	runsTmpl      *template.Template
+	runDetailTmpl *template.Template
 	mux           *http.ServeMux
 }
 
@@ -101,6 +118,11 @@ func (s *Server) SetPushService(p PushService) {
 // SetSlackAuth configures optional Slack OAuth v2 login endpoints.
 func (s *Server) SetSlackAuth(sa SlackAuthService) {
 	s.slackAuth = sa
+}
+
+// SetAutomation configures dynamic webhook endpoints and Run management UI/API.
+func (s *Server) SetAutomation(a AutomationService) {
+	s.automation = a
 }
 
 type dashboardView struct {
@@ -137,13 +159,23 @@ func NewServer(svc ControlService, ghAuth GitHubAuthService, tokenMinter proxy.S
 	if err != nil {
 		return nil, fmt.Errorf("parse dashboard template: %w", err)
 	}
+	runsTmpl, err := template.ParseFS(templateFS, "templates/runs.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse runs template: %w", err)
+	}
+	runDetailTmpl, err := template.ParseFS(templateFS, "templates/run_detail.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse run detail template: %w", err)
+	}
 
 	s := &Server{
-		svc:     svc,
-		ghAuth:  ghAuth,
-		preview: previewHandler,
-		tmpl:    tmpl,
-		mux:     http.NewServeMux(),
+		svc:           svc,
+		ghAuth:        ghAuth,
+		preview:       previewHandler,
+		tmpl:          tmpl,
+		runsTmpl:      runsTmpl,
+		runDetailTmpl: runDetailTmpl,
+		mux:           http.NewServeMux(),
 	}
 	s.routes()
 	return s, nil
@@ -175,6 +207,17 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /_control/api/sandboxes/{name}/grants", s.handleListGrants)
 	s.mux.HandleFunc("PUT /_control/api/sandboxes/{name}/grants/{provider}", s.handlePutGrant)
 	s.mux.HandleFunc("DELETE /_control/api/sandboxes/{name}/grants/{provider}", s.handleDeleteGrant)
+	s.mux.HandleFunc("POST /hooks/{hook_id}", s.handleDynamicHook)
+	s.mux.HandleFunc("GET /runs", s.handleRunsPage)
+	s.mux.HandleFunc("GET /runs/{$}", s.handleRunsPage)
+	s.mux.HandleFunc("GET /runs/{id}", s.handleRunDetailPage)
+	s.mux.HandleFunc("GET /_control/runs", s.handleRunsPage)
+	s.mux.HandleFunc("GET /_control/runs/{id}", s.handleRunDetailPage)
+	s.mux.HandleFunc("GET /_control/api/runs", s.handleListRunsAPI)
+	s.mux.HandleFunc("GET /_control/api/runs/{id}", s.handleGetRunAPI)
+	s.mux.HandleFunc("GET /_control/api/hooks", s.handleListHooksAPI)
+	s.mux.HandleFunc("POST /_control/api/hooks", s.handleCreateHookAPI)
+	s.mux.HandleFunc("DELETE /_control/api/hooks/{id}", s.handleDeleteHookAPI)
 	s.mux.HandleFunc("POST /_control/preview/clear", s.handleClearPreview)
 	s.mux.Handle("/preview/", s.preview)
 	s.mux.HandleFunc("/", s.preview.ServeFallback)
@@ -789,7 +832,7 @@ func (s *Server) handleDeleteGrant(w http.ResponseWriter, r *http.Request) {
 
 func validGrantProvider(providerName string) bool {
 	switch providerName {
-	case "github", "grafana", "gcp", "slack":
+	case "github", "grafana", "gcp", "slack", "k8s":
 		return true
 	default:
 		return false
@@ -817,6 +860,222 @@ func handleGrantError(w http.ResponseWriter, err error) {
 func (s *Server) handleClearPreview(w http.ResponseWriter, r *http.Request) {
 	proxy.ClearPreviewCookie(w, r)
 	redirectWithMessage(w, r, "Cleared active preview target")
+}
+
+func (s *Server) handleDynamicHook(w http.ResponseWriter, r *http.Request) {
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	hookID := r.PathValue("hook_id")
+	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		http.Error(w, "failed to read request body", http.StatusBadRequest)
+		return
+	}
+	sigHeader := r.Header.Get("X-Webhook-Signature-256")
+	if sigHeader == "" {
+		sigHeader = r.Header.Get("X-Hub-Signature-256")
+	}
+	res, statusCode, err := s.automation.HandleWebhook(r.Context(), hookID, r.Header.Get("Authorization"), sigHeader, body)
+	if err != nil {
+		if statusCode == http.StatusNotFound {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(statusCode)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(res)
+}
+
+func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	var runs []automation.Run
+	if s.automation != nil {
+		var err error
+		runs, err = s.automation.ListRuns(r.Context(), 100)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("failed to list runs: %v", err), http.StatusInternalServerError)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = s.runsTmpl.Execute(w, map[string]any{
+		"Runs":         runs,
+		"UserLogin":    requester,
+		"OpenCodePort": s.svc.Config().OpenCodePort,
+	})
+}
+
+func (s *Server) handleRunDetailPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	run, err := s.automation.GetRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, fmt.Sprintf("failed to get run: %v", err), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = s.runDetailTmpl.Execute(w, map[string]any{
+		"Run":          run,
+		"ScopeJSON":    automation.MarshalScopeJSON(run.Scope),
+		"OpenCodePort": s.svc.Config().OpenCodePort,
+	})
+}
+
+func (s *Server) handleListRunsAPI(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"runs":[]}`))
+		return
+	}
+	runs, err := s.automation.ListRuns(r.Context(), 100)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"runs": runs})
+}
+
+func (s *Server) handleGetRunAPI(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	run, err := s.automation.GetRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(run)
+}
+
+func (s *Server) handleListHooksAPI(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"hooks":[]}`))
+		return
+	}
+	hooks, err := s.automation.ListHooks(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"hooks": hooks})
+}
+
+func (s *Server) handleCreateHookAPI(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.Error(w, "automation is not enabled", http.StatusServiceUnavailable)
+		return
+	}
+	var req automation.CreateHookRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		http.Error(w, "invalid hook request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.TargetType) == automation.TargetTypeSandbox {
+		sb, err := s.svc.VerifySandboxAccess(r.Context(), requester, strings.TrimSpace(req.TargetName))
+		if err != nil {
+			if owner.IsForbidden(err) {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if sb != nil && sb.UID != "" {
+			if req.SandboxUID != "" && req.SandboxUID != sb.UID {
+				http.Error(w, "sandbox_uid does not match target sandbox", http.StatusBadRequest)
+				return
+			}
+			req.SandboxUID = sb.UID
+		}
+	}
+	resp, err := s.automation.CreateHook(r.Context(), req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handleDeleteHookAPI(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.PathValue("id")
+	h, err := s.automation.GetHook(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if h.TargetType == automation.TargetTypeSandbox {
+		if _, err := s.svc.VerifySandboxAccess(r.Context(), requester, h.TargetName); err != nil {
+			if owner.IsForbidden(err) {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			// Allow deleting orphaned hooks whose target sandbox no longer exists.
+			if !errors.Is(err, service.ErrSandboxNotFound) {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+		}
+	}
+	if err := s.automation.DeleteHook(r.Context(), id); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {

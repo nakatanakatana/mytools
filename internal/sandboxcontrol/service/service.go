@@ -18,6 +18,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
+// ErrSandboxNotFound is returned when a target sandbox or bound claim does not exist.
+var ErrSandboxNotFound = errors.New("sandbox not found")
+
 // DashboardData aggregates all resources displayed in the Web UI and CLI.
 type DashboardData struct {
 	Namespace   string               `json:"namespace"`
@@ -188,7 +191,7 @@ func (s *Service) OverviewFor(ctx context.Context, requester string) (*Dashboard
 	claims := make([]k8s.ClaimInfo, 0, len(data.Claims))
 	for _, c := range data.Claims {
 		claimOwners[c.Name] = c.Owner
-		if owner.Check(c.Owner, requester) == nil {
+		if s.checkAccess(c.Owner, requester) == nil {
 			claims = append(claims, c)
 		}
 	}
@@ -200,7 +203,7 @@ func (s *Service) OverviewFor(ctx context.Context, requester string) (*Dashboard
 		if effectiveOwner == "" && sb.ClaimName != "" {
 			effectiveOwner = claimOwners[sb.ClaimName]
 		}
-		if owner.Check(effectiveOwner, requester) == nil {
+		if s.checkAccess(effectiveOwner, requester) == nil {
 			sandboxes = append(sandboxes, sb)
 		}
 	}
@@ -299,7 +302,7 @@ func (s *Service) SyncSandboxMCP(ctx context.Context, sandboxName string) {
 
 func validCredentialProvider(provider string) bool {
 	switch provider {
-	case "github", "grafana", "gcp", "slack":
+	case "github", "grafana", "gcp", "slack", "k8s":
 		return true
 	default:
 		return false
@@ -554,7 +557,7 @@ func (s *Service) Delete(ctx context.Context, requester, name string) error {
 	if err == nil {
 		for _, c := range claims {
 			if c.Name == name || c.SandboxName == name {
-				if err := owner.Check(c.Owner, requester); err != nil {
+				if err := s.checkAccess(c.Owner, requester); err != nil {
 					return err
 				}
 				if err := s.client.DeleteClaim(ctx, c.Name); err != nil {
@@ -625,6 +628,29 @@ func (s *Service) Exec(ctx context.Context, requester, sandboxName string, opts 
 	return s.client.ExecPod(ctx, opts)
 }
 
+// VerifySandboxAccess resolves name and verifies that requester is authorized
+// to access it (either as its owner or as an authenticated operator for an
+// automation-owned sandbox) without mutating sandbox state.
+func (s *Service) VerifySandboxAccess(ctx context.Context, requester, name string) (*k8s.SandboxInfo, error) {
+	sb, _, err := s.ownedSandbox(ctx, requester, name)
+	if err != nil {
+		return nil, err
+	}
+	return sb, nil
+}
+
+func (s *Service) checkAccess(resourceOwner, requester string) error {
+	if err := owner.Check(resourceOwner, requester); err == nil {
+		return nil
+	}
+	// Allow any authenticated Tailscale user to inspect/take over automation-owned sandboxes.
+	autoOwner := owner.LabelValue(s.cfg.AutomationOwner)
+	if autoOwner != "" && owner.LabelValue(requester) != "" && owner.LabelValue(resourceOwner) == autoOwner {
+		return nil
+	}
+	return owner.Check(resourceOwner, requester)
+}
+
 // ownedSandbox resolves name, enforces ownership, and returns the Sandbox with its
 // effective owner. Warm-pool Sandboxes may not carry the label themselves, so the
 // bound SandboxClaim's owner is used as a fallback.
@@ -654,7 +680,7 @@ func (s *Service) ownedSandbox(ctx context.Context, requester, name string) (*k8
 		// Explicit development-only escape hatch for the preview proxy.
 		return sb, effectiveOwner, nil
 	}
-	if err := owner.Check(effectiveOwner, requester); err != nil {
+	if err := s.checkAccess(effectiveOwner, requester); err != nil {
 		return nil, "", err
 	}
 	return sb, effectiveOwner, nil
@@ -692,5 +718,5 @@ func (s *Service) resolveSandboxName(ctx context.Context, name string) (string, 
 			return c.SandboxName, nil
 		}
 	}
-	return "", fmt.Errorf("sandbox %q not found", name)
+	return "", fmt.Errorf("sandbox %q: %w", name, ErrSandboxNotFound)
 }

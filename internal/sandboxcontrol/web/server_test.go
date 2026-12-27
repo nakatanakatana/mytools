@@ -2,14 +2,17 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/automation"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
@@ -69,6 +72,7 @@ type fakeService struct {
 	grantSandbox  string
 	grantProvider string
 	deletedGrant  string
+	accessFn      func(requester, name string) (*k8s.SandboxInfo, error)
 }
 
 func (f *fakeService) Config() config.Config      { return f.cfg }
@@ -153,6 +157,13 @@ func (f *fakeService) DeleteGrant(_ context.Context, requester, sandboxName, pro
 	return f.grantErr
 }
 func (f *fakeService) SyncSandboxMCP(context.Context, string) {}
+func (f *fakeService) VerifySandboxAccess(_ context.Context, requester, name string) (*k8s.SandboxInfo, error) {
+	f.lastOwner = requester
+	if f.accessFn != nil {
+		return f.accessFn(requester, name)
+	}
+	return &k8s.SandboxInfo{Name: name, UID: "uid-" + name, Owner: requester, Ready: true}, nil
+}
 
 func withOwner(req *http.Request) *http.Request {
 	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
@@ -497,4 +508,160 @@ func TestServer_PreviewCookieFallbackDoesNotHijackManagementRoutes(t *testing.T)
 	srv.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusFound, rec.Code)
 	assert.Equal(t, proxy.ControlBasePath, rec.Header().Get("Location"))
+}
+
+func TestDynamicHooksAndRunsUI(t *testing.T) {
+	fs := &fakeService{cfg: config.Default()}
+	srv, err := NewServer(fs, &fakeGHAuth{}, nil)
+	require.NoError(t, err)
+
+	// Without automation configured, POST /hooks/<id> returns 404.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/hooks/nonexistent", strings.NewReader(`{}`)))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+
+	store, err := automation.OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	rules, err := automation.ParseRulesYAML([]byte(`
+rules:
+  - name: mimir-alerts
+    enabled: true
+    match:
+      source: alertmanager
+      event_type: alert.firing
+    close_on:
+      event_type: alert.resolved
+`))
+	require.NoError(t, err)
+
+	engine, err := automation.NewEngine(automation.EngineOptions{
+		Store:        store,
+		Rules:        rules,
+		SyncDispatch: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, engine.EnsureInitialAlertmanagerHook(t.Context(), "am-test-hook", "top-secret"))
+	srv.SetAutomation(engine)
+
+	// Unused hook returns 404.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/hooks/unknown-id", strings.NewReader(`{}`)))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+
+	// Invalid token returns 401.
+	badReq := httptest.NewRequest(http.MethodPost, "/hooks/am-test-hook", strings.NewReader(`{"status":"firing","groupKey":"g1"}`))
+	badReq.Header.Set("Authorization", "Bearer wrong")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, badReq)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// Valid Alertmanager firing payload creates a Run.
+	amBody := `{"status":"firing","groupKey":"g1","commonLabels":{"alertname":"FluxReconcileFailure","namespace":"flux-system","severity":"critical"}}`
+	okReq := httptest.NewRequest(http.MethodPost, "/hooks/am-test-hook", strings.NewReader(amBody))
+	okReq.Header.Set("Authorization", "Bearer top-secret")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, okReq)
+	assert.Equal(t, http.StatusAccepted, rec.Code)
+
+	var hookRes automation.WebhookResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &hookRes))
+	require.NotEmpty(t, hookRes.RunID)
+
+	// /runs without Tailscale header -> 401.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/runs", nil))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// /runs and /runs/<id> with Tailscale header -> 200 HTML containing alert title.
+	runsReq := httptest.NewRequest(http.MethodGet, "/runs", nil)
+	runsReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, runsReq)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "FluxReconcileFailure (flux-system)")
+	assert.Contains(t, rec.Body.String(), hookRes.RunID)
+
+	detailReq := httptest.NewRequest(http.MethodGet, "/runs/"+hookRes.RunID, nil)
+	detailReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, detailReq)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "FluxReconcileFailure (flux-system)")
+
+	// Deleting the hook via API causes subsequent POST /hooks/<id> to return 404.
+	delReq := httptest.NewRequest(http.MethodDelete, "/_control/api/hooks/am-test-hook", nil)
+	delReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, delReq)
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+
+	afterDelReq := httptest.NewRequest(http.MethodPost, "/hooks/am-test-hook", strings.NewReader(amBody))
+	afterDelReq.Header.Set("Authorization", "Bearer top-secret")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, afterDelReq)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestHookAPISandboxOwnershipAuthorization(t *testing.T) {
+	sandboxes := map[string]*k8s.SandboxInfo{
+		"alice-sb": {Name: "alice-sb", UID: "uid-alice", Owner: "alice@example.com", Ready: true},
+		"bob-sb":   {Name: "bob-sb", UID: "uid-bob", Owner: "bob@example.com", Ready: true},
+	}
+	fs := &fakeService{
+		cfg: config.Default(),
+		accessFn: func(requester, name string) (*k8s.SandboxInfo, error) {
+			sb, ok := sandboxes[name]
+			if !ok {
+				return nil, service.ErrSandboxNotFound
+			}
+			if err := owner.Check(sb.Owner, requester); err != nil {
+				return nil, err
+			}
+			return sb, nil
+		},
+	}
+	srv, err := NewServer(fs, &fakeGHAuth{}, nil)
+	require.NoError(t, err)
+
+	store, err := automation.OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	engine, err := automation.NewEngine(automation.EngineOptions{Store: store})
+	require.NoError(t, err)
+	srv.SetAutomation(engine)
+
+	// Alice cannot create a sandbox hook targeting Bob's sandbox -> 403 Forbidden.
+	createBobReq := httptest.NewRequest(http.MethodPost, "/_control/api/hooks", strings.NewReader(`{"target_type":"sandbox","target_name":"bob-sb","sandbox_uid":"uid-bob"}`))
+	createBobReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, createBobReq)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	// Bob creates a hook targeting his own sandbox -> 201 Created.
+	createBobOwnReq := httptest.NewRequest(http.MethodPost, "/_control/api/hooks", strings.NewReader(`{"target_type":"sandbox","target_name":"bob-sb"}`))
+	createBobOwnReq.Header.Set(proxy.HeaderTailscaleUserLogin, "bob@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, createBobOwnReq)
+	require.Equal(t, http.StatusCreated, rec.Code)
+	var bobHook automation.CreateHookResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &bobHook))
+	assert.Equal(t, "uid-bob", bobHook.Hook.SandboxUID)
+
+	// Alice cannot delete Bob's sandbox hook -> 403 Forbidden.
+	delBobByAlice := httptest.NewRequest(http.MethodDelete, "/_control/api/hooks/"+bobHook.Hook.ID, nil)
+	delBobByAlice.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, delBobByAlice)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	// Once Bob's sandbox no longer exists (orphaned hook), deletion is permitted -> 204 No Content.
+	delete(sandboxes, "bob-sb")
+	delOrphan := httptest.NewRequest(http.MethodDelete, "/_control/api/hooks/"+bobHook.Hook.ID, nil)
+	delOrphan.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, delOrphan)
+	assert.Equal(t, http.StatusNoContent, rec.Code)
 }

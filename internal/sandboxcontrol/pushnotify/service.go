@@ -196,6 +196,23 @@ func (s *Service) Notify(ctx context.Context, userOwner string, msg Notification
 	return firstErr
 }
 
+// NotifyAll delivers msg to every subscribed user (used for system-wide automation runs).
+func (s *Service) NotifyAll(ctx context.Context, msg Notification) error {
+	s.mu.RLock()
+	owners := make([]string, 0, len(s.subs))
+	for k := range s.subs {
+		owners = append(owners, k)
+	}
+	s.mu.RUnlock()
+	var firstErr error
+	for _, o := range owners {
+		if err := s.Notify(ctx, o, msg); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
 func resolveVAPIDKeys(dataDir, pub, priv string) (webpush.VAPIDKeys, error) {
 	pub = strings.TrimSpace(pub)
 	priv = strings.TrimSpace(priv)

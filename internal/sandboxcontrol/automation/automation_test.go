@@ -1,0 +1,282 @@
+package automation
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nakatanakatana/mytools/internal/ptysupervisor"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/pushnotify"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type fakeSandboxManager struct {
+	mu          sync.Mutex
+	created     []service.CreateRequest
+	grants      map[string]brokerclient.GrantRequest
+	syncedMCP   []string
+	sandboxes   map[string]*k8s.SandboxInfo
+	claims      []k8s.ClaimInfo
+	prompts     []string
+	promptUIDs  []string
+	statusBySB  map[string]*ptysupervisor.StatusSnapshot
+	pushMsgs    []pushnotify.Notification
+}
+
+func newFakeEnv() *fakeSandboxManager {
+	return &fakeSandboxManager{
+		grants:     map[string]brokerclient.GrantRequest{},
+		sandboxes:  map[string]*k8s.SandboxInfo{},
+		statusBySB: map[string]*ptysupervisor.StatusSnapshot{},
+	}
+}
+
+func (f *fakeSandboxManager) Create(_ context.Context, req service.CreateRequest) (*service.CreateResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.created = append(f.created, req)
+	f.sandboxes[req.Name] = &k8s.SandboxInfo{
+		Name:  req.Name,
+		UID:   "uid-" + req.Name,
+		Owner: req.Owner,
+		Ready: true,
+	}
+	return &service.CreateResult{Name: req.Name, Kind: "SandboxClaim", Template: req.Template}, nil
+}
+
+func (f *fakeSandboxManager) EnsureRunningAndReady(_ context.Context, _, name string) (*k8s.SandboxInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sb, ok := f.sandboxes[name]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return sb, nil
+}
+
+func (f *fakeSandboxManager) PutGrant(_ context.Context, _, sandboxName, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.grants[sandboxName+"/"+provider] = req
+	return &brokerclient.Grant{SandboxID: sandboxName, Provider: provider, AllowedTools: req.AllowedTools}, nil
+}
+
+func (f *fakeSandboxManager) SyncSandboxMCP(_ context.Context, sandboxName string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.syncedMCP = append(f.syncedMCP, sandboxName)
+}
+
+func (f *fakeSandboxManager) GetSandbox(_ context.Context, name string) (*k8s.SandboxInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sb, ok := f.sandboxes[name]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return sb, nil
+}
+
+func (f *fakeSandboxManager) ListClaims(_ context.Context) ([]k8s.ClaimInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.claims, nil
+}
+
+func (f *fakeSandboxManager) SendPrompt(_ context.Context, _, sandboxUID, prompt string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prompts = append(f.prompts, prompt)
+	f.promptUIDs = append(f.promptUIDs, sandboxUID)
+	return nil
+}
+
+func (f *fakeSandboxManager) GetStatus(_ context.Context, sandboxName, _ string) (*ptysupervisor.StatusSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.statusBySB[sandboxName], nil
+}
+
+func (f *fakeSandboxManager) NotifyAll(_ context.Context, msg pushnotify.Notification) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pushMsgs = append(f.pushMsgs, msg)
+	return nil
+}
+
+const sampleRulesYAML = `
+rules:
+  - name: mimir-alerts
+    enabled: true
+    match:
+      source: alertmanager
+      event_type: alert.firing
+    close_on:
+      event_type: alert.resolved
+    dedupe:
+      window: 30m
+      coalesce_window: 30s
+      max_concurrent: 2
+    sandbox:
+      template: pi-ephemeral
+      preset: infra-ops
+      skills:
+        - k8s-debug
+      ttl: 30m
+    initial_grants:
+      grafana:
+        allowed_tools: ["*"]
+      k8s:
+        allowed_tools:
+          - "k8s_get_*"
+          - "k8s_logs"
+    prompt_template: |
+      Alert: {{ .title }} ({{ .severity }}) scope={{ .scope }} key={{ .dedupe_key }}
+`
+
+func TestAlertmanagerNormalizationAndRuleExecution(t *testing.T) {
+	rules, err := ParseRulesYAML([]byte(sampleRulesYAML))
+	require.NoError(t, err)
+	require.Len(t, rules, 1)
+
+	store, err := OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	now := time.Unix(1760000000, 0).UTC()
+	env := newFakeEnv()
+	engine, err := NewEngine(EngineOptions{
+		Store:        store,
+		Rules:        rules,
+		Sandboxes:    env,
+		Lookup:       env,
+		Prompts:      env,
+		Push:         env,
+		ReadyTimeout: 2 * time.Second,
+		PollInterval: 10 * time.Millisecond,
+		SyncDispatch: true,
+		Now:          func() time.Time { return now },
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, engine.EnsureInitialAlertmanagerHook(t.Context(), "am-hook-1", "secret-token-123"))
+
+	// Unknown hook -> 404
+	_, code, _ := engine.HandleWebhook(t.Context(), "unknown-hook", "Bearer secret-token-123", "", []byte(`{}`))
+	assert.Equal(t, http.StatusNotFound, code)
+
+	// Invalid auth -> 401
+	_, code, _ = engine.HandleWebhook(t.Context(), "am-hook-1", "Bearer wrong", "", []byte(`{}`))
+	assert.Equal(t, http.StatusUnauthorized, code)
+
+	firingPayload := []byte(`{
+		"version": "4",
+		"groupKey": "{}:{alertname=\"CephOSDDown\", namespace=\"rook-ceph\"}",
+		"status": "firing",
+		"commonLabels": {"alertname": "CephOSDDown", "namespace": "rook-ceph", "severity": "critical"},
+		"alerts": [{"status": "firing", "labels": {"alertname": "CephOSDDown", "namespace": "rook-ceph", "severity": "critical"}}]
+	}`)
+
+	// First firing -> accepted, sandbox created, grants applied, prompt sent, web push sent
+	res, code, err := engine.HandleWebhook(t.Context(), "am-hook-1", "Bearer secret-token-123", "", firingPayload)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusAccepted, code)
+	assert.Equal(t, "accepted", res.Status)
+	assert.NotEmpty(t, res.RunID)
+
+	require.Len(t, env.created, 1)
+	assert.Equal(t, "pi-ephemeral", env.created[0].Template)
+	assert.Equal(t, "infra-ops", env.created[0].PiPreset)
+	assert.Equal(t, []string{"k8s-debug"}, env.created[0].PiSkills)
+	require.Len(t, env.prompts, 1)
+	assert.Contains(t, env.prompts[0], "CephOSDDown (rook-ceph)")
+	assert.Contains(t, env.prompts[0], "critical")
+	require.Len(t, env.pushMsgs, 1)
+	assert.Equal(t, "/runs/"+res.RunID, env.pushMsgs[0].URL)
+
+	// Duplicate firing while active -> deduplicated
+	dupRes, code, err := engine.HandleWebhook(t.Context(), "am-hook-1", "Bearer secret-token-123", "", firingPayload)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "deduplicated", dupRes.Status)
+	assert.Equal(t, res.RunID, dupRes.RunID)
+
+	// Resolved event closes active run
+	resolvedPayload := []byte(`{
+		"version": "4",
+		"groupKey": "{}:{alertname=\"CephOSDDown\", namespace=\"rook-ceph\"}",
+		"status": "resolved",
+		"commonLabels": {"alertname": "CephOSDDown", "namespace": "rook-ceph", "severity": "critical"}
+	}`)
+	resClosed, code, err := engine.HandleWebhook(t.Context(), "am-hook-1", "Bearer secret-token-123", "", resolvedPayload)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "resolved", resClosed.Status)
+	assert.Equal(t, int64(1), resClosed.Resolved)
+
+	storedRun, err := engine.GetRun(t.Context(), res.RunID)
+	require.NoError(t, err)
+	assert.Equal(t, RunStatusResolved, storedRun.Status)
+
+	// Re-firing within cooldown window (30m) is suppressed
+	coolRes, code, err := engine.HandleWebhook(t.Context(), "am-hook-1", "Bearer secret-token-123", "", firingPayload)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "cooldown", coolRes.Status)
+}
+
+func TestSandboxTargetedHookIsolationAndHMAC(t *testing.T) {
+	store, err := OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	env := newFakeEnv()
+	env.sandboxes["sb-1"] = &k8s.SandboxInfo{Name: "sb-1", UID: "uid-original", Ready: true}
+
+	engine, err := NewEngine(EngineOptions{
+		Store:     store,
+		Sandboxes: env,
+		Lookup:    env,
+		Prompts:   env,
+	})
+	require.NoError(t, err)
+
+	created, err := engine.CreateHook(t.Context(), CreateHookRequest{
+		TargetType:    TargetTypeSandbox,
+		TargetName:    "sb-1",
+		AllowedSource: "ci",
+		AuthType:      AuthTypeHMACSHA256,
+	})
+	require.NoError(t, err)
+
+	payload := []byte(`{"source":"ci","event_type":"build.failed","title":"CI failed"}`)
+	mac := hmac.New(sha256.New, []byte(created.Secret))
+	mac.Write(payload)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+
+	res, code, err := engine.HandleWebhook(t.Context(), created.Hook.ID, "", sig, payload)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "delivered", res.Status)
+	require.Len(t, env.promptUIDs, 1)
+	assert.Equal(t, "uid-original", env.promptUIDs[0])
+
+	// If a new sandbox is created with the same name but different UID, hook is auto-deleted and returns 404.
+	env.sandboxes["sb-1"] = &k8s.SandboxInfo{Name: "sb-1", UID: "uid-recreated", Ready: true}
+	_, code, _ = engine.HandleWebhook(t.Context(), created.Hook.ID, "", sig, payload)
+	assert.Equal(t, http.StatusNotFound, code)
+
+	// Confirm hook was deleted from SQLite.
+	_, err = store.GetHook(t.Context(), created.Hook.ID)
+	assert.ErrorIs(t, err, ErrNotFound)
+}

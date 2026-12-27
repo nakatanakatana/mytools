@@ -174,6 +174,8 @@ func providerForPath(path string) (string, bool) {
 		return provider.GCPName, true
 	case pathMatches(p, "/mcp/slack"), pathMatches(p, "/slack"):
 		return provider.SlackName, true
+	case pathMatches(p, "/mcp/k8s"), pathMatches(p, "/k8s"):
+		return provider.K8sName, true
 	default:
 		return "", false
 	}

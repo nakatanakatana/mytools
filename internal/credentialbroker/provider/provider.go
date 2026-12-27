@@ -16,6 +16,7 @@ const (
 	GrafanaName = "grafana"
 	GCPName     = "gcp"
 	SlackName   = "slack"
+	K8sName     = "k8s"
 )
 
 // ErrDenied marks a request that must be rejected.
@@ -85,15 +86,19 @@ func BaseMetadata(grant *store.Grant) map[string]any {
 	}
 	tools := make([]string, 0, len(grant.AllowedTools))
 	tools = append(tools, grant.AllowedTools...)
+	namespaces := make([]string, 0, len(grant.AllowedNamespaces))
+	namespaces = append(namespaces, grant.AllowedNamespaces...)
 	metadata := map[string]any{
-		"sandbox_id":    grant.SandboxID,
-		"owner":         grant.Owner,
-		"provider":      grant.Provider,
-		"profile":       grant.Profile,
-		"allowed_tools": tools,
+		"sandbox_id":         grant.SandboxID,
+		"owner":              grant.Owner,
+		"provider":           grant.Provider,
+		"profile":            grant.Profile,
+		"allowed_tools":      tools,
+		"allowed_namespaces": namespaces,
 	}
 	if grant.Provider != "" {
 		metadata[grant.Provider+"_allowed_tools"] = tools
+		metadata[grant.Provider+"_allowed_namespaces"] = namespaces
 	}
 	return metadata
 }

@@ -235,6 +235,41 @@ func TestHealthAndReady(t *testing.T) {
 	}
 }
 
+func TestK8sGrantNamespacesAndExplicitRevoke(t *testing.T) {
+	s := openStore(t)
+	ts := newTestServer(t, s)
+
+	putResp := doJSON(t, http.MethodPut, ts.URL+"/v1/sandboxes/sb-k8s/grants/k8s", map[string]any{
+		"owner":              "automation",
+		"allowed_tools":      []string{"k8s_get_*", "k8s_logs", "flux_status"},
+		"allowed_namespaces": []string{"rook-ceph", "flux-system"},
+		"ttl_seconds":        600,
+	})
+	defer func() { _ = putResp.Body.Close() }()
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT k8s grant status = %d, want 200", putResp.StatusCode)
+	}
+	var got grantResponse
+	if err := json.NewDecoder(putResp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Provider != "k8s" || len(got.AllowedNamespaces) != 2 || got.AllowedNamespaces[0] != "rook-ceph" {
+		t.Fatalf("unexpected k8s grant response: %+v", got)
+	}
+	if got.ExpiresAt == nil || !got.ExpiresAt.After(time.Now()) {
+		t.Fatalf("expected future expires_at, got %v", got.ExpiresAt)
+	}
+
+	revokeResp := doJSON(t, http.MethodPost, ts.URL+"/v1/sandboxes/sb-k8s/grants/k8s/revoke", nil)
+	_ = revokeResp.Body.Close()
+	if revokeResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("POST revoke status = %d, want 204", revokeResp.StatusCode)
+	}
+	if _, err := s.GetGrant(t.Context(), "sb-k8s", "k8s"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected grant to be revoked, got err=%v", err)
+	}
+}
+
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	raw, err := json.Marshal(v)

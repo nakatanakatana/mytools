@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/automation"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/githubauth"
@@ -120,6 +122,55 @@ func run(args []string, logger *slog.Logger) error {
 		}
 	}
 
+	var autoEngine *automation.Engine
+	autoDBPath := cfg.AutomationDBPath
+	if autoDBPath == "" && cfg.PushDataDir != "" {
+		autoDBPath = filepath.Join(cfg.PushDataDir, "automation.db")
+	}
+	if autoDBPath != "" || cfg.TriggerRulesPath != "" || cfg.AlertmanagerHookID != "" {
+		autoStore, err := automation.OpenStore(ctx, autoDBPath)
+		if err != nil {
+			return fmt.Errorf("open automation store: %w", err)
+		}
+		defer func() { _ = autoStore.Close() }()
+
+		var rules []automation.TriggerRule
+		if cfg.TriggerRulesPath != "" {
+			loaded, err := automation.LoadRulesFile(cfg.TriggerRulesPath)
+			if err != nil {
+				return fmt.Errorf("load trigger rules: %w", err)
+			}
+			rules = loaded
+			logger.Info("loaded trigger rules", "path", cfg.TriggerRulesPath, "count", len(rules))
+		}
+
+		var pushBroadcaster automation.PushBroadcaster
+		if pushSvc != nil {
+			pushBroadcaster = pushSvc
+		}
+		ae, err := automation.NewEngine(automation.EngineOptions{
+			Store:     autoStore,
+			Rules:     rules,
+			Sandboxes: svc,
+			Lookup:    kubeClient,
+			Prompts:   statusCli,
+			Push:      pushBroadcaster,
+			Owner:     cfg.AutomationOwner,
+			Logger:    logger,
+		})
+		if err != nil {
+			return fmt.Errorf("init automation engine: %w", err)
+		}
+		if err := ae.EnsureInitialAlertmanagerHook(ctx, cfg.AlertmanagerHookID, cfg.AlertmanagerHookToken); err != nil {
+			return fmt.Errorf("register initial alertmanager hook: %w", err)
+		}
+		if cfg.AlertmanagerHookID != "" && cfg.AlertmanagerHookToken != "" {
+			logger.Info("registered initial alertmanager dynamic hook", "hook_id", cfg.AlertmanagerHookID)
+		}
+		autoEngine = ae
+		webHandler.SetAutomation(autoEngine)
+	}
+
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           webHandler,
@@ -149,6 +200,14 @@ func run(args []string, logger *slog.Logger) error {
 		g.Go(func() error {
 			logger.Info("starting web push status monitor", "interval", cfg.PushPollInterval)
 			pushMonitor.Run(gCtx)
+			return nil
+		})
+	}
+
+	if autoEngine != nil {
+		g.Go(func() error {
+			logger.Info("starting automation hook/run monitor")
+			autoEngine.RunMonitor(gCtx, 15*time.Second)
 			return nil
 		})
 	}

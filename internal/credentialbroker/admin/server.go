@@ -63,6 +63,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
 	s.mux.HandleFunc("PUT /v1/sandboxes/{sandbox_id}/grants/{provider}", s.handlePutGrant)
 	s.mux.HandleFunc("DELETE /v1/sandboxes/{sandbox_id}/grants/{provider}", s.handleDeleteGrant)
+	s.mux.HandleFunc("POST /v1/sandboxes/{sandbox_id}/grants/{provider}/revoke", s.handleDeleteGrant)
 	s.mux.HandleFunc("DELETE /v1/sandboxes/{sandbox_id}", s.handleDeleteSandbox)
 	s.mux.HandleFunc("GET /v1/sandboxes/{sandbox_id}/grants", s.handleListGrants)
 }
@@ -101,6 +102,7 @@ type putGrantRequest struct {
 	GCPServiceAccount string            `json:"gcp_service_account"`
 	GCPScopes         []string          `json:"gcp_scopes"`
 	AllowedTools      []string          `json:"allowed_tools"`
+	AllowedNamespaces []string          `json:"allowed_namespaces"`
 	TTLSeconds        int64             `json:"ttl_seconds"`
 	ExpiresAt         *time.Time        `json:"expires_at"`
 	OAuth             *oauthRequest     `json:"oauth"`
@@ -120,9 +122,10 @@ type grantResponse struct {
 	Repositories []string          `json:"repositories,omitempty"`
 	Permissions  map[string]string `json:"permissions,omitempty"`
 	GCPSA        string            `json:"gcp_sa,omitempty"`
-	GCPScopes    []string          `json:"gcp_scopes,omitempty"`
-	AllowedTools []string          `json:"allowed_tools,omitempty"`
-	ExpiresAt    *time.Time        `json:"expires_at,omitempty"`
+	GCPScopes         []string          `json:"gcp_scopes,omitempty"`
+	AllowedTools      []string          `json:"allowed_tools,omitempty"`
+	AllowedNamespaces []string          `json:"allowed_namespaces,omitempty"`
+	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
 	CreatedAt    *time.Time        `json:"created_at,omitempty"`
 	UpdatedAt    *time.Time        `json:"updated_at,omitempty"`
 }
@@ -176,6 +179,7 @@ func (s *Server) handlePutGrant(w http.ResponseWriter, r *http.Request) {
 		GCPServiceAccount: strings.TrimSpace(req.GCPServiceAccount),
 		GCPScopes:         req.GCPScopes,
 		AllowedTools:      req.AllowedTools,
+		AllowedNamespaces: req.AllowedNamespaces,
 		ExpiresAt:         expiresAt,
 	}
 	if err := s.store.PutGrant(r.Context(), grant); err != nil {
@@ -285,8 +289,9 @@ func toGrantResponse(grant *store.Grant) grantResponse {
 		Repositories: grant.Repositories,
 		Permissions:  grant.Permissions,
 		GCPSA:        grant.GCPServiceAccount,
-		GCPScopes:    grant.GCPScopes,
-		AllowedTools: grant.AllowedTools,
+		GCPScopes:         grant.GCPScopes,
+		AllowedTools:      grant.AllowedTools,
+		AllowedNamespaces: grant.AllowedNamespaces,
 	}
 	if !grant.ExpiresAt.IsZero() {
 		t := grant.ExpiresAt
@@ -325,7 +330,7 @@ func validSandboxID(id string) bool {
 
 func validProvider(name string) bool {
 	switch name {
-	case provider.GitHubName, provider.GrafanaName, provider.GCPName, provider.SlackName:
+	case provider.GitHubName, provider.GrafanaName, provider.GCPName, provider.SlackName, provider.K8sName:
 		return true
 	default:
 		return false

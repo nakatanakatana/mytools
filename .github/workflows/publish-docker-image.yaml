@@ -110,6 +110,9 @@ jobs:
           - name: credential-broker
             context: .
             target: credential-broker
+          - name: k8s-ops-mcp
+            context: .
+            target: k8s-ops-mcp
           - name: pi-sandbox
             context: .
             target: pi-sandbox
@@ -180,6 +183,7 @@ jobs:
           - litestream-controller
           - sandbox-control
           - credential-broker
+          - k8s-ops-mcp
           - pi-sandbox
           - nostr-client
     runs-on: ubuntu-latest
