@@ -167,7 +167,8 @@ export function TimelineView(props: TimelineViewProps) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey) return;
+      if (e.altKey && e.key !== '.') return;
       if (isEditableTarget(e.target)) return;
       if (props.modalOpen?.()) return;
 
