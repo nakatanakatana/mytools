@@ -30,6 +30,12 @@ const (
 	RunStatusCompleted       = "completed"
 	RunStatusFailed          = "failed"
 	RunStatusResolved        = "resolved"
+
+	ApprovalStatusPending   = "pending"
+	ApprovalStatusApproved  = "approved"
+	ApprovalStatusRejected  = "rejected"
+	ApprovalStatusExpired   = "expired"
+	ApprovalStatusCancelled = "cancelled"
 )
 
 // Hook represents a dynamic webhook binding persisted in SQLite.
@@ -63,6 +69,23 @@ type Run struct {
 	SummaryMD   string            `json:"summary_md,omitempty"`
 	CreatedAt   time.Time         `json:"created_at"`
 	UpdatedAt   time.Time         `json:"updated_at"`
+}
+
+// Approval represents a Mode B human-in-the-loop approval request for a Run.
+type Approval struct {
+	ID              string              `json:"id"`
+	RunID           string              `json:"run_id"`
+	Status          string              `json:"status"`
+	RootCauseMD     string              `json:"root_cause_md"`
+	PlanMD          string              `json:"plan_md"`
+	RollbackMD      string              `json:"rollback_md"`
+	RequestedGrants map[string][]string `json:"requested_grants"`
+	ApprovedGrants  map[string][]string `json:"approved_grants,omitempty"`
+	ApprovedBy      string              `json:"approved_by,omitempty"`
+	Feedback        string              `json:"feedback,omitempty"`
+	GrantExpiresAt  *time.Time          `json:"grant_expires_at,omitempty"`
+	DecidedAt       *time.Time          `json:"decided_at,omitempty"`
+	CreatedAt       time.Time           `json:"created_at"`
 }
 
 // Store persists dynamic hooks, runs, and approvals in SQLite.
@@ -117,6 +140,7 @@ CREATE TABLE IF NOT EXISTS approvals (
 	requested_grants_json TEXT NOT NULL DEFAULT '{}',
 	approved_grants_json TEXT NOT NULL DEFAULT '{}',
 	approved_by TEXT NOT NULL DEFAULT '',
+	feedback TEXT NOT NULL DEFAULT '',
 	grant_expires_at INTEGER NOT NULL DEFAULT 0,
 	decided_at INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL,
@@ -161,7 +185,40 @@ func OpenStore(ctx context.Context, dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply automation schema: %w", err)
 	}
+	if err := ensureColumn(ctx, db, "approvals", "feedback", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate approvals schema: %w", err)
+	}
 	return &Store{db: db, now: time.Now}, nil
+}
+
+func ensureColumn(ctx context.Context, db *sql.DB, table, column, definition string) error {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, definition))
+	return err
 }
 
 // Close closes the underlying SQLite connection.
@@ -395,6 +452,149 @@ WHERE rule_name=? AND dedupe_key=? AND status IN (?, ?, ?)`,
 		return 0, err
 	}
 	return n, nil
+}
+
+// FindLatestRunBySandbox returns the most recent Run bound to sandboxName.
+func (s *Store) FindLatestRunBySandbox(ctx context.Context, sandboxName string) (*Run, error) {
+	row := s.db.QueryRowContext(ctx, runSelect+` WHERE sandbox_name=? ORDER BY created_at DESC, id DESC LIMIT 1`, sandboxName)
+	r, err := scanRun(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// CreateApproval inserts a new Approval record.
+func (s *Store) CreateApproval(ctx context.Context, a Approval) error {
+	if a.CreatedAt.IsZero() {
+		a.CreatedAt = s.now().UTC()
+	}
+	reqRaw, err := marshalGrantsMap(a.RequestedGrants)
+	if err != nil {
+		return err
+	}
+	appRaw, err := marshalGrantsMap(a.ApprovedGrants)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO approvals (id, run_id, status, root_cause_md, plan_md, rollback_md, requested_grants_json, approved_grants_json, approved_by, feedback, grant_expires_at, decided_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.RunID, a.Status, a.RootCauseMD, a.PlanMD, a.RollbackMD, reqRaw, appRaw,
+		a.ApprovedBy, a.Feedback, unixPtrOrZero(a.GrantExpiresAt), unixPtrOrZero(a.DecidedAt), a.CreatedAt.UTC().Unix())
+	return err
+}
+
+// GetApproval fetches one Approval by ID.
+func (s *Store) GetApproval(ctx context.Context, id string) (*Approval, error) {
+	row := s.db.QueryRowContext(ctx, approvalSelect+` WHERE id=?`, id)
+	a, err := scanApproval(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// ListApprovalsByRun returns all Approvals for runID ordered newest first.
+func (s *Store) ListApprovalsByRun(ctx context.Context, runID string) ([]Approval, error) {
+	rows, err := s.db.QueryContext(ctx, approvalSelect+` WHERE run_id=? ORDER BY created_at DESC, id DESC`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Approval
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ListActiveApprovedApprovals returns approved records that still hold an active escalated grant (grant_expires_at > 0).
+func (s *Store) ListActiveApprovedApprovals(ctx context.Context) ([]Approval, error) {
+	rows, err := s.db.QueryContext(ctx, approvalSelect+` WHERE status=? AND grant_expires_at > 0 ORDER BY grant_expires_at ASC`, ApprovalStatusApproved)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Approval
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// UpdateApproval updates decision fields on an Approval record.
+func (s *Store) UpdateApproval(ctx context.Context, a Approval) error {
+	appRaw, err := marshalGrantsMap(a.ApprovedGrants)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+UPDATE approvals SET status=?, approved_grants_json=?, approved_by=?, feedback=?, grant_expires_at=?, decided_at=? WHERE id=?`,
+		a.Status, appRaw, a.ApprovedBy, a.Feedback, unixPtrOrZero(a.GrantExpiresAt), unixPtrOrZero(a.DecidedAt), a.ID)
+	return err
+}
+
+const approvalSelect = `SELECT id, run_id, status, root_cause_md, plan_md, rollback_md, requested_grants_json, approved_grants_json, approved_by, feedback, grant_expires_at, decided_at, created_at FROM approvals`
+
+func scanApproval(row rowScanner) (Approval, error) {
+	var (
+		a                                 Approval
+		reqJSON, appJSON                  string
+		grantExpiresAt, decidedAt, crTime int64
+	)
+	if err := row.Scan(&a.ID, &a.RunID, &a.Status, &a.RootCauseMD, &a.PlanMD, &a.RollbackMD,
+		&reqJSON, &appJSON, &a.ApprovedBy, &a.Feedback, &grantExpiresAt, &decidedAt, &crTime); err != nil {
+		return Approval{}, err
+	}
+	if reqJSON != "" {
+		_ = json.Unmarshal([]byte(reqJSON), &a.RequestedGrants)
+	}
+	if appJSON != "" {
+		_ = json.Unmarshal([]byte(appJSON), &a.ApprovedGrants)
+	}
+	if grantExpiresAt > 0 {
+		t := time.Unix(grantExpiresAt, 0).UTC()
+		a.GrantExpiresAt = &t
+	}
+	if decidedAt > 0 {
+		t := time.Unix(decidedAt, 0).UTC()
+		a.DecidedAt = &t
+	}
+	a.CreatedAt = time.Unix(crTime, 0).UTC()
+	return a, nil
+}
+
+func marshalGrantsMap(m map[string][]string) (string, error) {
+	if len(m) == 0 {
+		return "{}", nil
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func unixPtrOrZero(t *time.Time) int64 {
+	if t == nil || t.IsZero() {
+		return 0
+	}
+	return t.UTC().Unix()
 }
 
 const runSelect = `SELECT id, source, rule_name, dedupe_key, title, severity, scope_json, payload_json, sandbox_name, sandbox_uid, status, summary_md, created_at, updated_at FROM runs`

@@ -10,14 +10,91 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 )
 
 const (
-	serverName         = "k8s-ops-mcp"
-	serverVersion      = "0.1.0"
-	defaultMCPProtocol = "2025-03-26"
+	serverName               = "k8s-ops-mcp"
+	serverVersion            = "0.2.0"
+	defaultMCPProtocol       = "2025-03-26"
+	HeaderAllowedNamespaces  = "X-K8s-Allowed-Namespaces"
 )
+
+type ctxKeyAllowedNamespaces struct{}
+type ctxKeyAuditInfo struct{}
+
+type toolAuditInfo struct {
+	Namespace string
+	Resource  string
+	Extra     map[string]any
+}
+
+func withAllowedNamespaces(ctx context.Context, namespaces []string) context.Context {
+	return context.WithValue(ctx, ctxKeyAllowedNamespaces{}, namespaces)
+}
+
+func allowedNamespacesFromContext(ctx context.Context) []string {
+	v, _ := ctx.Value(ctxKeyAllowedNamespaces{}).([]string)
+	return v
+}
+
+func withAuditInfo(ctx context.Context, info *toolAuditInfo) context.Context {
+	return context.WithValue(ctx, ctxKeyAuditInfo{}, info)
+}
+
+func recordAuditTarget(ctx context.Context, namespace, resource string, extra ...any) {
+	info, _ := ctx.Value(ctxKeyAuditInfo{}).(*toolAuditInfo)
+	if info == nil {
+		return
+	}
+	info.Namespace = namespace
+	info.Resource = resource
+	if len(extra) >= 2 {
+		if info.Extra == nil {
+			info.Extra = map[string]any{}
+		}
+		for i := 0; i+1 < len(extra); i += 2 {
+			if k, ok := extra[i].(string); ok {
+				info.Extra[k] = extra[i+1]
+			}
+		}
+	}
+}
+
+func parseAllowedNamespacesHeader(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if ns := strings.TrimSpace(part); ns != "" {
+			out = append(out, ns)
+		}
+	}
+	return out
+}
+
+func checkNamespaceAllowed(ctx context.Context, namespace string) error {
+	allowed := allowedNamespacesFromContext(ctx)
+	if len(allowed) == 0 {
+		return nil
+	}
+	for _, a := range allowed {
+		if a == "*" {
+			return nil
+		}
+	}
+	if strings.TrimSpace(namespace) == "" {
+		return fmt.Errorf("cluster-scoped operation is not permitted when %s is restricted to %v", HeaderAllowedNamespaces, allowed)
+	}
+	for _, a := range allowed {
+		if a == namespace {
+			return nil
+		}
+	}
+	return fmt.Errorf("namespace %q is not in allowed namespaces %v", namespace, allowed)
+}
 
 // ToolHandler executes one MCP tool call and returns a JSON-serializable result or string.
 type ToolHandler func(ctx context.Context, args json.RawMessage) (any, error)
@@ -148,6 +225,8 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := withAllowedNamespaces(r.Context(), parseAllowedNamespacesHeader(r.Header.Get(HeaderAllowedNamespaces)))
+
 	if trimmed[0] == '[' {
 		var batch []jsonRPCRequest
 		if err := json.Unmarshal(trimmed, &batch); err != nil {
@@ -159,7 +238,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		}
 		responses := make([]jsonRPCResponse, 0, len(batch))
 		for _, req := range batch {
-			if resp := s.dispatch(r.Context(), req); resp != nil {
+			if resp := s.dispatch(ctx, req); resp != nil {
 				responses = append(responses, *resp)
 			}
 		}
@@ -179,7 +258,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	resp := s.dispatch(r.Context(), req)
+	resp := s.dispatch(ctx, req)
 	if resp == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return
@@ -286,18 +365,28 @@ func (s *Server) handleToolCall(ctx context.Context, req jsonRPCRequest) *jsonRP
 		}
 	}
 
+	audit := &toolAuditInfo{}
+	callCtx := withAuditInfo(ctx, audit)
+	allowedNS := allowedNamespacesFromContext(ctx)
+
 	start := time.Now()
-	result, err := tool.Handler(ctx, params.Arguments)
+	result, err := tool.Handler(callCtx, params.Arguments)
 	duration := time.Since(start)
 
+	logAttrs := []any{
+		"tool", tool.Name,
+		"tier", tool.Tier,
+		"namespace", audit.Namespace,
+		"resource", audit.Resource,
+		"allowed_namespaces", allowedNS,
+		"duration_ms", duration.Milliseconds(),
+	}
+	for k, v := range audit.Extra {
+		logAttrs = append(logAttrs, k, v)
+	}
+
 	if err != nil {
-		s.logger.Info("mcp tool call",
-			"tool", tool.Name,
-			"tier", tool.Tier,
-			"duration_ms", duration.Milliseconds(),
-			"is_error", true,
-			"error", err.Error(),
-		)
+		s.logger.Info("mcp tool call", append(logAttrs, "is_error", true, "error", err.Error())...)
 		return &jsonRPCResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
@@ -316,12 +405,7 @@ func (s *Server) handleToolCall(ctx context.Context, req jsonRPCRequest) *jsonRP
 			Error:   &jsonRPCError{Code: -32603, Message: fmt.Sprintf("encode tool result: %v", err)},
 		}
 	}
-	s.logger.Info("mcp tool call",
-		"tool", tool.Name,
-		"tier", tool.Tier,
-		"duration_ms", duration.Milliseconds(),
-		"is_error", false,
-	)
+	s.logger.Info("mcp tool call", append(logAttrs, "is_error", false)...)
 	return &jsonRPCResponse{
 		JSONRPC: "2.0",
 		ID:      req.ID,

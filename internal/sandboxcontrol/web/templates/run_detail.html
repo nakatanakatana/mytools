@@ -43,9 +43,15 @@
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; }
     .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid var(--border); }
-    .badge.running, .badge.completed, .badge.resolved { border-color: var(--ok); color: var(--ok); }
-    .badge.queued, .badge.waiting_approval { border-color: var(--warn); color: var(--warn); }
-    .badge.failed, .badge.critical { border-color: var(--danger); color: var(--danger); }
+    .badge.running, .badge.completed, .badge.resolved, .badge.approved { border-color: var(--ok); color: var(--ok); }
+    .badge.queued, .badge.waiting_approval, .badge.pending { border-color: var(--warn); color: var(--warn); }
+    .badge.failed, .badge.critical, .badge.rejected, .badge.expired, .badge.cancelled { border-color: var(--danger); color: var(--danger); }
+    .btn.danger { border-color: var(--danger); color: var(--danger); }
+    .approval-box { border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem; margin-top: 0.75rem; background: var(--bg); }
+    .tool-list { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0.5rem 0; }
+    .tool-check { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; }
+    .reject-row { display: flex; gap: 0.5rem; margin-top: 0.6rem; flex-wrap: wrap; }
+    .reject-row input { flex: 1; min-width: 220px; padding: 0.35rem 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
     pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; }
     code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; }
   </style>
@@ -97,6 +103,78 @@
   <section class="card">
     <h2>Summary</h2>
     <pre>{{.Run.SummaryMD}}</pre>
+  </section>
+  {{end}}
+
+  {{if .Approvals}}
+  <section class="card">
+    <h2>Approval Requests</h2>
+    {{range .Approvals}}
+    <div class="approval-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+        <div><strong><code>{{.ID}}</code></strong> <span class="badge {{.Status}}">{{.Status}}</span></div>
+        <div class="muted">
+          Created: {{.CreatedAt.Format "2006-01-02 15:04:05 UTC"}}
+          {{if .ApprovedBy}} · Decided by: <code>{{.ApprovedBy}}</code>{{end}}
+          {{if .GrantExpiresAt}} · Grant expires: {{.GrantExpiresAt.Format "2006-01-02 15:04:05 UTC"}}{{end}}
+        </div>
+      </div>
+
+      <div style="margin-top:0.6rem;">
+        <div class="muted">Target Namespace Scope</div>
+        {{if $.TargetNamespace}}<code>{{$.TargetNamespace}}</code>{{else}}<span class="muted">Unrestricted (no namespace in event scope)</span>{{end}}
+      </div>
+
+      <h3>Root Cause</h3>
+      <pre>{{.RootCauseMD}}</pre>
+
+      <h3>Remediation Plan</h3>
+      <pre>{{.PlanMD}}</pre>
+
+      {{if .RollbackMD}}
+      <h3>Rollback Plan</h3>
+      <pre>{{.RollbackMD}}</pre>
+      {{end}}
+
+      {{if eq .Status "pending"}}
+      <form method="POST" action="/_control/api/approvals/{{.ID}}/approve">
+        <div class="muted">Requested Escalation Grants (uncheck tools to narrow scope):</div>
+        {{range $prov, $tools := .RequestedGrants}}
+        <div style="margin-top:0.35rem;">
+          <strong><code>{{$prov}}</code></strong>
+          <div class="tool-list">
+            {{range $tools}}
+            <label class="tool-check">
+              <input type="checkbox" name="grant" value="{{$prov}}:{{.}}" checked>
+              <code>{{.}}</code>
+            </label>
+            {{end}}
+          </div>
+        </div>
+        {{end}}
+        <div class="actions" style="margin-top:0.75rem;">
+          <button type="submit" class="btn primary">Approve &amp; Escalate</button>
+        </div>
+      </form>
+
+      <form method="POST" action="/_control/api/approvals/{{.ID}}/reject" class="reject-row">
+        <input type="text" name="feedback" placeholder="Optional rejection feedback sent back to agent...">
+        <button type="submit" class="btn danger">Reject</button>
+      </form>
+      {{else}}
+        {{if .ApprovedGrants}}
+        <div class="muted" style="margin-top:0.5rem;">Approved Grants:
+          {{range $prov, $tools := .ApprovedGrants}}
+          <code>{{$prov}}:{{range $i, $t := $tools}}{{if $i}},{{end}}{{$t}}{{end}}</code>
+          {{end}}
+        </div>
+        {{end}}
+        {{if .Feedback}}
+        <div class="muted" style="margin-top:0.5rem;">Operator Feedback: {{.Feedback}}</div>
+        {{end}}
+      {{end}}
+    </div>
+    {{end}}
   </section>
   {{end}}
 
