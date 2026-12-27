@@ -160,7 +160,9 @@ export function extractQuotedEvents(event: Event): QuotedEventRef[] {
 
 export function extractMentionedProfiles(content: string): MentionedProfileRef[] {
   const byPubkey = new Map<string, MentionedProfileRef>();
-  for (const match of content.matchAll(NOSTR_PROFILE_REF_RE)) {
+  // Exclude http(s) URLs so npub subdomains (e.g. Blossom URLs) are not treated as profile mentions.
+  const withoutUrls = content.replace(HTTP_URL_RE, ' ');
+  for (const match of withoutUrls.matchAll(NOSTR_PROFILE_REF_RE)) {
     const rawMatch = match[0];
     const bech32 = match[1];
     try {
