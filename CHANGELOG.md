@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.20.4](https://github.com/nakatanakatana/mytools/compare/v0.20.3...v0.20.4) - 2026-12-27
+
+### Maintenance & Others
+- Update dependency nostr-tools to v2.27.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/572
+- feat(nostr-client): add follow status and follow/unfollow button on user profiles by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/574
+- Update github.com/envoyproxy/go-control-plane/envoy digest to 3013390 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/571
+- feat(sandbox-control): support escalated_permissions in approval policy by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/570
+
 ## [v0.20.3](https://github.com/nakatanakatana/mytools/compare/v0.20.2...v0.20.3) - 2026-12-27
 
 ### Maintenance & Others
