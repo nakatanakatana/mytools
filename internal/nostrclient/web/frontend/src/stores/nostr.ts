@@ -331,6 +331,8 @@ export { getTargetEventId } from '../nostr/repost';
 export {
   events,
   fetchEventReplies,
+  fetchUserFollowers,
+  fetchUserFollowing,
   fetchUserNotes,
   indexReplyEvents,
   missingEvents,
@@ -340,6 +342,8 @@ export {
   requestEvent,
   requestEventReplies,
   requestProfile,
+  userFollowers,
+  userFollowing,
   type ReactionSummary,
 } from './events';
 export {
