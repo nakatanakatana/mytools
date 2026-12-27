@@ -426,3 +426,99 @@ func TestModeBApprovalMCPApproveAutoRevokeAndReject(t *testing.T) {
 	assert.Equal(t, "Wait for maintenance window", rejected.Feedback)
 	assert.Contains(t, env.prompts[len(env.prompts)-1], "Wait for maintenance window")
 }
+
+func TestApprovalEscalatedPermissionsAndRestore(t *testing.T) {
+	rules, err := ParseRulesYAML([]byte(`
+rules:
+  - name: repo-triage
+    match:
+      source: alertmanager
+      event_type: alert.firing
+    sandbox:
+      template: pi-ephemeral
+      ttl: 30m
+    initial_grants:
+      github:
+        repositories: ["nakatanakatana/x", "nakatanakatana/mytools"]
+        permissions:
+          contents: read
+          pull_requests: read
+        allowed_tools: ["get_*", "list_*"]
+    approval_policy:
+      allowed_escalation:
+        github: ["create_pull_request", "push_files"]
+      escalated_permissions:
+        github:
+          contents: write
+          pull_requests: write
+      grant_ttl: 10m
+`))
+	require.NoError(t, err)
+
+	store, err := OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	now := time.Date(2026, 12, 27, 23, 20, 0, 0, time.UTC)
+	env := newFakeEnv()
+	engine, err := NewEngine(EngineOptions{
+		Store:        store,
+		Rules:        rules,
+		Sandboxes:    env,
+		Lookup:       env,
+		Prompts:      env,
+		Push:         env,
+		ReadyTimeout: 2 * time.Second,
+		PollInterval: 10 * time.Millisecond,
+		SyncDispatch: true,
+		Now:          func() time.Time { return now },
+	})
+	require.NoError(t, err)
+	require.NoError(t, engine.EnsureInitialAlertmanagerHook(t.Context(), "hook-perm", "secret-perm"))
+
+	amPayload := []byte(`{
+		"status": "firing",
+		"groupKey": "perm-test",
+		"commonLabels": {"alertname": "FluxKustomizationNotReady", "namespace": "flux-system", "severity": "warning"}
+	}`)
+	res, status, err := engine.HandleWebhook(t.Context(), "hook-perm", "Bearer secret-perm", "", amPayload)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, status)
+
+	run, err := engine.GetRun(t.Context(), res.RunID)
+	require.NoError(t, err)
+
+	// Initial grant must be read-only for both repositories.
+	initGH := env.grants[run.SandboxName+"/github"]
+	assert.Equal(t, []string{"nakatanakatana/x", "nakatanakatana/mytools"}, initGH.Repositories)
+	assert.Equal(t, map[string]string{"contents": "read", "pull_requests": "read"}, initGH.Permissions)
+
+	apr, err := engine.RequestApproval(t.Context(), run.SandboxName, RequestApprovalInput{
+		RootCause:       "broken manifest in x",
+		Plan:            "open PR to fix manifest",
+		RequestedGrants: map[string][]string{"github": {"create_pull_request", "push_files"}},
+	})
+	require.NoError(t, err)
+
+	_, err = engine.Approve(t.Context(), apr.ID, "alice@example.com", nil)
+	require.NoError(t, err)
+
+	// Escalated grant must temporarily upgrade permissions to write while keeping repo scope.
+	escGH := env.grants[run.SandboxName+"/github"]
+	assert.Equal(t, []string{"nakatanakatana/x", "nakatanakatana/mytools"}, escGH.Repositories)
+	assert.Equal(t, map[string]string{"contents": "write", "pull_requests": "write"}, escGH.Permissions)
+	assert.Contains(t, escGH.AllowedTools, "create_pull_request")
+	assert.Equal(t, int64(600), escGH.TTLSeconds)
+
+	// On completion, Sweep must downgrade GitHub grant back to read-only.
+	env.statusBySB[run.SandboxName] = &ptysupervisor.StatusSnapshot{
+		State:     ptysupervisor.StateDone,
+		Msg:       "PR opened",
+		UpdatedAt: now.Add(time.Minute),
+	}
+	engine.Sweep(t.Context())
+
+	restoredGH := env.grants[run.SandboxName+"/github"]
+	assert.Equal(t, map[string]string{"contents": "read", "pull_requests": "read"}, restoredGH.Permissions)
+	assert.NotContains(t, restoredGH.AllowedTools, "create_pull_request")
+}

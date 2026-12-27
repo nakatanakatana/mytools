@@ -157,7 +157,7 @@ func (e *Engine) Approve(ctx context.Context, approvalID, approvedBy string, sel
 				Owner:             e.owner,
 				Profile:           policy.Profile,
 				Repositories:      policy.Repositories,
-				Permissions:       policy.Permissions,
+				Permissions:       mergePermissions(policy.Permissions, rule.ApprovalPolicy.EscalatedPermissions[providerName]),
 				AllowedTools:      mergedTools,
 				AllowedNamespaces: allowedNS,
 				TTLSeconds:        int64(ttl.Seconds()),
@@ -382,6 +382,24 @@ func cleanGrantsMap(in map[string][]string) map[string][]string {
 		cleaned := mergeUnique(nil, tools)
 		if len(cleaned) > 0 {
 			out[prov] = cleaned
+		}
+	}
+	return out
+}
+
+func mergePermissions(base, escalated map[string]string) map[string]string {
+	if len(base) == 0 && len(escalated) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(base)+len(escalated))
+	for k, v := range base {
+		if key, val := strings.TrimSpace(k), strings.TrimSpace(v); key != "" && val != "" {
+			out[key] = val
+		}
+	}
+	for k, v := range escalated {
+		if key, val := strings.TrimSpace(k), strings.TrimSpace(v); key != "" && val != "" {
+			out[key] = val
 		}
 	}
 	return out
