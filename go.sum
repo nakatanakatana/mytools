@@ -295,8 +295,8 @@ github.com/mattn/go-runewidth v0.0.30/go.mod h1:3qAiGCV4Koz/yuveO58qUefmUTRm8r0I
 github.com/mattn/go-sqlite3 v1.14.8/go.mod h1:NyWgC/yNuGj7Q9rpYnZvas74GogHl5/Z4A/KQRfk6bU=
 github.com/mattn/go-sqlite3 v1.14.19 h1:fhGleo2h1p8tVChob4I9HpmVFIAkKGpiukdrgQbWfGI=
 github.com/mattn/go-sqlite3 v1.14.19/go.mod h1:2eHXhiwb8IkHr+BDWZGa96P6+rkvnG63S2DGjv9HUNg=
-github.com/mmcdole/gofeed/v2 v2.0.0 h1:Z3LAcbSVe7PWll40rDg/Cvw/PybfbBu6RR72riDHSAg=
-github.com/mmcdole/gofeed/v2 v2.0.0/go.mod h1:50OR4bwSWl4S9vn4uNdGGx8hhCnCax72cI7NxYBScEM=
+github.com/mmcdole/gofeed/v2 v2.0.1 h1:meDLCpiuwo3Y/NPyRIHcwmynJ7xBT8w9XpzpIttCkOQ=
+github.com/mmcdole/gofeed/v2 v2.0.1/go.mod h1:50OR4bwSWl4S9vn4uNdGGx8hhCnCax72cI7NxYBScEM=
 github.com/moby/spdystream v0.5.1 h1:9sNYeYZUcci9R6/w7KDaFWEWeV4LStVG78Mpyq/Zm/Y=
 github.com/moby/spdystream v0.5.1/go.mod h1:xBAYlnt/ay+11ShkdFKNAG7LsyK/tmNBVvVOwrfMgdI=
 github.com/modern-go/concurrent v0.0.0-20180228061459-e0a39a4cb421/go.mod h1:6dJC0mAP4ikYIbvyc7fijjWJddQyLn8Ig3JB5CqoB9Q=

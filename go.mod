@@ -17,7 +17,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gorilla/feeds v1.2.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
-	github.com/mmcdole/gofeed/v2 v2.0.0
+	github.com/mmcdole/gofeed/v2 v2.0.1
 	github.com/moznion/go-sqletch v0.0.13
 	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/sqldef/sqldef/v3 v3.12.0
