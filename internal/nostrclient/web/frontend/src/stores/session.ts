@@ -5,6 +5,7 @@ import { db, setAppState, type StoredRelayList } from '../nostr/db';
 import type { UploadConfig } from '../nostr/media/uploader';
 import { normalizeRelayUrl, parseRelayListEvent } from '../nostr/outbox/relayList';
 import type { NostrSigner } from '../nostr/signer/types';
+import { t } from './i18n';
 import { showToast } from './toast';
 
 export const UPLOAD_CONFIG_KEY = 'upload_config';
@@ -31,9 +32,9 @@ const [uploadConfig, setUploadConfigState] = createSignal<UploadConfig>({
 });
 
 export function handleAuthUrl(url: string): void {
-  showToast('サイナー側での承認が必要です', 'info', {
+  showToast(t('auth.signerApprovalNeeded'), 'info', {
     durationMs: 10000,
-    actionLabel: '承認画面を開く',
+    actionLabel: t('login.openAuthScreen'),
     actionUrl: url,
   });
 }

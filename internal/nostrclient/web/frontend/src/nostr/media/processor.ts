@@ -1,5 +1,7 @@
 import { bytesToHex } from 'nostr-tools/utils';
 
+import { t } from '../../stores/i18n';
+
 export interface ProcessedImage {
   blob: Blob;
   mimeType: string;
@@ -35,14 +37,14 @@ export async function processImageForUpload(
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      throw new Error('画像のエンコード用コンテキストを取得できませんでした');
+      throw new Error(t('media.canvasError'));
     }
     ctx.drawImage(bitmap, 0, 0, targetW, targetH);
 
     const mimeType = file.type === 'image/png' ? 'image/png' : 'image/webp';
     const blob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error('画像の変換に失敗しました'))),
+        (b) => (b ? resolve(b) : reject(new Error(t('media.convertFailed')))),
         mimeType,
         mimeType === 'image/png' ? undefined : quality,
       );

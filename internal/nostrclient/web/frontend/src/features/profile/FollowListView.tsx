@@ -14,6 +14,7 @@ import {
   userFollowing,
   userPubkey,
 } from '../../stores/nostr';
+import { t } from '../../stores/i18n';
 
 interface FollowListViewProps {
   mode: 'following' | 'followers';
@@ -150,7 +151,7 @@ export function FollowListView(props: FollowListViewProps) {
   const headerTitle = () =>
     profile()?.display_name ||
     profile()?.name ||
-    (targetPubkey() ? `${targetPubkey().slice(0, 12)}...` : 'ユーザー');
+    (targetPubkey() ? `${targetPubkey().slice(0, 12)}...` : t('followList.userFallback'));
 
   const virtualizer = createWindowVirtualizer<string>({
     count: () => activeList().length,
@@ -174,7 +175,7 @@ export function FollowListView(props: FollowListViewProps) {
               type="button"
               onClick={() => navigate(-1)}
               class="p-1.5 -ml-1.5 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-300"
-              aria-label="戻る"
+              aria-label={t('common.back')}
             >
               <ArrowLeft size={18} />
             </button>
@@ -184,7 +185,7 @@ export function FollowListView(props: FollowListViewProps) {
             type="button"
             onClick={() => void loadLists(targetPubkey(), true)}
             class="p-1.5 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900"
-            aria-label="更新"
+            aria-label={t('common.refresh')}
           >
             <RefreshCw size={16} class={isLoading() ? 'animate-spin' : ''} />
           </button>
@@ -200,7 +201,7 @@ export function FollowListView(props: FollowListViewProps) {
                 : 'border-transparent text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'
             }`}
           >
-            フォロー中 ({followingList().length})
+            {t('followList.followingTab', { count: followingList().length })}
           </button>
           <button
             type="button"
@@ -211,7 +212,7 @@ export function FollowListView(props: FollowListViewProps) {
                 : 'border-transparent text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'
             }`}
           >
-            フォロワー ({followersList().length})
+            {t('followList.followersTab', { count: followersList().length })}
           </button>
         </div>
       </header>
@@ -219,7 +220,7 @@ export function FollowListView(props: FollowListViewProps) {
       <Show
         when={targetPubkey()}
         fallback={
-          <div class="py-16 text-center text-sm text-zinc-500">無効なユーザー ID です</div>
+          <div class="py-16 text-center text-sm text-zinc-500">{t('profile.invalidUser')}</div>
         }
       >
         <div ref={listRef}>
@@ -228,10 +229,10 @@ export function FollowListView(props: FollowListViewProps) {
             fallback={
               <div class="py-16 text-center text-sm text-zinc-500">
                 {isLoading()
-                  ? '読み込み中...'
+                  ? t('common.loading')
                   : props.mode === 'following'
-                    ? 'フォロー中のユーザーが見つかりませんでした'
-                    : 'フォロワーが見つかりませんでした'}
+                    ? t('followList.noFollowing')
+                    : t('followList.noFollowers')}
               </div>
             }
           >

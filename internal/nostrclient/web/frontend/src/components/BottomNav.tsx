@@ -1,5 +1,6 @@
 import { useLocation } from '@solidjs/router';
 import { Show } from 'solid-js';
+import { t } from '../stores/i18n';
 import { getUnreadNotificationCount } from '../stores/nostr';
 import { Bell, Home, Settings, User } from './Icons';
 
@@ -19,7 +20,7 @@ export function BottomNav() {
           }`}
         >
           <Home size={22} />
-          <span>ホーム</span>
+          <span>{t('nav.home')}</span>
         </a>
 
         <a
@@ -36,7 +37,7 @@ export function BottomNav() {
               </span>
             </Show>
           </div>
-          <span>通知</span>
+          <span>{t('nav.notifications')}</span>
         </a>
 
         <a
@@ -46,7 +47,7 @@ export function BottomNav() {
           }`}
         >
           <User size={22} />
-          <span>プロフィール</span>
+          <span>{t('nav.profile')}</span>
         </a>
 
         <a
@@ -56,7 +57,7 @@ export function BottomNav() {
           }`}
         >
           <Settings size={22} />
-          <span>設定</span>
+          <span>{t('nav.settings')}</span>
         </a>
       </div>
     </nav>

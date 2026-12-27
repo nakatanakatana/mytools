@@ -20,6 +20,7 @@ import {
   requestEvent,
   requestProfile,
 } from '../../stores/nostr';
+import { t } from '../../stores/i18n';
 import { showToast } from '../../stores/toast';
 import { NoteCard } from '../timeline/NoteCard';
 import { NoteContent } from '../timeline/NoteContent';
@@ -198,7 +199,7 @@ export function EventDetailView(props: EventDetailViewProps) {
     if (!ev) return;
     const nevent = nip19.neventEncode({ id: ev.id, author: ev.pubkey });
     await navigator.clipboard.writeText(nevent);
-    showToast('nevent をコピーしました', 'success');
+    showToast(t('event.neventCopied'), 'success');
   }
 
   return (
@@ -208,17 +209,17 @@ export function EventDetailView(props: EventDetailViewProps) {
           type="button"
           onClick={() => navigate(-1)}
           class="p-1.5 -ml-1.5 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-300"
-          aria-label="戻る"
+          aria-label={t('common.back')}
         >
           <ArrowLeft size={18} />
         </button>
-        <span class="font-bold text-base">投稿</span>
+        <span class="font-bold text-base">{t('event.title')}</span>
       </header>
 
       <Show
         when={decoded()}
         fallback={
-          <div class="py-16 text-center text-sm text-zinc-500">無効なイベント ID です</div>
+          <div class="py-16 text-center text-sm text-zinc-500">{t('event.invalidId')}</div>
         }
       >
         {(d) => (
@@ -240,19 +241,19 @@ export function EventDetailView(props: EventDetailViewProps) {
                       <div class="h-4 w-full rounded bg-zinc-200/80 dark:bg-zinc-800/80" />
                       <div class="h-4 w-5/6 rounded bg-zinc-200/60 dark:bg-zinc-800/60" />
                     </div>
-                    <p class="text-xs text-zinc-500 pt-2">イベントを取得中...</p>
+                    <p class="text-xs text-zinc-500 pt-2">{t('event.fetching')}</p>
                   </div>
                 }
               >
                 <div class="py-16 px-6 text-center flex flex-col items-center gap-3">
-                  <p class="text-sm text-zinc-500 dark:text-zinc-400">イベントが見つかりませんでした</p>
+                  <p class="text-sm text-zinc-500 dark:text-zinc-400">{t('event.notFound')}</p>
                   <button
                     type="button"
                     onClick={() => requestEvent(d().id, d().relays, true)}
                     class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200"
                   >
                     <RefreshCw size={14} />
-                    <span>再取得する</span>
+                    <span>{t('event.refetch')}</span>
                   </button>
                 </div>
               </Show>
@@ -289,8 +290,8 @@ export function EventDetailView(props: EventDetailViewProps) {
                         type="button"
                         onClick={() => setRawEventOpen(true)}
                         class="p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900"
-                        aria-label="生イベント JSON を表示"
-                        title="生イベント JSON を表示"
+                        aria-label={t('event.showRawJson')}
+                        title={t('event.showRawJson')}
                       >
                         <Code size={16} />
                       </button>
@@ -298,8 +299,8 @@ export function EventDetailView(props: EventDetailViewProps) {
                         type="button"
                         onClick={copyNevent}
                         class="p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900"
-                        aria-label="nevent をコピー"
-                        title="nevent をコピー"
+                        aria-label={t('event.copyNevent')}
+                        title={t('event.copyNevent')}
                       >
                         <Copy size={16} />
                       </button>
@@ -330,8 +331,8 @@ export function EventDetailView(props: EventDetailViewProps) {
                       class={`flex items-center gap-1.5 py-1 px-3 transition ${
                         reaction().repostedByMe ? 'text-emerald-500 dark:text-emerald-400' : 'hover:text-emerald-500 dark:hover:text-emerald-400'
                       }`}
-                      aria-label={reaction().repostedByMe ? 'リポストを取り消す' : 'リポスト'}
-                      title={reaction().repostedByMe ? 'リポストを取り消す' : 'リポスト'}
+                      aria-label={reaction().repostedByMe ? t('note.undoRepost') : t('note.repost')}
+                      title={reaction().repostedByMe ? t('note.undoRepost') : t('note.repost')}
                     >
                       <Repeat2 size={19} />
                       <Show when={reaction().reposts > 0}>
@@ -345,8 +346,8 @@ export function EventDetailView(props: EventDetailViewProps) {
                       class={`flex items-center gap-1.5 py-1 px-3 transition ${
                         reaction().likedByMe ? 'text-rose-500' : 'hover:text-rose-400'
                       }`}
-                      aria-label={reaction().likedByMe ? 'いいねを取り消す' : 'いいね'}
-                      title={reaction().likedByMe ? 'いいねを取り消す' : 'いいね'}
+                      aria-label={reaction().likedByMe ? t('note.unlike') : t('note.like')}
+                      title={reaction().likedByMe ? t('note.unlike') : t('note.like')}
                     >
                       <Heart size={19} fill={reaction().likedByMe ? 'currentColor' : 'none'} />
                       <Show when={reaction().likes > 0}>
@@ -358,13 +359,13 @@ export function EventDetailView(props: EventDetailViewProps) {
 
                 <section>
                   <div class="px-4 py-2.5 text-xs font-semibold text-zinc-500 border-b border-zinc-200 dark:border-zinc-800/60">
-                    リプライ ({visibleReplies().length})
+                    {t('event.repliesHeader', { count: visibleReplies().length })}
                   </div>
                   <For
                     each={visibleReplies()}
                     fallback={
                       <div class="py-10 text-center text-xs text-zinc-500">
-                        {loadingReplies() ? 'リプライを読み込み中...' : 'リプライはまだありません'}
+                        {loadingReplies() ? t('event.loadingReplies') : t('event.noReplies')}
                       </div>
                     }
                   >

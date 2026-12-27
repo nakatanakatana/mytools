@@ -1,3 +1,4 @@
+import { t } from '../../stores/i18n';
 import type { NostrSigner } from '../signer/types';
 import type { ProcessedImage } from './processor';
 
@@ -58,12 +59,14 @@ export async function uploadToBlossom(
 
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Blossom アップロード失敗 (${res.status}): ${text || res.statusText}`);
+    throw new Error(
+      t('media.blossomUploadFailed', { status: res.status, detail: text || res.statusText }),
+    );
   }
 
   const data = (await res.json()) as { url?: string };
   if (!data.url) {
-    throw new Error('Blossom サーバーから画像 URL が返されませんでした');
+    throw new Error(t('media.blossomNoUrl'));
   }
 
   return {
@@ -110,7 +113,9 @@ export async function uploadToNip96(
 
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`NIP-96 アップロード失敗 (${res.status}): ${text || res.statusText}`);
+    throw new Error(
+      t('media.nip96UploadFailed', { status: res.status, detail: text || res.statusText }),
+    );
   }
 
   const json = (await res.json()) as {
@@ -122,7 +127,7 @@ export async function uploadToNip96(
   const urlTag = json.nip94_event?.tags?.find((t) => t[0] === 'url');
   const url = urlTag?.[1];
   if (!url) {
-    throw new Error(json.message || 'NIP-96 サーバーから画像 URL が返されませんでした');
+    throw new Error(json.message || t('media.nip96NoUrl'));
   }
 
   return {

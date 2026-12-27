@@ -1,42 +1,43 @@
 import { For, Show } from 'solid-js';
 import { Keyboard, X } from '../../components/Icons';
+import { t, type MessageKey } from '../../stores/i18n';
 import { setShortcutsHelpOpen, shortcutsHelpOpen } from '../../stores/ui';
 
 interface ShortcutGroup {
-  title: string;
-  items: { keys: string[]; label: string }[];
+  titleKey: MessageKey;
+  items: { keys: string[]; labelKey: MessageKey }[];
 }
 
 const GROUPS: ShortcutGroup[] = [
   {
-    title: 'タイムライン操作',
+    titleKey: 'shortcuts.groupTimeline',
     items: [
-      { keys: ['j', 'k'], label: '次 / 前の投稿へフォーカス移動' },
-      { keys: ['Enter', 'o'], label: 'フォーカス中の投稿を開く' },
-      { keys: ['l'], label: 'いいね' },
-      { keys: ['t'], label: 'リポスト' },
-      { keys: ['r'], label: '返信' },
-      { keys: ['u'], label: '投稿者のプロフィールを開く' },
-      { keys: ['.'], label: '新着投稿を表示 / 更新' },
+      { keys: ['j', 'k'], labelKey: 'shortcuts.moveFocus' },
+      { keys: ['Enter', 'o'], labelKey: 'shortcuts.openFocused' },
+      { keys: ['l'], labelKey: 'shortcuts.like' },
+      { keys: ['t'], labelKey: 'shortcuts.repost' },
+      { keys: ['r'], labelKey: 'shortcuts.reply' },
+      { keys: ['u'], labelKey: 'shortcuts.openAuthor' },
+      { keys: ['.'], labelKey: 'shortcuts.refresh' },
     ],
   },
   {
-    title: '投稿・モーダル',
+    titleKey: 'shortcuts.groupComposer',
     items: [
-      { keys: ['n'], label: '新規投稿コンポーザを開く' },
-      { keys: ['Ctrl / ⌘', 'Enter'], label: '投稿を送信' },
-      { keys: ['Esc'], label: 'モーダルを閉じる / フォーカス解除' },
+      { keys: ['n'], labelKey: 'shortcuts.newPost' },
+      { keys: ['Ctrl / ⌘', 'Enter'], labelKey: 'shortcuts.submitPost' },
+      { keys: ['Esc'], labelKey: 'shortcuts.closeModal' },
     ],
   },
   {
-    title: '画面移動',
+    titleKey: 'shortcuts.groupNav',
     items: [
-      { keys: ['g', 'h'], label: 'ホーム（タイムライン）' },
-      { keys: ['g', 'n'], label: '通知' },
-      { keys: ['g', 'p'], label: 'プロフィール' },
-      { keys: ['g', 's'], label: '設定' },
-      { keys: ['g', 'a'], label: 'グローバルタイムライン切替' },
-      { keys: ['?'], label: 'このヘルプを開閉' },
+      { keys: ['g', 'h'], labelKey: 'shortcuts.goHome' },
+      { keys: ['g', 'n'], labelKey: 'shortcuts.goNotifications' },
+      { keys: ['g', 'p'], labelKey: 'shortcuts.goProfile' },
+      { keys: ['g', 's'], labelKey: 'shortcuts.goSettings' },
+      { keys: ['g', 'a'], labelKey: 'shortcuts.toggleGlobal' },
+      { keys: ['?'], labelKey: 'shortcuts.toggleHelp' },
     ],
   },
 ];
@@ -55,13 +56,13 @@ export function ShortcutsHelpModal() {
           <div class="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
             <div class="flex items-center gap-2 font-bold text-sm">
               <Keyboard size={17} class="text-violet-600 dark:text-violet-400" />
-              <span>キーボードショートカット</span>
+              <span>{t('shortcuts.title')}</span>
             </div>
             <button
               type="button"
               onClick={() => setShortcutsHelpOpen(false)}
               class="p-1 rounded-full text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
-              aria-label="閉じる"
+              aria-label={t('common.close')}
             >
               <X size={16} />
             </button>
@@ -71,12 +72,12 @@ export function ShortcutsHelpModal() {
             <For each={GROUPS}>
               {(group) => (
                 <section>
-                  <h3 class="text-xs font-semibold text-zinc-500 mb-2">{group.title}</h3>
+                  <h3 class="text-xs font-semibold text-zinc-500 mb-2">{t(group.titleKey)}</h3>
                   <div class="space-y-1.5">
                     <For each={group.items}>
                       {(item) => (
                         <div class="flex items-center justify-between gap-3 text-xs py-1">
-                          <span class="text-zinc-700 dark:text-zinc-300">{item.label}</span>
+                          <span class="text-zinc-700 dark:text-zinc-300">{t(item.labelKey)}</span>
                           <div class="flex items-center gap-1 shrink-0">
                             <For each={item.keys}>
                               {(k) => (

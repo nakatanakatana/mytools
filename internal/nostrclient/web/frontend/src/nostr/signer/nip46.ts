@@ -16,6 +16,7 @@ import {
 import { SimplePool, type SubCloser } from 'nostr-tools/pool';
 import { bytesToHex, hexToBytes } from 'nostr-tools/utils';
 import { deleteAppState, getAppState, setAppState } from '../db';
+import { t } from '../../stores/i18n';
 import { DEFAULT_NIP46_PERMS, type Nip46Session, type NostrSigner } from './types';
 
 const SESSION_KEY = 'nip46_session';
@@ -109,7 +110,7 @@ export function beginNostrConnectFlow(
       const startedAt = Math.floor(Date.now() / 1000);
       const pool = new SimplePool();
 
-      opts?.onStatus?.('リレーに接続してサイナーの承認を待機中...');
+      opts?.onStatus?.(t('login.waitingApproval'));
 
       const remotePubkey = await new Promise<string>((resolve, reject) => {
         let settled = false;
@@ -123,7 +124,7 @@ export function beginNostrConnectFlow(
         };
 
         const timer = setTimeout(() => {
-          finish(() => reject(new Error('接続がタイムアウトしました。QR コードを再生成してやり直してください。')));
+          finish(() => reject(new Error(t('signer.timeout'))));
         }, timeoutMs);
 
         const handleEvent = async (event: Event) => {
@@ -177,11 +178,11 @@ export function beginNostrConnectFlow(
         };
 
         activeCleanup = () => {
-          finish(() => reject(new Error('接続がキャンセルされました')));
+          finish(() => reject(new Error(t('signer.cancelled'))));
         };
 
         if (aborted) {
-          finish(() => reject(new Error('接続がキャンセルされました')));
+          finish(() => reject(new Error(t('signer.cancelled'))));
           return;
         }
 
@@ -192,10 +193,10 @@ export function beginNostrConnectFlow(
       });
 
       if (aborted) {
-        throw new Error('接続がキャンセルされました');
+        throw new Error(t('signer.cancelled'));
       }
 
-      opts?.onStatus?.('サイナー承認を受信しました。公開鍵を取得中...');
+      opts?.onStatus?.(t('signer.approvedFetchingKey'));
 
       const bp: BunkerPointer = {
         pubkey: remotePubkey,
@@ -236,7 +237,7 @@ export async function connectWithBunkerInput(
 ): Promise<Nip46SignerAdapter> {
   const bp = await parseBunkerInput(input.trim());
   if (!bp) {
-    throw new Error('有効な bunker:// URI または NIP-05 アドレスを入力してください');
+    throw new Error(t('signer.invalidBunkerInput'));
   }
   const clientSecretKey = generateSecretKey();
   const pool = new SimplePool();
@@ -372,6 +373,6 @@ export class ReadOnlySigner implements NostrSigner {
   }
 
   async signEvent(): Promise<VerifiedEvent> {
-    throw new Error('読み取り専用モードでは署名できません。NIP-46 (Amber / bunker) でログインしてください。');
+    throw new Error(t('signer.readOnlyCannotSign'));
   }
 }

@@ -29,6 +29,7 @@ import {
   updateReactionCount,
 } from './events';
 import { muteList } from './mute';
+import { t } from './i18n';
 import {
   following,
   getOwnReadRelays,
@@ -435,7 +436,7 @@ export async function loadOlderTimeline(feed: 'following' | 'global'): Promise<n
       void db.events.bulkPut(toPersist);
     }
     if (freshById.size === 0) {
-      showToast('これ以上古い投稿は見つかりませんでした', 'info');
+      showToast(t('timeline.noOlderFound'), 'info');
     }
     return freshById.size;
   } finally {
@@ -522,7 +523,7 @@ export async function publishNote(
   },
 ): Promise<Event> {
   const currentSigner = signer();
-  if (!currentSigner) throw new Error('ログインが必要です');
+  if (!currentSigner) throw new Error(t('auth.loginRequired'));
 
   const tags: string[][] = [];
   let finalContent = content.trim();
@@ -538,7 +539,9 @@ export async function publishNote(
     const cfg = uploadConfig();
     const uploadedUrls: string[] = [];
     for (let i = 0; i < opts.images.length; i++) {
-      opts.onProgress?.(`画像をアップロード中 (${i + 1}/${opts.images.length})...`);
+      opts.onProgress?.(
+        t('composer.uploadingImage', { current: i + 1, total: opts.images.length }),
+      );
       const res = await uploadImage(cfg, opts.images[i].processed, currentSigner);
       uploadedUrls.push(res.url);
       tags.push(buildImetaTag(res.url, opts.images[i].processed));
@@ -546,9 +549,9 @@ export async function publishNote(
     finalContent = [finalContent, ...uploadedUrls].filter(Boolean).join('\n');
   }
 
-  if (!finalContent) throw new Error('投稿内容を入力してください');
+  if (!finalContent) throw new Error(t('composer.emptyContent'));
 
-  opts?.onProgress?.('サイナーで署名中...');
+  opts?.onProgress?.(t('composer.signing'));
   const template: EventTemplate = {
     kind: 1,
     created_at: Math.floor(Date.now() / 1000),
@@ -565,7 +568,7 @@ export async function publishNote(
   setFollowingTimelineIds((prev) => [signed.id, ...prev.filter((id) => id !== signed.id)]);
   void db.events.put(signed);
 
-  opts?.onProgress?.('リレーへ送信中...');
+  opts?.onProgress?.(t('composer.publishing'));
   const targets = buildOutboxWriteRelays(
     getOwnWriteRelays(),
     mentionedPubkeys,
@@ -574,9 +577,9 @@ export async function publishNote(
   );
   const { succeeded } = await relayPool.publish(targets, signed);
   if (succeeded.length === 0) {
-    showToast('リレーへの送信に失敗しました', 'error');
+    showToast(t('composer.publishFailed'), 'error');
   } else {
-    showToast(`投稿しました (${succeeded.length} リレー)`, 'success');
+    showToast(t('composer.published', { count: succeeded.length }), 'success');
   }
   return signed;
 }
@@ -587,7 +590,7 @@ async function publishDeletion(
   targetPubkey: string,
 ): Promise<void> {
   const currentSigner = signer();
-  if (!currentSigner) throw new Error('ログインが必要です');
+  if (!currentSigner) throw new Error(t('auth.loginRequired'));
   const uniqueIds = Array.from(new Set(eventIds.filter(Boolean)));
   if (uniqueIds.length === 0) return;
 
@@ -611,7 +614,7 @@ export async function publishReaction(target: Event, content = '+'): Promise<voi
   const currentSigner = signer();
   const myPk = userPubkey();
   if (!currentSigner || !myPk) {
-    showToast('いいねするにはログインが必要です', 'error');
+    showToast(t('auth.likeLoginRequired'), 'error');
     return;
   }
 
@@ -642,12 +645,12 @@ export async function publishReaction(target: Event, content = '+'): Promise<voi
         idsToDelete = found.map((e) => e.id);
       }
       await publishDeletion(idsToDelete, 7, target.pubkey);
-      showToast('いいねを取り消しました', 'info');
+      showToast(t('action.unliked'), 'info');
     } catch (err) {
       setReactions((draft) => {
         draft[target.id] = prev;
       });
-      showToast(err instanceof Error ? err.message : 'いいねの取り消しに失敗しました', 'error');
+      showToast(err instanceof Error ? err.message : t('action.unlikeFailed'), 'error');
     }
     return;
   }
@@ -681,7 +684,7 @@ export async function publishReaction(target: Event, content = '+'): Promise<voi
     setReactions((draft) => {
       draft[target.id] = prev;
     });
-    showToast(err instanceof Error ? err.message : 'いいねに失敗しました', 'error');
+    showToast(err instanceof Error ? err.message : t('action.likeFailed'), 'error');
   }
 }
 
@@ -689,7 +692,7 @@ export async function publishRepost(target: Event): Promise<void> {
   const currentSigner = signer();
   const myPk = userPubkey();
   if (!currentSigner || !myPk) {
-    showToast('リポストするにはログインが必要です', 'error');
+    showToast(t('auth.repostLoginRequired'), 'error');
     return;
   }
 
@@ -725,12 +728,12 @@ export async function publishRepost(target: Event): Promise<void> {
         setFollowingTimelineIds((list) => list.filter((id) => !delSet.has(id)));
         setGlobalTimelineIds((list) => list.filter((id) => !delSet.has(id)));
       }
-      showToast('リポストを取り消しました', 'info');
+      showToast(t('action.unreposted'), 'info');
     } catch (err) {
       setReactions((draft) => {
         draft[target.id] = prev;
       });
-      showToast(err instanceof Error ? err.message : 'リポストの取り消しに失敗しました', 'error');
+      showToast(err instanceof Error ? err.message : t('action.unrepostFailed'), 'error');
     }
     return;
   }
@@ -760,18 +763,18 @@ export async function publishRepost(target: Event): Promise<void> {
       runtimeConfig().defaultRelays,
     );
     await relayPool.publish(targets, signed);
-    showToast('リポストしました', 'success');
+    showToast(t('action.reposted'), 'success');
   } catch (err) {
     setReactions((draft) => {
       draft[target.id] = prev;
     });
-    showToast(err instanceof Error ? err.message : 'リポストに失敗しました', 'error');
+    showToast(err instanceof Error ? err.message : t('action.repostFailed'), 'error');
   }
 }
 
 export async function publishOwnRelayList(entries: RelayEntry[]): Promise<void> {
   const currentSigner = signer();
-  if (!currentSigner) throw new Error('ログインが必要です');
+  if (!currentSigner) throw new Error(t('auth.loginRequired'));
 
   const template = buildRelayListTemplate(entries);
   const signed = await currentSigner.signEvent(template);
@@ -787,9 +790,9 @@ export async function publishOwnRelayList(entries: RelayEntry[]): Promise<void> 
   );
   const { succeeded } = await relayPool.publish(targets, signed);
   if (succeeded.length === 0) {
-    throw new Error('リレーリストの送信に失敗しました');
+    throw new Error(t('settings.relayPublishFailed'));
   }
-  showToast(`NIP-65 リレーリストを更新しました (${succeeded.length} リレー)`, 'success');
+  showToast(t('settings.relayUpdated', { count: succeeded.length }), 'success');
   await Promise.all([subscribeFollowingTimeline(), subscribeNotifications()]);
 }
 

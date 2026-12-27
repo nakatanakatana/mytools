@@ -23,6 +23,7 @@ import {
   requestEventReplies,
   requestProfile,
 } from '../../stores/nostr';
+import { t } from '../../stores/i18n';
 import { NoteContent } from './NoteContent';
 
 interface NoteCardProps {
@@ -116,10 +117,10 @@ export function NoteCard(props: NoteCardProps) {
 
   const replyTargetLabel = () => {
     const pk = replyTargetPubkey();
-    if (!pk) return '元の投稿への返信';
+    if (!pk) return t('note.replyToOriginal');
     const p = profiles[pk];
     const name = p?.display_name || p?.name || `${pk.slice(0, 8)}...`;
-    return `${name} への返信`;
+    return t('note.replyToUser', { name });
   };
 
   const reposterProfile = () => profiles[props.event.pubkey];
@@ -184,7 +185,7 @@ export function NoteCard(props: NoteCardProps) {
             {reposterProfile()?.display_name ||
               reposterProfile()?.name ||
               props.event.pubkey.slice(0, 8)}{' '}
-            がリポスト
+            {t('note.reposted')}
           </a>
         </div>
       </Show>
@@ -193,7 +194,7 @@ export function NoteCard(props: NoteCardProps) {
         when={!isLoadingRepost()}
         fallback={
           <div class="ml-8 py-2 text-xs text-zinc-500 animate-pulse">
-            リポスト元の投稿を読み込み中...
+            {t('note.loadingRepost')}
           </div>
         }
       >
@@ -220,7 +221,7 @@ export function NoteCard(props: NoteCardProps) {
               <a
                 href={noteHref()}
                 class="text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 hover:underline text-xs shrink-0"
-                title="投稿を開く"
+                title={t('note.openPost')}
               >
                 {formatRelativeTime(displayEvent().created_at)}
               </a>
@@ -233,7 +234,7 @@ export function NoteCard(props: NoteCardProps) {
                 type="button"
                 onClick={() => props.onReply?.(displayEvent())}
                 class="flex items-center gap-1.5 py-1 pr-3 hover:text-sky-400 transition"
-                aria-label="返信"
+                aria-label={t('note.reply')}
               >
                 <MessageCircle size={17} />
                 <Show when={replyCount() > 0}>
@@ -247,8 +248,8 @@ export function NoteCard(props: NoteCardProps) {
                 class={`flex items-center gap-1.5 py-1 px-2 transition ${
                   reaction().repostedByMe ? 'text-emerald-500 dark:text-emerald-400' : 'hover:text-emerald-500 dark:hover:text-emerald-400'
                 }`}
-                aria-label={reaction().repostedByMe ? 'リポストを取り消す' : 'リポスト'}
-                title={reaction().repostedByMe ? 'リポストを取り消す' : 'リポスト'}
+                aria-label={reaction().repostedByMe ? t('note.undoRepost') : t('note.repost')}
+                title={reaction().repostedByMe ? t('note.undoRepost') : t('note.repost')}
               >
                 <Repeat2 size={17} />
                 <Show when={reaction().reposts > 0}>
@@ -262,8 +263,8 @@ export function NoteCard(props: NoteCardProps) {
                 class={`flex items-center gap-1.5 py-1 px-2 transition ${
                   reaction().likedByMe ? 'text-rose-500' : 'hover:text-rose-400'
                 }`}
-                aria-label={reaction().likedByMe ? 'いいねを取り消す' : 'いいね'}
-                title={reaction().likedByMe ? 'いいねを取り消す' : 'いいね'}
+                aria-label={reaction().likedByMe ? t('note.unlike') : t('note.like')}
+                title={reaction().likedByMe ? t('note.unlike') : t('note.like')}
               >
                 <Heart size={17} fill={reaction().likedByMe ? 'currentColor' : 'none'} />
                 <Show when={reaction().likes > 0}>

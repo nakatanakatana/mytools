@@ -29,6 +29,7 @@ import {
   userPubkey,
 } from '../../stores/nostr';
 import { feedTab, isEditableTarget, setFeedTab } from '../../stores/ui';
+import { t } from '../../stores/i18n';
 import { getScrollState, saveScrollState, scheduleScrollRestore } from '../../stores/scroll';
 import { NoteCard } from './NoteCard';
 
@@ -97,7 +98,7 @@ export function TimelineView(props: TimelineViewProps) {
   const relayTooltip = () => {
     const { connected, total, items } = relaySummary();
     return [
-      `接続中: ${connected} / ${total} リレー`,
+      t('timeline.relayTooltipHeader', { connected, total }),
       ...items.map((item) => `${item.connected ? '●' : '○'} ${item.url}`),
     ].join('\n');
   };
@@ -258,7 +259,7 @@ export function TimelineView(props: TimelineViewProps) {
         <div class="max-w-xl mx-auto">
           <div class="flex items-center justify-between px-4 h-12">
             <span class="font-bold text-base tracking-tight">
-              {feedTab() === 'following' ? 'ホーム' : 'グローバル'}
+              {feedTab() === 'following' ? t('timeline.home') : t('timeline.global')}
             </span>
             <div class="flex items-center gap-1.5">
               <Show when={relaySummary().total > 0}>
@@ -280,8 +281,16 @@ export function TimelineView(props: TimelineViewProps) {
                     ? 'text-violet-600 dark:text-violet-400 bg-violet-500/15'
                     : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900'
                 }`}
-                aria-label={feedTab() === 'global' ? 'フォロー中へ戻る' : 'グローバルを表示'}
-                title={feedTab() === 'global' ? 'フォロー中へ戻る' : 'グローバルタイムライン'}
+                aria-label={
+                  feedTab() === 'global'
+                    ? t('timeline.backToFollowing')
+                    : t('timeline.showGlobal')
+                }
+                title={
+                  feedTab() === 'global'
+                    ? t('timeline.backToFollowing')
+                    : t('timeline.globalTitle')
+                }
               >
                 <Globe size={16} />
               </button>
@@ -289,7 +298,7 @@ export function TimelineView(props: TimelineViewProps) {
                 type="button"
                 onClick={handleRefresh}
                 class="p-1.5 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900"
-                aria-label="更新"
+                aria-label={t('common.refresh')}
               >
                 <RefreshCw size={16} class={timelineLoading() ? 'animate-spin' : ''} />
               </button>
@@ -306,7 +315,7 @@ export function TimelineView(props: TimelineViewProps) {
             class="pointer-events-auto mt-2 h-fit px-4 py-1.5 rounded-full bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-lg flex items-center gap-1.5"
           >
             <ArrowUp size={14} />
-            <span>新しい投稿 {pendingNewIds().length} 件</span>
+            <span>{t('timeline.newNotes', { count: pendingNewIds().length })}</span>
           </button>
         </div>
       </Show>
@@ -316,9 +325,7 @@ export function TimelineView(props: TimelineViewProps) {
           when={ids().length > 0}
           fallback={
             <div class="py-16 text-center text-sm text-zinc-500 px-6">
-              {timelineLoading()
-                ? 'NIP-65 Outbox リレーからタイムラインを読み込み中...'
-                : '表示できる投稿がまだありません'}
+              {timelineLoading() ? t('timeline.loadingOutbox') : t('timeline.empty')}
             </div>
           }
         >
@@ -363,7 +370,7 @@ export function TimelineView(props: TimelineViewProps) {
             <Show
               when={hasMore()}
               fallback={
-                <p class="text-xs text-zinc-500">これ以上古い投稿はありません</p>
+                <p class="text-xs text-zinc-500">{t('timeline.noMoreOlder')}</p>
               }
             >
               <button
@@ -375,7 +382,7 @@ export function TimelineView(props: TimelineViewProps) {
                 <Show when={loadingOlder()}>
                   <Loader2 size={14} class="animate-spin" />
                 </Show>
-                <span>{loadingOlder() ? '読み込み中...' : 'さらに過去の投稿を読み込む'}</span>
+                <span>{loadingOlder() ? t('common.loading') : t('timeline.loadOlder')}</span>
               </button>
             </Show>
           </div>

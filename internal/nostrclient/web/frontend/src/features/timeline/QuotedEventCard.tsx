@@ -17,6 +17,7 @@ import {
   requestEvent,
   requestProfile,
 } from '../../stores/nostr';
+import { t } from '../../stores/i18n';
 
 interface QuotedEventCardProps {
   quote: QuotedEventRef;
@@ -110,13 +111,13 @@ export function QuotedEventCard(props: QuotedEventCardProps) {
                   <div class="h-3 w-full rounded bg-zinc-200/80 dark:bg-zinc-800/80" />
                   <div class="h-3 w-4/5 rounded bg-zinc-200/60 dark:bg-zinc-800/60" />
                 </div>
-                <div class="mt-2 text-[11px] text-zinc-500">引用イベントを取得中...</div>
+                <div class="mt-2 text-[11px] text-zinc-500">{t('note.loadingQuote')}</div>
               </div>
             }
           >
             <div class="p-3 flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
               <a href={eventHref()} class="hover:text-zinc-800 dark:hover:text-zinc-200 truncate">
-                引用イベントを取得できませんでした ({props.quote.id.slice(0, 10)}...)
+                {t('note.quoteNotFound', { id: props.quote.id.slice(0, 10) })}
               </a>
               <button
                 type="button"
@@ -124,7 +125,7 @@ export function QuotedEventCard(props: QuotedEventCardProps) {
                 class="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
               >
                 <RefreshCw size={12} />
-                <span>再試行</span>
+                <span>{t('common.retry')}</span>
               </button>
             </div>
           </Show>

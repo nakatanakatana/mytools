@@ -1,4 +1,5 @@
 import type { Event, EventTemplate } from 'nostr-tools';
+import { t } from '../stores/i18n';
 import type { NostrSigner } from './signer/types';
 
 export interface MuteList {
@@ -138,7 +139,7 @@ export async function buildEncryptedMuteListTemplate(
 ): Promise<EventTemplate> {
   if (list.hasUndecryptedPrivateContent) {
     throw new Error(
-      '既存の非公開ミュートリストを復号できていないため、上書き防止のため保存を中止しました。再取得をお試しください。',
+      t('mute.undecryptedAbort'),
     );
   }
 
@@ -152,7 +153,7 @@ export async function buildEncryptedMuteListTemplate(
     } else if (signer.nip04) {
       content = await signer.nip04.encrypt(accountPubkey, payload);
     } else {
-      throw new Error('暗号化に対応したサイナーが必要です');
+      throw new Error(t('mute.encryptionRequired'));
     }
   }
 
