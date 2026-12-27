@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.20.3](https://github.com/nakatanakatana/mytools/compare/v0.20.2...v0.20.3) - 2026-12-27
+
+### Maintenance & Others
+- feat(sandbox): add Phase 2-3 Tier 1/2 k8s-ops-mcp tools, approval gate UI, and Mode B grant escalation by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/568
+
 ## [v0.20.2](https://github.com/nakatanakatana/mytools/compare/v0.20.1...v0.20.2) - 2026-12-27
 
 ### Maintenance & Others
