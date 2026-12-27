@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.20.2](https://github.com/nakatanakatana/mytools/compare/v0.20.1...v0.20.2) - 2026-12-27
+
+### Maintenance & Others
+- feat(sandbox): add Phase 1 event-driven automation, dynamic hooks, and k8s-ops-mcp by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/566
+
 ## [v0.20.1](https://github.com/nakatanakatana/mytools/compare/v0.20.0...v0.20.1) - 2026-12-27
 
 ### Maintenance & Others
