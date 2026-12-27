@@ -1,3 +1,4 @@
+import * as nip19 from 'nostr-tools/nip19';
 import { describe, expect, it } from 'vitest';
 import {
   extractExternalUrls,
@@ -52,6 +53,12 @@ describe('content quote, video & URL extraction', () => {
     expect(profiles[0].bech32).toBe(
       'npub1nl5772lf0jlwe3mwgwu05mf2p6yf6nvqunj69thvjkw8juhad6ys4c64gx',
     );
+  });
+
+  it('ignores npub1 embedded in HTTP URLs such as Blossom subdomains', () => {
+    const dummyNpub = nip19.npubEncode('a'.repeat(64));
+    const sample = `dummy post\nhttps://${dummyNpub}.blossom.example/0123456789abcdef.png`;
+    expect(extractMentionedProfiles(sample)).toEqual([]);
   });
 
   it('extracts YouTube video IDs and excludes them from OGP URLs', () => {
