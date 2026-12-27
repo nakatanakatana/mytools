@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 	"gotest.tools/v3/assert"
 )
 
@@ -252,7 +252,7 @@ func TestFilterDoAllFilterFuncAndCondition(t *testing.T) {
 			t.Parallel()
 
 			testFeed := &gofeed.Feed{
-				Items: []*gofeed.Item{testItem},
+				Items: []gofeed.Item{*testItem},
 			}
 
 			result, err := Apply(context.Background(), testFeed, tt.filters, []ModifierFunc{})
@@ -312,8 +312,8 @@ func TestCreateFilterLatest(t *testing.T) {
 	recentUpdated := now.Add(-1 * time.Hour)
 	recentPublished := now.Add(-2 * time.Hour)
 	newItem := &gofeed.Item{
-		UpdatedParsed:   &recentUpdated,
-		PublishedParsed: &recentPublished,
+		Updated:   recentUpdated,
+		Published: recentPublished,
 	}
 	nilDatesItem := &gofeed.Item{}
 

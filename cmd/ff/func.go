@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/url"
 
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 )
 
 func ParseQueries(queries url.Values,
@@ -38,18 +38,17 @@ func ParseQueries(queries url.Values,
 }
 
 func Apply(ctx context.Context, f *gofeed.Feed, ff []FilterFunc, mf []ModifierFunc) (*gofeed.Feed, error) {
-	items := make([]*gofeed.Item, len(f.Items))
-	count := 0
+	items := make([]gofeed.Item, 0, len(f.Items))
 
-	for _, i := range f.Items {
-		if filterApply(ctx, i, ff...) {
-			mi := modifierApply(i, mf...)
-			items[count] = mi
-			count++
+	for idx := range f.Items {
+		item := &f.Items[idx]
+		if filterApply(ctx, item, ff...) {
+			mi := modifierApply(item, mf...)
+			items = append(items, *mi)
 		}
 	}
 
-	f.Items = items[:count]
+	f.Items = items
 
 	return f, nil
 }
