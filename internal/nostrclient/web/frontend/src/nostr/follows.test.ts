@@ -1,6 +1,10 @@
 import type { Event } from 'nostr-tools';
 import { describe, expect, it } from 'vitest';
-import { extractFollowersFromContacts, extractFollowingFromContacts } from './follows';
+import {
+  buildUpdatedContactsTemplate,
+  extractFollowersFromContacts,
+  extractFollowingFromContacts,
+} from './follows';
 
 const pkA = 'a'.repeat(64);
 const pkB = 'b'.repeat(64);
@@ -42,5 +46,60 @@ describe('extractFollowersFromContacts', () => {
     const cFollowsA = makeContacts(pkC, 250, [pkA]);
 
     expect(extractFollowersFromContacts([bFollowsA, cFollowsA], pkA)).toEqual([pkC, pkB]);
+  });
+});
+
+describe('buildUpdatedContactsTemplate', () => {
+  it('preserves existing tags, relay hints, petnames, and content when following', () => {
+    const base: Event = {
+      id: 'base-id',
+      pubkey: pkA,
+      created_at: 500,
+      kind: 3,
+      tags: [
+        ['p', pkB, 'wss://relay.example.com', 'bob'],
+        ['t', 'nostr'],
+      ],
+      content: '{"wss://relay.example.com":{"read":true,"write":true}}',
+      sig: '0'.repeat(128),
+    };
+
+    const { template, following } = buildUpdatedContactsTemplate(
+      base,
+      [],
+      pkC,
+      'follow',
+      'wss://c.example.com',
+      500,
+    );
+
+    expect(template.kind).toBe(3);
+    expect(template.created_at).toBe(501);
+    expect(template.content).toBe(base.content);
+    expect(template.tags).toEqual([
+      ['p', pkB, 'wss://relay.example.com', 'bob'],
+      ['t', 'nostr'],
+      ['p', pkC, 'wss://c.example.com'],
+    ]);
+    expect(following).toEqual([pkB, pkC]);
+  });
+
+  it('removes only the target pubkey when unfollowing', () => {
+    const base = makeContacts(pkA, 300, [pkB, pkC]);
+    const { template, following } = buildUpdatedContactsTemplate(base, [], pkB, 'unfollow', undefined, 400);
+
+    expect(template.created_at).toBe(400);
+    expect(template.tags).toEqual([['p', pkC]]);
+    expect(following).toEqual([pkC]);
+  });
+
+  it('falls back to cached following list when no base event is available', () => {
+    const { template, following } = buildUpdatedContactsTemplate(null, [pkB], pkC, 'follow', undefined, 400);
+
+    expect(template.tags).toEqual([
+      ['p', pkB],
+      ['p', pkC],
+    ]);
+    expect(following).toEqual([pkB, pkC]);
   });
 });
