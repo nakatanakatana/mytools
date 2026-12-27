@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 	"gotest.tools/v3/assert"
 	is "gotest.tools/v3/assert/cmp"
 )
@@ -67,7 +67,7 @@ func TestCreateModifierWithNonExistentField(t *testing.T) {
 		modifiers = append(modifiers, f)
 	}
 
-	result, err := Apply(context.Background(), &gofeed.Feed{Items: []*gofeed.Item{testItem}}, nil, modifiers)
+	result, err := Apply(context.Background(), &gofeed.Feed{Items: []gofeed.Item{*testItem}}, nil, modifiers)
 	assert.NilError(t, err)
-	assert.Check(t, is.DeepEqual(testItem, result.Items[0]))
+	assert.Check(t, is.DeepEqual(*testItem, result.Items[0]))
 }

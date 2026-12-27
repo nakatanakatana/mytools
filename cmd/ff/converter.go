@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/gorilla/feeds"
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 )
 
 func convertItem(i *gofeed.Item) *feeds.Item {
@@ -14,20 +14,20 @@ func convertItem(i *gofeed.Item) *feeds.Item {
 		Title:       i.Title,
 		Link:        &feeds.Link{Href: i.Link},
 		Description: i.Description,
-		Id:          i.GUID,
+		Id:          i.ID,
 		Content:     i.Content,
 	}
 
-	if i.Author != nil {
-		item.Author = &feeds.Author{Name: i.Author.Name, Email: i.Author.Email}
+	if len(i.Authors) > 0 {
+		item.Author = &feeds.Author{Name: i.Authors[0].Name, Email: i.Authors[0].Email}
 	}
 
-	if i.UpdatedParsed != nil {
-		item.Updated = *i.UpdatedParsed
+	if !i.Updated.IsZero() {
+		item.Updated = i.Updated
 	}
 
-	if i.PublishedParsed != nil {
-		item.Created = *i.PublishedParsed
+	if !i.Published.IsZero() {
+		item.Created = i.Published
 	}
 
 	return item
@@ -45,26 +45,26 @@ func Convert(f *gofeed.Feed) *feeds.Feed {
 		Copyright:   f.Copyright,
 	}
 
-	if f.Author != nil {
-		feed.Author = &feeds.Author{Name: f.Author.Name, Email: f.Author.Email}
+	if len(f.Authors) > 0 {
+		feed.Author = &feeds.Author{Name: f.Authors[0].Name, Email: f.Authors[0].Email}
 	}
 
-	if f.UpdatedParsed != nil {
-		feed.Updated = *f.UpdatedParsed
+	if !f.Updated.IsZero() {
+		feed.Updated = f.Updated
 	}
 
-	if f.PublishedParsed != nil {
-		feed.Created = *f.PublishedParsed
+	if !f.Published.IsZero() {
+		feed.Created = f.Published
 	}
 
-	if f.Image != nil {
+	if f.Image != (gofeed.Image{}) {
 		feed.Image = &feeds.Image{Url: f.Image.URL, Title: f.Image.Title}
 	}
 
 	items := make([]*feeds.Item, 0, len(f.Items))
 
-	for _, i := range f.Items {
-		if item := convertItem(i); item != nil {
+	for idx := range f.Items {
+		if item := convertItem(&f.Items[idx]); item != nil {
 			items = append(items, item)
 		}
 	}

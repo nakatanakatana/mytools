@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 )
 
 type (

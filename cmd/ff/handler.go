@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 )
 
 var (
@@ -44,9 +44,7 @@ func createHandler(filtersMap FilterFuncMap, modifiersMap ModifierFuncMap) http.
 			return
 		}
 
-		fp := gofeed.NewParser()
-
-		originFeed, err := fp.ParseURLWithContext(u, r.Context())
+		originFeed, err := gofeed.ParseURL(r.Context(), u)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = fmt.Fprintln(w, fmt.Errorf("ParseURL Error: %w", err))

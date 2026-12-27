@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 	"gotest.tools/v3/assert"
 	is "gotest.tools/v3/assert/cmp"
 )
@@ -15,12 +15,12 @@ func createTestItem() *gofeed.Item {
 	testUpdated := time.Date(2021, time.July, 11, 0, 0, 0, 0, time.UTC)
 	testPublished := time.Date(2021, time.July, 1, 0, 0, 0, 0, time.UTC)
 	testItem := &gofeed.Item{
-		Title:           "title",
-		Description:     "description",
-		Link:            "https://github.com/nakatanakatana/ff",
-		Author:          &gofeed.Person{Name: "aname", Email: "aname@nakatanakatana.dev"},
-		UpdatedParsed:   &testUpdated,
-		PublishedParsed: &testPublished,
+		Title:       "title",
+		Description: "description",
+		Link:        "https://github.com/nakatanakatana/ff",
+		Authors:     []gofeed.Person{{Name: "aname", Email: "aname@nakatanakatana.dev"}},
+		Updated:     testUpdated,
+		Published:   testPublished,
 	}
 
 	return testItem
@@ -120,14 +120,14 @@ func TestFilterAndModifier(t *testing.T) {
 			t.Parallel()
 
 			testFeed := &gofeed.Feed{
-				Items: []*gofeed.Item{testItem},
+				Items: []gofeed.Item{*testItem},
 			}
 			result, err := Apply(context.Background(), testFeed, tt.filters, tt.modifiers)
 			assert.NilError(t, err)
 			assert.Check(t, is.Len(result.Items, tt.expectItemLen))
 
 			if tt.expectItemLen > 0 {
-				assert.Check(t, is.DeepEqual(tt.expectItem, result.Items[0]))
+				assert.Check(t, is.DeepEqual(*tt.expectItem, result.Items[0]))
 			}
 		})
 	}

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 )
 
 type (
