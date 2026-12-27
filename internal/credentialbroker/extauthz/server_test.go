@@ -298,3 +298,107 @@ func TestGRPCRegistrationAndHealth(t *testing.T) {
 		t.Fatalf("grpc Check status = %v", resp.GetStatus())
 	}
 }
+
+func TestCheckK8sAllowedNamespacesHeaderInjectionAndRemoval(t *testing.T) {
+	// Non-empty AllowedNamespaces -> injects x-k8s-allowed-namespaces.
+	grant := testGrant()
+	grant.Provider = provider.K8sName
+	grant.AllowedNamespaces = []string{"rook-ceph", "flux-system"}
+	srv, err := New(Options{
+		Resolver:  fakeResolver{id: &caller.Identity{SandboxID: "sb-1"}},
+		Grants:    fakeGrantStore{grant: grant},
+		Providers: provider.NewRegistry(provider.NewK8s()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Check(t.Context(), checkRequest("10.0.0.1", "POST", "/mcp/k8s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	okResp := resp.GetOkResponse()
+	if okResp == nil {
+		t.Fatalf("expected OkResponse, got %+v", resp)
+	}
+	var gotHeader string
+	for _, h := range okResp.GetHeaders() {
+		if h.GetHeader().GetKey() == "x-k8s-allowed-namespaces" {
+			gotHeader = h.GetHeader().GetValue()
+		}
+	}
+	if gotHeader != "rook-ceph,flux-system" {
+		t.Fatalf("x-k8s-allowed-namespaces = %q, want rook-ceph,flux-system", gotHeader)
+	}
+
+	// Empty AllowedNamespaces -> strips x-k8s-allowed-namespaces to prevent spoofing.
+	grantEmpty := testGrant()
+	grantEmpty.Provider = provider.K8sName
+	grantEmpty.AllowedNamespaces = nil
+	srvEmpty, err := New(Options{
+		Resolver:  fakeResolver{id: &caller.Identity{SandboxID: "sb-1"}},
+		Grants:    fakeGrantStore{grant: grantEmpty},
+		Providers: provider.NewRegistry(provider.NewK8s()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = srvEmpty.Check(t.Context(), checkRequest("10.0.0.1", "POST", "/mcp/k8s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	okResp = resp.GetOkResponse()
+	if okResp == nil {
+		t.Fatalf("expected OkResponse, got %+v", resp)
+	}
+	foundRemove := false
+	for _, k := range okResp.GetHeadersToRemove() {
+		if k == "x-k8s-allowed-namespaces" {
+			foundRemove = true
+		}
+	}
+	if !foundRemove {
+		t.Fatalf("expected x-k8s-allowed-namespaces in HeadersToRemove, got %v", okResp.GetHeadersToRemove())
+	}
+}
+
+func TestCheckApprovalRouteInjectsSandboxIDAndFailsClosed(t *testing.T) {
+	// Valid sandbox IP succeeds without any grant and injects x-sandbox-id.
+	srv, err := New(Options{
+		Resolver:  fakeResolver{id: &caller.Identity{SandboxID: "run-2026-abc", Owner: "automation"}},
+		Grants:    fakeGrantStore{err: store.ErrNotFound},
+		Providers: provider.NewRegistry(provider.NewK8s()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Check(t.Context(), checkRequest("10.0.0.2", "POST", "/mcp/approval"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.GetStatus().GetCode() != int32(codes.OK) {
+		t.Fatalf("approval route status = %v, want OK", resp.GetStatus())
+	}
+	okResp := resp.GetOkResponse()
+	if okResp == nil || len(okResp.GetHeaders()) != 1 ||
+		okResp.GetHeaders()[0].GetHeader().GetKey() != "x-sandbox-id" ||
+		okResp.GetHeaders()[0].GetHeader().GetValue() != "run-2026-abc" {
+		t.Fatalf("unexpected approval headers: %+v", okResp)
+	}
+
+	// Unresolved IP fails closed with 403.
+	denySrv, err := New(Options{
+		Resolver:  fakeResolver{err: errors.New("unknown ip")},
+		Grants:    fakeGrantStore{err: store.ErrNotFound},
+		Providers: provider.NewRegistry(provider.NewK8s()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	denyResp, err := denySrv.Check(t.Context(), checkRequest("10.9.9.9", "POST", "/mcp/approval"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if denyResp.GetStatus().GetCode() != int32(codes.PermissionDenied) {
+		t.Fatalf("unknown IP approval status = %v, want PermissionDenied", denyResp.GetStatus())
+	}
+}

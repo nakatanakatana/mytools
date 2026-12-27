@@ -39,6 +39,12 @@ func newTestServer(t *testing.T, maxTier int, readyFn func(context.Context) erro
 		},
 		&appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{Name: "kustomize-controller", Namespace: "flux-system"},
+			Spec:       appsv1.DeploymentSpec{Replicas: int32Ptr(1)},
+			Status:     appsv1.DeploymentStatus{Replicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
+		},
+		&appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "rook-ceph-mgr-a", Namespace: "rook-ceph"},
+			Spec:       appsv1.DeploymentSpec{Replicas: int32Ptr(1)},
 			Status:     appsv1.DeploymentStatus{Replicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 		},
 		&corev1.Node{
@@ -123,19 +129,29 @@ func newTestServer(t *testing.T, maxTier int, readyFn func(context.Context) erro
 		},
 	)
 
-	tools := append(Tier0Tools(KubeClients{Kube: kube, Dynamic: dyn}), ToolDefinition{
-		Name:        "flux_reconcile",
-		Description: "Tier 1 test tool",
-		Tier:        1,
-		InputSchema: objectSchema(map[string]any{}),
-		Handler:     func(context.Context, json.RawMessage) (any, error) { return "reconciled", nil },
-	})
+	tools := AllTools(KubeClients{Kube: kube, Dynamic: dyn})
 
 	return NewServer(Options{
 		MaxTier: maxTier,
 		Tools:   tools,
 		Ready:   readyFn,
 	})
+}
+
+func int32Ptr(v int32) *int32 { return &v }
+
+func postRPCWithHeaders(t *testing.T, srv http.Handler, body any, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	srv.ServeHTTP(rec, req)
+	return rec
 }
 
 func postRPC(t *testing.T, srv http.Handler, body any) *httptest.ResponseRecorder {
@@ -251,4 +267,91 @@ func TestTier0ToolsExecution(t *testing.T) {
 			assert.Contains(t, rec.Body.String(), tc.contains)
 		})
 	}
+}
+
+func TestTier1AndTier2ToolsAndNamespaceScopeEnforcement(t *testing.T) {
+	srv := newTestServer(t, 2, nil)
+
+	callTool := func(tool string, args map[string]any, allowedNS string) (text string, isErr bool) {
+		t.Helper()
+		headers := map[string]string{}
+		if allowedNS != "" {
+			headers[HeaderAllowedNamespaces] = allowedNS
+		}
+		rec := postRPCWithHeaders(t, srv, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      42,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": tool, "arguments": args},
+		}, headers)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var resp struct {
+			Result struct {
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+				IsError bool `json:"isError"`
+			} `json:"result"`
+			Error *jsonRPCError `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.Nil(t, resp.Error, "unexpected jsonrpc error: %+v", resp.Error)
+		if len(resp.Result.Content) > 0 {
+			return resp.Result.Content[0].Text, resp.Result.IsError
+		}
+		return "", resp.Result.IsError
+	}
+
+	// Tier 1: flux_reconcile & eso_force_sync succeed in allowed namespace.
+	txt, isErr := callTool("flux_reconcile", map[string]any{"kind": "kustomizations", "namespace": "flux-system", "name": "flux-system"}, "flux-system")
+	assert.False(t, isErr, txt)
+	assert.Contains(t, txt, "reconcile_requested")
+
+	txt, isErr = callTool("eso_force_sync", map[string]any{"namespace": "default", "name": "app-secret"}, "default")
+	assert.False(t, isErr, txt)
+	assert.Contains(t, txt, "force_sync_requested")
+
+	// Disallowed namespace is rejected with isError: true.
+	txt, isErr = callTool("flux_reconcile", map[string]any{"kind": "kustomizations", "namespace": "flux-system", "name": "flux-system"}, "rook-ceph")
+	assert.True(t, isErr)
+	assert.Contains(t, txt, "not in allowed namespaces")
+
+	// Tier 2: rollout restart, scale (valid + negative rejected), cert reissue, ceph mgr restart, delete pod.
+	txt, isErr = callTool("k8s_rollout_restart", map[string]any{"kind": "deployment", "namespace": "flux-system", "name": "kustomize-controller"}, "flux-system")
+	assert.False(t, isErr, txt)
+	assert.Contains(t, txt, "restarted")
+
+	txt, isErr = callTool("k8s_scale", map[string]any{"kind": "deployment", "namespace": "flux-system", "name": "kustomize-controller", "replicas": 2}, "flux-system")
+	assert.False(t, isErr, txt)
+	assert.Contains(t, txt, `"old_replicas": 1`)
+	assert.Contains(t, txt, `"new_replicas": 2`)
+
+	txt, isErr = callTool("k8s_scale", map[string]any{"kind": "deployment", "namespace": "flux-system", "name": "kustomize-controller", "replicas": -1}, "flux-system")
+	assert.True(t, isErr)
+	assert.Contains(t, txt, "must not be negative")
+
+	txt, isErr = callTool("cert_force_reissue", map[string]any{"namespace": "default", "name": "ingress-tls"}, "default")
+	assert.False(t, isErr, txt)
+	assert.Contains(t, txt, "reissue_requested")
+
+	txt, isErr = callTool("ceph_ops_restart_mgr", map[string]any{"namespace": "rook-ceph"}, "rook-ceph")
+	assert.False(t, isErr, txt)
+	assert.Contains(t, txt, "rook-ceph-mgr-a")
+
+	txt, isErr = callTool("k8s_delete_pod", map[string]any{"namespace": "rook-ceph", "name": "rook-ceph-osd-0"}, "rook-ceph")
+	assert.False(t, isErr, txt)
+	assert.Contains(t, txt, "deleted")
+
+	// Cluster-scoped node cordon blocked when restricted to a namespace, allowed when unrestricted.
+	txt, isErr = callTool("k8s_cordon_drain", map[string]any{"node": "node-1", "action": "cordon"}, "rook-ceph")
+	assert.True(t, isErr)
+	assert.Contains(t, txt, "cluster-scoped operation is not permitted")
+
+	txt, isErr = callTool("k8s_cordon_drain", map[string]any{"node": "node-1", "action": "cordon"}, "")
+	assert.False(t, isErr, txt)
+	assert.Contains(t, txt, `"unschedulable": true`)
+
+	txt, isErr = callTool("k8s_cordon_drain", map[string]any{"node": "node-1", "action": "uncordon"}, "")
+	assert.False(t, isErr, txt)
+	assert.Contains(t, txt, `"unschedulable": false`)
 }

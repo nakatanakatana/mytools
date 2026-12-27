@@ -29,6 +29,7 @@ type SandboxManager interface {
 	Create(ctx context.Context, req service.CreateRequest) (*service.CreateResult, error)
 	EnsureRunningAndReady(ctx context.Context, requester, name string) (*k8s.SandboxInfo, error)
 	PutGrant(ctx context.Context, requester, sandboxName, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error)
+	DeleteGrant(ctx context.Context, requester, sandboxName, provider string) error
 	SyncSandboxMCP(ctx context.Context, sandboxName string)
 }
 
@@ -633,8 +634,11 @@ func (e *Engine) Sweep(ctx context.Context) {
 	}
 
 	if e.prompts == nil {
+		e.sweepExpiredApprovals(ctx)
 		return
 	}
+	e.sweepExpiredApprovals(ctx)
+
 	runs, err := e.store.ListRunningRuns(ctx)
 	if err != nil {
 		return
@@ -647,8 +651,10 @@ func (e *Engine) Sweep(ctx context.Context) {
 		if err != nil || snap == nil {
 			continue
 		}
+		activeApprovals := e.activeApprovedForRun(ctx, r.ID)
 		switch snap.State {
 		case ptysupervisor.StateDone:
+			e.revokeRunApprovals(ctx, r, activeApprovals, false)
 			r.Status = RunStatusCompleted
 			if snap.Msg != "" {
 				r.SummaryMD = snap.Msg
@@ -664,7 +670,29 @@ func (e *Engine) Sweep(ctx context.Context) {
 					Tag:     "run-" + r.ID,
 				})
 			}
+		case ptysupervisor.StateIdle:
+			// If an approved Mode B grant is active and the agent transitioned to idle
+			// after approval was decided, revoke escalated grants immediately and finish.
+			if len(activeApprovals) > 0 && transitionedAfterApproval(snap.UpdatedAt, activeApprovals) {
+				e.revokeRunApprovals(ctx, r, activeApprovals, false)
+				r.Status = RunStatusCompleted
+				if snap.Msg != "" {
+					r.SummaryMD = snap.Msg
+				}
+				_ = e.store.UpdateRun(ctx, r)
+				if e.push != nil {
+					_ = e.push.NotifyAll(ctx, pushnotify.Notification{
+						Title:   fmt.Sprintf("[Completed] %s", r.Title),
+						Body:    firstNonEmpty(r.SummaryMD, "Approved action completed and escalated grants revoked."),
+						URL:     "/runs/" + r.ID,
+						Sandbox: r.SandboxName,
+						State:   r.Status,
+						Tag:     "run-" + r.ID,
+					})
+				}
+			}
 		case ptysupervisor.StateError:
+			e.revokeRunApprovals(ctx, r, activeApprovals, false)
 			r.Status = RunStatusFailed
 			if snap.Msg != "" {
 				r.SummaryMD = snap.Msg

@@ -95,6 +95,32 @@ func (s *Server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 	}
 	logArgs = append(logArgs, "sandbox_id", identity.SandboxID, "pod", identity.PodName, "namespace", identity.Namespace)
 
+	if isApprovalPath(httpReq.GetPath()) {
+		metadataStruct, err := toStruct(map[string]any{
+			"sandbox_id": identity.SandboxID,
+			"owner":      identity.Owner,
+			"provider":   "approval",
+		})
+		if err != nil {
+			s.log.Warn("approval metadata encode failed", append(logArgs, "error", err)...)
+			return s.deny("metadata encode failed", logArgs...), nil
+		}
+		s.log.Info("ext_authz decision", append(logArgs, "provider", "approval", "decision", "allow")...)
+		return &authv3.CheckResponse{
+			Status:          &status.Status{Code: int32(codes.OK)},
+			DynamicMetadata: metadataStruct,
+			HttpResponse: &authv3.CheckResponse_OkResponse{
+				OkResponse: &authv3.OkHttpResponse{
+					Headers: []*corev3.HeaderValueOption{{
+						Header:       &corev3.HeaderValue{Key: "x-sandbox-id", Value: identity.SandboxID},
+						AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+					}},
+					HeadersToRemove: []string{"authorization"},
+				},
+			},
+		}, nil
+	}
+
 	providerName, ok := providerForPath(httpReq.GetPath())
 	if !ok {
 		return s.deny("unknown credential target", logArgs...), nil
@@ -142,13 +168,24 @@ func (s *Server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 
 	okResponse := &authv3.OkHttpResponse{}
 	if result.Authorization != "" {
-		okResponse.Headers = []*corev3.HeaderValueOption{{
+		okResponse.Headers = append(okResponse.Headers, &corev3.HeaderValueOption{
 			Header:       &corev3.HeaderValue{Key: "authorization", Value: result.Authorization},
 			AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
-		}}
+		})
 	} else {
 		// No provider credential: strip any sandbox-supplied Authorization.
-		okResponse.HeadersToRemove = []string{"authorization"}
+		okResponse.HeadersToRemove = append(okResponse.HeadersToRemove, "authorization")
+	}
+	if providerName == provider.K8sName {
+		allowedNS := cleanNamespaces(grant.AllowedNamespaces)
+		if len(allowedNS) > 0 {
+			okResponse.Headers = append(okResponse.Headers, &corev3.HeaderValueOption{
+				Header:       &corev3.HeaderValue{Key: "x-k8s-allowed-namespaces", Value: strings.Join(allowedNS, ",")},
+				AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+			})
+		} else {
+			okResponse.HeadersToRemove = append(okResponse.HeadersToRemove, "x-k8s-allowed-namespaces")
+		}
 	}
 	s.log.Info("ext_authz decision", append(logArgs, "decision", "allow", "header_injected", result.Authorization != "")...)
 	return &authv3.CheckResponse{
@@ -179,6 +216,26 @@ func providerForPath(path string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func isApprovalPath(path string) bool {
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	return pathMatches(strings.ToLower(path), "/mcp/approval")
+}
+
+func cleanNamespaces(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	for _, ns := range in {
+		if trimmed := strings.TrimSpace(ns); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func pathMatches(path, prefix string) bool {

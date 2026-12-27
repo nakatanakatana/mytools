@@ -80,12 +80,16 @@ type SlackAuthService interface {
 // AutomationService handles dynamic webhooks, trigger rules, and automation Runs.
 type AutomationService interface {
 	HandleWebhook(ctx context.Context, hookID, authHeader, sigHeader string, body []byte) (automation.WebhookResult, int, error)
+	ServeMCPApproval(w http.ResponseWriter, r *http.Request)
 	CreateHook(ctx context.Context, req automation.CreateHookRequest) (*automation.CreateHookResponse, error)
 	GetHook(ctx context.Context, id string) (*automation.Hook, error)
 	ListHooks(ctx context.Context) ([]automation.Hook, error)
 	DeleteHook(ctx context.Context, id string) error
 	ListRuns(ctx context.Context, limit int) ([]automation.Run, error)
 	GetRun(ctx context.Context, id string) (*automation.Run, error)
+	ListApprovalsByRun(ctx context.Context, runID string) ([]automation.Approval, error)
+	Approve(ctx context.Context, approvalID, approvedBy string, selectedGrants map[string][]string) (*automation.Approval, error)
+	Reject(ctx context.Context, approvalID, decidedBy, feedback string) (*automation.Approval, error)
 }
 
 const slackOAuthStateCookie = "sandbox_slack_oauth_state"
@@ -208,6 +212,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /_control/api/sandboxes/{name}/grants/{provider}", s.handlePutGrant)
 	s.mux.HandleFunc("DELETE /_control/api/sandboxes/{name}/grants/{provider}", s.handleDeleteGrant)
 	s.mux.HandleFunc("POST /hooks/{hook_id}", s.handleDynamicHook)
+	s.mux.HandleFunc("POST /mcp/approval", s.handleMCPApproval)
 	s.mux.HandleFunc("GET /runs", s.handleRunsPage)
 	s.mux.HandleFunc("GET /runs/{$}", s.handleRunsPage)
 	s.mux.HandleFunc("GET /runs/{id}", s.handleRunDetailPage)
@@ -215,6 +220,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /_control/runs/{id}", s.handleRunDetailPage)
 	s.mux.HandleFunc("GET /_control/api/runs", s.handleListRunsAPI)
 	s.mux.HandleFunc("GET /_control/api/runs/{id}", s.handleGetRunAPI)
+	s.mux.HandleFunc("POST /_control/api/approvals/{id}/approve", s.handleApproveAPI)
+	s.mux.HandleFunc("POST /_control/api/approvals/{id}/reject", s.handleRejectAPI)
 	s.mux.HandleFunc("GET /_control/api/hooks", s.handleListHooksAPI)
 	s.mux.HandleFunc("POST /_control/api/hooks", s.handleCreateHookAPI)
 	s.mux.HandleFunc("DELETE /_control/api/hooks/{id}", s.handleDeleteHookAPI)
@@ -893,6 +900,114 @@ func (s *Server) handleDynamicHook(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(res)
 }
 
+func (s *Server) handleMCPApproval(w http.ResponseWriter, r *http.Request) {
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.automation.ServeMCPApproval(w, r)
+}
+
+func (s *Server) handleApproveAPI(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	approvalID := r.PathValue("id")
+	var selectedGrants map[string][]string
+	isForm := !strings.Contains(r.Header.Get("Content-Type"), "application/json")
+	if !isForm {
+		var body struct {
+			ApprovedGrants map[string][]string `json:"approved_grants"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "invalid approve body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		selectedGrants = body.ApprovedGrants
+	} else {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "invalid form body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if vals := r.Form["grant"]; len(vals) > 0 {
+			selectedGrants = map[string][]string{}
+			for _, item := range vals {
+				prov, tool, ok := strings.Cut(item, ":")
+				if ok && strings.TrimSpace(prov) != "" && strings.TrimSpace(tool) != "" {
+					selectedGrants[strings.TrimSpace(prov)] = append(selectedGrants[strings.TrimSpace(prov)], strings.TrimSpace(tool))
+				}
+			}
+		}
+	}
+
+	approval, err := s.automation.Approve(r.Context(), approvalID, requester, selectedGrants)
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if isForm && !wantsJSON(r) {
+		http.Redirect(w, r, "/runs/"+url.PathEscape(approval.RunID), http.StatusSeeOther)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(approval)
+}
+
+func (s *Server) handleRejectAPI(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	approvalID := r.PathValue("id")
+	var feedback string
+	isForm := !strings.Contains(r.Header.Get("Content-Type"), "application/json")
+	if !isForm {
+		var body struct {
+			Feedback string `json:"feedback"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "invalid reject body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		feedback = body.Feedback
+	} else {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "invalid form body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		feedback = r.FormValue("feedback")
+	}
+
+	approval, err := s.automation.Reject(r.Context(), approvalID, requester, feedback)
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if isForm && !wantsJSON(r) {
+		http.Redirect(w, r, "/runs/"+url.PathEscape(approval.RunID), http.StatusSeeOther)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(approval)
+}
+
 func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 	requester, ok := requireOwner(w, r)
 	if !ok {
@@ -932,11 +1047,18 @@ func (s *Server) handleRunDetailPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("failed to get run: %v", err), http.StatusInternalServerError)
 		return
 	}
+	approvals, err := s.automation.ListApprovalsByRun(r.Context(), run.ID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to list approvals: %v", err), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = s.runDetailTmpl.Execute(w, map[string]any{
-		"Run":          run,
-		"ScopeJSON":    automation.MarshalScopeJSON(run.Scope),
-		"OpenCodePort": s.svc.Config().OpenCodePort,
+		"Run":             run,
+		"Approvals":       approvals,
+		"TargetNamespace": run.Scope["namespace"],
+		"ScopeJSON":       automation.MarshalScopeJSON(run.Scope),
+		"OpenCodePort":    s.svc.Config().OpenCodePort,
 	})
 }
 

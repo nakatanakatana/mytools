@@ -665,3 +665,93 @@ func TestHookAPISandboxOwnershipAuthorization(t *testing.T) {
 	srv.ServeHTTP(rec, delOrphan)
 	assert.Equal(t, http.StatusNoContent, rec.Code)
 }
+
+func TestApprovalMCPAndApproveRejectWebFlow(t *testing.T) {
+	fs := &fakeService{cfg: config.Default()}
+	srv, err := NewServer(fs, &fakeGHAuth{}, nil)
+	require.NoError(t, err)
+
+	store, err := automation.OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	rules, err := automation.ParseRulesYAML([]byte(`
+rules:
+  - name: mimir-alerts
+    enabled: true
+    match:
+      source: alertmanager
+      event_type: alert.firing
+    approval_policy:
+      allowed_escalation:
+        k8s: ["k8s_rollout_restart", "ceph_ops_*"]
+      grant_ttl: 10m
+`))
+	require.NoError(t, err)
+
+	engine, err := automation.NewEngine(automation.EngineOptions{
+		Store: store,
+		Rules: rules,
+	})
+	require.NoError(t, err)
+	srv.SetAutomation(engine)
+
+	// Seed a running Run bound to sandbox sb-run-1.
+	require.NoError(t, store.CreateRun(t.Context(), automation.Run{
+		ID:          "run-test-1",
+		Source:      "alertmanager",
+		RuleName:    "mimir-alerts",
+		DedupeKey:   "alertmanager:k1",
+		Title:       "CephMgrDown (rook-ceph)",
+		Severity:    "critical",
+		Scope:       map[string]string{"namespace": "rook-ceph"},
+		SandboxName: "sb-run-1",
+		SandboxUID:  "uid-1",
+		Status:      automation.RunStatusRunning,
+	}))
+
+	// Sandbox requests approval via POST /mcp/approval with X-Sandbox-ID.
+	mcpPayload := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sandbox_request_approval","arguments":{"root_cause":"mgr stalled","plan":"restart mgr","rollback":"none","requested_grants":{"k8s":["ceph_ops_restart_mgr"]}}}}`
+	mcpReq := httptest.NewRequest(http.MethodPost, "/mcp/approval", strings.NewReader(mcpPayload))
+	mcpReq.Header.Set("X-Sandbox-ID", "sb-run-1")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, mcpReq)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"isError":false`)
+
+	approvals, err := engine.ListApprovalsByRun(t.Context(), "run-test-1")
+	require.NoError(t, err)
+	require.Len(t, approvals, 1)
+	aprID := approvals[0].ID
+
+	// GET /runs/run-test-1 renders approval checkboxes and forms.
+	detailReq := httptest.NewRequest(http.MethodGet, "/runs/run-test-1", nil)
+	detailReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, detailReq)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "ceph_ops_restart_mgr")
+	assert.Contains(t, rec.Body.String(), "/_control/api/approvals/"+aprID+"/approve")
+
+	// Approve without Tailscale header -> 401.
+	unauthReq := httptest.NewRequest(http.MethodPost, "/_control/api/approvals/"+aprID+"/approve", strings.NewReader(`{}`))
+	unauthReq.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, unauthReq)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// Approve via form submission redirects back to /runs/run-test-1 and marks approved.
+	form := url.Values{"grant": {"k8s:ceph_ops_restart_mgr"}}
+	approveReq := httptest.NewRequest(http.MethodPost, "/_control/api/approvals/"+aprID+"/approve", strings.NewReader(form.Encode()))
+	approveReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	approveReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, approveReq)
+	assert.Equal(t, http.StatusSeeOther, rec.Code)
+	assert.Equal(t, "/runs/run-test-1", rec.Header().Get("Location"))
+
+	updated, err := engine.GetApproval(t.Context(), aprID)
+	require.NoError(t, err)
+	assert.Equal(t, automation.ApprovalStatusApproved, updated.Status)
+	assert.Equal(t, "alice@example.com", updated.ApprovedBy)
+}

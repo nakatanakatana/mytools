@@ -57,7 +57,7 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("create dynamic client: %w", err)
 	}
 
-	tools := k8sops.Tier0Tools(k8sops.KubeClients{
+	tools := k8sops.AllTools(k8sops.KubeClients{
 		Kube:    kubeClient,
 		Dynamic: dynClient,
 	})
