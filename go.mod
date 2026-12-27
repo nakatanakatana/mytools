@@ -1,6 +1,6 @@
 module github.com/nakatanakatana/mytools
 
-go 1.27.0
+go 1.27.3
 
 require (
 	charm.land/ssh v0.4.3
@@ -18,7 +18,7 @@ require (
 	github.com/gorilla/feeds v1.2.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/mmcdole/gofeed v1.7.0
-	github.com/moznion/go-sqletch v0.0.12
+	github.com/moznion/go-sqletch v0.0.13
 	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/sqldef/sqldef/v3 v3.12.0
 	github.com/stretchr/testify v1.12.1
