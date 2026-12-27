@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.20.1](https://github.com/nakatanakatana/mytools/compare/v0.20.0...v0.20.1) - 2026-12-27
+
+### Maintenance & Others
+- feat(nostr-client): add Japanese/English i18n support and language switcher by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/563
+- Update module github.com/mmcdole/gofeed to v2 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/476
+- Update module github.com/mmcdole/gofeed/v2 to v2.0.1 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/565
+
 ## [v0.20.0](https://github.com/nakatanakatana/mytools/compare/v0.19.3...v0.20.0) - 2026-12-27
 
 ### Maintenance & Others
