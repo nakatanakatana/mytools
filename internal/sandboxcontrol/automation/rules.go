@@ -99,10 +99,11 @@ type GrantPolicy struct {
 	Permissions       map[string]string `yaml:"permissions,omitempty"`
 }
 
-// ApprovalPolicy configures Mode B escalation limits (enforced in Phase 3).
+// ApprovalPolicy configures Mode B escalation limits.
 type ApprovalPolicy struct {
-	AllowedEscalation map[string][]string `yaml:"allowed_escalation,omitempty"`
-	GrantTTL          Duration            `yaml:"grant_ttl,omitempty"`
+	AllowedEscalation    map[string][]string          `yaml:"allowed_escalation,omitempty"`
+	EscalatedPermissions map[string]map[string]string `yaml:"escalated_permissions,omitempty"`
+	GrantTTL             Duration                     `yaml:"grant_ttl,omitempty"`
 }
 
 // LoadRulesFile reads and parses a trigger rules YAML file.
