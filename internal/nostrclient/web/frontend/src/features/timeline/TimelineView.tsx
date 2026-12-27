@@ -149,7 +149,11 @@ export function TimelineView(props: TimelineViewProps) {
   function handleShowNew() {
     flushPendingNewNotes();
     setFocusedIndex(0);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    lastScrollY = 0;
+    requestAnimationFrame(() => {
+      virtualizer.scrollToIndex(0, { align: 'start' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    });
   }
 
   onSettled(() => {
@@ -294,11 +298,11 @@ export function TimelineView(props: TimelineViewProps) {
       </header>
 
       <Show when={feedTab() === 'following' && pendingNewIds().length > 0}>
-        <div class="sticky top-14 z-20 flex justify-center py-2 pointer-events-none">
+        <div class="sticky top-14 z-20 h-0 overflow-visible flex justify-center pointer-events-none">
           <button
             type="button"
             onClick={handleShowNew}
-            class="pointer-events-auto px-4 py-1.5 rounded-full bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-lg flex items-center gap-1.5"
+            class="pointer-events-auto mt-2 h-fit px-4 py-1.5 rounded-full bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-lg flex items-center gap-1.5"
           >
             <ArrowUp size={14} />
             <span>新しい投稿 {pendingNewIds().length} 件</span>
