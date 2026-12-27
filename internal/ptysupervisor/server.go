@@ -4,11 +4,13 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -47,6 +49,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /profile", s.handleGetProfile)
 	s.mux.HandleFunc("POST /profile", s.handlePostProfile)
 	s.mux.HandleFunc("POST /mcp/sync", s.handleMCPSync)
+	s.mux.HandleFunc("POST /prompt", s.handlePostPrompt)
 	s.mux.HandleFunc("GET /ws/pty", s.handleWSPty)
 	if s.staticDir != "" {
 		if info, err := os.Stat(s.staticDir); err == nil && info.IsDir() {
@@ -119,6 +122,48 @@ func (s *Server) handleMCPSync(w http.ResponseWriter, r *http.Request) {
 		"reloaded":    reloaded,
 		"deferred":    deferred,
 		"enabled_mcp": req.EnabledMCP,
+	})
+}
+
+// PromptRequest is the JSON payload accepted by POST /prompt.
+type PromptRequest struct {
+	Prompt string `json:"prompt"`
+	Submit *bool  `json:"submit,omitempty"`
+}
+
+// PromptResponse is the JSON payload returned by POST /prompt.
+type PromptResponse struct {
+	Accepted bool `json:"accepted"`
+	Bytes    int  `json:"bytes"`
+}
+
+func (s *Server) handlePostPrompt(w http.ResponseWriter, r *http.Request) {
+	var req PromptRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil {
+		http.Error(w, "invalid prompt JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.Prompt) == "" {
+		http.Error(w, "prompt must not be empty", http.StatusBadRequest)
+		return
+	}
+	submit := true
+	if req.Submit != nil {
+		submit = *req.Submit
+	}
+	written, err := s.sup.SendPrompt(req.Prompt, submit)
+	if err != nil {
+		if errors.Is(err, ErrPTYNotRunning) {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(PromptResponse{
+		Accepted: true,
+		Bytes:    written,
 	})
 }
 

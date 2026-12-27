@@ -304,3 +304,71 @@ func TestSupervisorMCPSyncFilteringAndDeferredReload(t *testing.T) {
 	assert.False(t, deferred)
 	assert.Empty(t, readMCPKeys())
 }
+
+func TestServerPostPrompt(t *testing.T) {
+	sup, err := New(Options{
+		Command:     []string{"sh", "-c", "printf 'READY\\n'; cat"},
+		AllowedBins: []string{"sh"},
+		WorkDir:     t.TempDir(),
+		HomeDir:     t.TempDir(),
+	})
+	require.NoError(t, err)
+
+	srv := httptest.NewServer(NewServer(sup, "", nil))
+	defer srv.Close()
+
+	// Before PTY starts -> 503 Service Unavailable.
+	resp, err := http.Post(srv.URL+"/prompt", "application/json", strings.NewReader(`{"prompt":"hello"}`))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	_ = resp.Body.Close()
+
+	// Empty prompt -> 400 Bad Request.
+	resp, err = http.Post(srv.URL+"/prompt", "application/json", strings.NewReader(`{"prompt":"   "}`))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	_ = resp.Body.Close()
+
+	// Start PTY and verify single-line and multi-line prompt injection.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	runErr := make(chan error, 1)
+	go func() { runErr <- sup.Run(ctx) }()
+
+	require.Eventually(t, func() bool {
+		return sup.Status().Running
+	}, 3*time.Second, 20*time.Millisecond)
+
+	_, outCh, unsub := sup.Subscribe()
+	defer unsub()
+
+	resp, err = http.Post(srv.URL+"/prompt", "application/json", strings.NewReader(`{"prompt":"INVESTIGATE_ALERT_1"}`))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	var pr PromptResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&pr))
+	_ = resp.Body.Close()
+	assert.True(t, pr.Accepted)
+	assert.Greater(t, pr.Bytes, 0)
+
+	resp, err = http.Post(srv.URL+"/prompt", "application/json", strings.NewReader(`{"prompt":"LINE_ONE\nLINE_TWO"}`))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	_ = resp.Body.Close()
+
+	deadline := time.After(3 * time.Second)
+	var buf strings.Builder
+	for !strings.Contains(buf.String(), "INVESTIGATE_ALERT_1") || !strings.Contains(buf.String(), "LINE_TWO") {
+		select {
+		case chunk := <-outCh:
+			buf.Write(chunk)
+		case <-deadline:
+			t.Fatalf("timed out waiting for echoed prompts, got %q", buf.String())
+		}
+	}
+
+	cancel()
+	if err := <-runErr; err != nil {
+		assert.ErrorIs(t, err, context.Canceled)
+	}
+}

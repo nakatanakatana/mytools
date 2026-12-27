@@ -81,6 +81,12 @@ COPY --from=builder-from /app/output/credential-broker /app/
 USER 1000:1000
 ENTRYPOINT ["/app/credential-broker"]
 
+# k8s-ops-mcp image
+FROM base AS k8s-ops-mcp
+COPY --from=builder-from /app/output/k8s-ops-mcp /app/
+USER 65532:65532
+ENTRYPOINT ["/app/k8s-ops-mcp"]
+
 # nostr-client image
 FROM base AS nostr-client
 COPY --from=builder-from /app/output/nostr-client /app/

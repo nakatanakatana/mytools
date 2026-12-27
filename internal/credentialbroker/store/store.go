@@ -29,6 +29,7 @@ type Grant struct {
 	GCPServiceAccount string            `json:"gcp_sa,omitempty"`
 	GCPScopes         []string          `json:"gcp_scopes,omitempty"`
 	AllowedTools      []string          `json:"allowed_tools,omitempty"`
+	AllowedNamespaces []string          `json:"allowed_namespaces,omitempty"`
 	ExpiresAt         time.Time         `json:"expires_at,omitempty"`
 	CreatedAt         time.Time         `json:"created_at,omitempty"`
 	UpdatedAt         time.Time         `json:"updated_at,omitempty"`
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS grants (
 	gcp_sa TEXT NOT NULL DEFAULT '',
 	gcp_scopes TEXT NOT NULL DEFAULT '[]',
 	allowed_tools TEXT NOT NULL DEFAULT '[]',
+	allowed_namespaces TEXT NOT NULL DEFAULT '[]',
 	expires_at INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL,
@@ -98,7 +100,40 @@ func Open(ctx context.Context, databasePath string, kek []byte) (*Store, error) 
 		_ = db.Close()
 		return nil, fmt.Errorf("apply credential-broker schema: %w", err)
 	}
+	if err := ensureColumn(ctx, db, "grants", "allowed_namespaces", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate credential-broker schema: %w", err)
+	}
 	return &Store{db: db, box: box, now: time.Now}, nil
+}
+
+func ensureColumn(ctx context.Context, db *sql.DB, table, column, definition string) error {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, definition))
+	return err
 }
 
 func sqliteDSN(databasePath string) string {
@@ -143,11 +178,15 @@ func (s *Store) PutGrant(ctx context.Context, g Grant) error {
 	if err != nil {
 		return err
 	}
+	allowedNamespaces, err := marshalStrings(g.AllowedNamespaces)
+	if err != nil {
+		return err
+	}
 	_, err = s.db.ExecContext(ctx, `
 INSERT INTO grants (
 	sandbox_id, provider, owner, profile, repositories, permissions, gcp_sa,
-	gcp_scopes, allowed_tools, expires_at, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	gcp_scopes, allowed_tools, allowed_namespaces, expires_at, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(sandbox_id, provider) DO UPDATE SET
 	owner=excluded.owner,
 	profile=excluded.profile,
@@ -156,10 +195,11 @@ ON CONFLICT(sandbox_id, provider) DO UPDATE SET
 	gcp_sa=excluded.gcp_sa,
 	gcp_scopes=excluded.gcp_scopes,
 	allowed_tools=excluded.allowed_tools,
+	allowed_namespaces=excluded.allowed_namespaces,
 	expires_at=excluded.expires_at,
 	updated_at=excluded.updated_at`,
 		g.SandboxID, g.Provider, g.Owner, g.Profile, repositories, permissions,
-		g.GCPServiceAccount, scopes, allowed, unixOrZero(g.ExpiresAt), now.Unix(), now.Unix())
+		g.GCPServiceAccount, scopes, allowed, allowedNamespaces, unixOrZero(g.ExpiresAt), now.Unix(), now.Unix())
 	if err != nil {
 		return fmt.Errorf("put grant %s/%s: %w", g.SandboxID, g.Provider, err)
 	}
@@ -338,7 +378,7 @@ func tokenAAD(sandboxID, provider, kind string) []byte {
 	return []byte("credential-broker/oauth/" + sandboxID + "/" + provider + "/" + kind)
 }
 
-const grantSelect = `SELECT sandbox_id, provider, owner, profile, repositories, permissions, gcp_sa, gcp_scopes, allowed_tools, expires_at, created_at, updated_at FROM grants`
+const grantSelect = `SELECT sandbox_id, provider, owner, profile, repositories, permissions, gcp_sa, gcp_scopes, allowed_tools, allowed_namespaces, expires_at, created_at, updated_at FROM grants`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -346,13 +386,13 @@ type rowScanner interface {
 
 func scanGrant(row rowScanner) (Grant, error) {
 	var (
-		g                             Grant
-		repositories, permissions     string
-		gcpScopes, allowedTools       string
-		expiresAt, createdAt, updated int64
+		g                                   Grant
+		repositories, permissions           string
+		gcpScopes, allowedTools, allowedNS  string
+		expiresAt, createdAt, updated       int64
 	)
 	if err := row.Scan(&g.SandboxID, &g.Provider, &g.Owner, &g.Profile, &repositories, &permissions,
-		&g.GCPServiceAccount, &gcpScopes, &allowedTools, &expiresAt, &createdAt, &updated); err != nil {
+		&g.GCPServiceAccount, &gcpScopes, &allowedTools, &allowedNS, &expiresAt, &createdAt, &updated); err != nil {
 		return Grant{}, err
 	}
 	if err := json.Unmarshal([]byte(repositories), &g.Repositories); err != nil {
@@ -366,6 +406,9 @@ func scanGrant(row rowScanner) (Grant, error) {
 	}
 	if err := json.Unmarshal([]byte(allowedTools), &g.AllowedTools); err != nil {
 		return Grant{}, fmt.Errorf("decode allowed tools: %w", err)
+	}
+	if err := json.Unmarshal([]byte(allowedNS), &g.AllowedNamespaces); err != nil {
+		return Grant{}, fmt.Errorf("decode allowed namespaces: %w", err)
 	}
 	g.ExpiresAt = timeFromUnix(expiresAt)
 	g.CreatedAt = timeFromUnix(createdAt)
