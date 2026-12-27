@@ -3,7 +3,7 @@ import * as nip19 from 'nostr-tools/nip19';
 import type { Event } from 'nostr-tools/pure';
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
-import { ArrowLeft, Copy, Heart, MessageCircle, RefreshCw, Repeat2 } from '../../components/Icons';
+import { ArrowLeft, Code, Copy, Heart, MessageCircle, RefreshCw, Repeat2 } from '../../components/Icons';
 import { formatFullDateTime } from '../../nostr/content';
 import { getReplyTargetEventId } from '../../nostr/reply';
 import { getTargetRelayHint } from '../../nostr/repost';
@@ -23,6 +23,7 @@ import {
 import { showToast } from '../../stores/toast';
 import { NoteCard } from '../timeline/NoteCard';
 import { NoteContent } from '../timeline/NoteContent';
+import { RawEventModal } from './RawEventModal';
 
 interface EventDetailViewProps {
   onReply: (event: Event) => void;
@@ -98,10 +99,12 @@ export function EventDetailView(props: EventDetailViewProps) {
       .sort((a, b) => a.created_at - b.created_at);
   });
   const [loadingReplies, setLoadingReplies] = createSignal(false);
+  const [rawEventOpen, setRawEventOpen] = createSignal(false);
 
   createEffect(
     () => decoded()?.id,
     (id) => {
+      setRawEventOpen(false);
       if (id && typeof window !== 'undefined') {
         window.scrollTo(0, 0);
       }
@@ -281,14 +284,26 @@ export function EventDetailView(props: EventDetailViewProps) {
                           (authorProfile()?.name ? `@${authorProfile()!.name}` : ev().pubkey.slice(0, 12))}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={copyNevent}
-                      class="p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900"
-                      title="nevent をコピー"
-                    >
-                      <Copy size={16} />
-                    </button>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setRawEventOpen(true)}
+                        class="p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900"
+                        aria-label="生イベント JSON を表示"
+                        title="生イベント JSON を表示"
+                      >
+                        <Code size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={copyNevent}
+                        class="p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900"
+                        aria-label="nevent をコピー"
+                        title="nevent をコピー"
+                      >
+                        <Copy size={16} />
+                      </button>
+                    </div>
                   </div>
 
                   <NoteContent event={ev()} size="large" />
@@ -356,6 +371,10 @@ export function EventDetailView(props: EventDetailViewProps) {
                     {(reply) => <NoteCard event={reply} onReply={props.onReply} hideReplyContext />}
                   </For>
                 </section>
+                <RawEventModal
+                  event={rawEventOpen() ? ev() : null}
+                  onClose={() => setRawEventOpen(false)}
+                />
               </div>
             )}
           </Show>
