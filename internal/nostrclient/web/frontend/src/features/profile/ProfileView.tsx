@@ -3,7 +3,17 @@ import * as nip19 from 'nostr-tools/nip19';
 import type { Event } from 'nostr-tools/pure';
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
-import { ArrowLeft, Copy, Globe, Lock, RefreshCw, Volume2, VolumeX } from '../../components/Icons';
+import {
+  ArrowLeft,
+  Copy,
+  Globe,
+  Lock,
+  RefreshCw,
+  UserCheck,
+  UserPlus,
+  Volume2,
+  VolumeX,
+} from '../../components/Icons';
 import { RichText } from '../../components/RichText';
 import {
   extractExternalUrls,
@@ -18,10 +28,12 @@ import {
   fetchUserNotes,
   following,
   followingTimelineIds,
+  isFollowingPubkey,
   isPubkeyMuted,
   profiles,
   relayLists,
   signer,
+  toggleFollowPubkey,
   toggleMutePubkey,
   userFollowers,
   userFollowing,
@@ -81,6 +93,31 @@ export function ProfileView(props: ProfileViewProps) {
   const [loadingFollowCounts, setLoadingFollowCounts] = createSignal(false);
   const [muting, setMuting] = createSignal(false);
   const [muteMenuOpen, setMuteMenuOpen] = createSignal(false);
+  const [updatingFollow, setUpdatingFollow] = createSignal(false);
+
+  const isFollowingTarget = () => !isOwnProfile() && isFollowingPubkey(targetPubkey());
+
+  const followsMe = createMemo(() => {
+    const myPk = userPubkey()?.toLowerCase();
+    const pk = targetPubkey();
+    if (!myPk || !pk || isOwnProfile()) return false;
+    const theirFollowing = userFollowing[pk];
+    if (!theirFollowing) return false;
+    return theirFollowing.some((p) => p.toLowerCase() === myPk);
+  });
+
+  async function handleToggleFollow() {
+    const pk = targetPubkey();
+    if (!pk || updatingFollow()) return;
+    setUpdatingFollow(true);
+    try {
+      await toggleFollowPubkey(pk);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('profile.followUpdateFailed'), 'error');
+    } finally {
+      setUpdatingFollow(false);
+    }
+  }
 
   const followingCount = createMemo<number | null>(() => {
     const pk = targetPubkey();
@@ -262,54 +299,89 @@ export function ProfileView(props: ProfileViewProps) {
                 {signer()?.method === 'nip46' ? t('profile.nip46Connected') : t('profile.readOnly')}
               </span>
             </Show>
+            <Show when={!isOwnProfile() && signer()?.method !== 'nip46' && isFollowingTarget()}>
+              <span class="text-xs px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 inline-flex items-center gap-1">
+                <UserCheck size={13} />
+                <span>{t('profile.following')}</span>
+              </span>
+            </Show>
             <Show when={!isOwnProfile() && signer()?.method === 'nip46'}>
-              <div class="relative">
+              <div class="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={muting()}
-                  onClick={() => {
-                    if (isPubkeyMuted(targetPubkey())) {
-                      void handleMuteAction();
-                    } else {
-                      setMuteMenuOpen((v) => !v);
-                    }
-                  }}
+                  disabled={updatingFollow()}
+                  onClick={() => void handleToggleFollow()}
+                  title={isFollowingTarget() ? t('profile.unfollow') : t('profile.follow')}
                   class={`text-xs px-3 py-1.5 rounded-full border font-medium flex items-center gap-1.5 transition disabled:opacity-50 ${
-                    isPubkeyMuted(targetPubkey())
-                      ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-200'
-                      : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'
+                    isFollowingTarget()
+                      ? 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 dark:hover:bg-rose-950/60 dark:hover:border-rose-800 dark:hover:text-rose-200'
+                      : 'bg-violet-600 border-violet-600 text-white hover:bg-violet-500'
                   }`}
                 >
-                  {isPubkeyMuted(targetPubkey()) ? <Volume2 size={14} /> : <VolumeX size={14} />}
-                  <span>{isPubkeyMuted(targetPubkey()) ? t('profile.unmute') : t('profile.mute')}</span>
+                  {isFollowingTarget() ? <UserCheck size={14} /> : <UserPlus size={14} />}
+                  <span>
+                    {updatingFollow()
+                      ? t('common.loading')
+                      : isFollowingTarget()
+                        ? t('profile.following')
+                        : t('profile.follow')}
+                  </span>
                 </button>
-                <Show when={muteMenuOpen()}>
-                  <div class="absolute right-0 mt-1.5 w-48 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 z-30 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => void handleMuteAction('private')}
-                      class="w-full px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center gap-2 text-zinc-800 dark:text-zinc-200"
-                    >
-                      <Lock size={13} class="text-violet-500" />
-                      <span>{t('profile.mutePrivate')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleMuteAction('public')}
-                      class="w-full px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center gap-2 text-zinc-800 dark:text-zinc-200"
-                    >
-                      <Globe size={13} class="text-zinc-400" />
-                      <span>{t('profile.mutePublic')}</span>
-                    </button>
-                  </div>
-                </Show>
+                <div class="relative">
+                  <button
+                    type="button"
+                    disabled={muting()}
+                    onClick={() => {
+                      if (isPubkeyMuted(targetPubkey())) {
+                        void handleMuteAction();
+                      } else {
+                        setMuteMenuOpen((v) => !v);
+                      }
+                    }}
+                    class={`text-xs px-3 py-1.5 rounded-full border font-medium flex items-center gap-1.5 transition disabled:opacity-50 ${
+                      isPubkeyMuted(targetPubkey())
+                        ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-200'
+                        : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    {isPubkeyMuted(targetPubkey()) ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                    <span>{isPubkeyMuted(targetPubkey()) ? t('profile.unmute') : t('profile.mute')}</span>
+                  </button>
+                  <Show when={muteMenuOpen()}>
+                    <div class="absolute right-0 mt-1.5 w-48 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 z-30 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => void handleMuteAction('private')}
+                        class="w-full px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center gap-2 text-zinc-800 dark:text-zinc-200"
+                      >
+                        <Lock size={13} class="text-violet-500" />
+                        <span>{t('profile.mutePrivate')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleMuteAction('public')}
+                        class="w-full px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center gap-2 text-zinc-800 dark:text-zinc-200"
+                      >
+                        <Globe size={13} class="text-zinc-400" />
+                        <span>{t('profile.mutePublic')}</span>
+                      </button>
+                    </div>
+                  </Show>
+                </div>
               </div>
             </Show>
           </div>
 
-          <h2 class="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-            {profile()?.display_name || profile()?.name || `${targetPubkey().slice(0, 12)}...`}
-          </h2>
+          <div class="flex items-center flex-wrap gap-2">
+            <h2 class="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+              {profile()?.display_name || profile()?.name || `${targetPubkey().slice(0, 12)}...`}
+            </h2>
+            <Show when={followsMe()}>
+              <span class="text-[11px] px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400">
+                {t('profile.followsYou')}
+              </span>
+            </Show>
+          </div>
           <Show when={profile()?.nip05}>
             <p class="text-xs text-violet-600 dark:text-violet-400">{profile()!.nip05}</p>
           </Show>

@@ -1,4 +1,4 @@
-import type { Event } from 'nostr-tools';
+import type { Event, EventTemplate } from 'nostr-tools';
 
 const HEX_64_RE = /^[0-9a-f]{64}$/i;
 
@@ -57,4 +57,63 @@ export function extractFollowersFromContacts(events: Event[], targetPubkey: stri
 
   followers.sort((a, b) => b.createdAt - a.createdAt);
   return followers.map((f) => f.pubkey);
+}
+
+/**
+ * Builds an updated NIP-02 kind:3 EventTemplate while preserving existing tags
+ * (relay hints, petnames, non-p tags) and content from `baseEvent`.
+ */
+export function buildUpdatedContactsTemplate(
+  baseEvent: Event | null,
+  fallbackFollowing: string[],
+  targetPubkey: string,
+  action: 'follow' | 'unfollow',
+  relayHint?: string,
+  nowSec = Math.floor(Date.now() / 1000),
+): { template: EventTemplate; following: string[] } {
+  const targetLower = targetPubkey.toLowerCase();
+  const baseTags: string[][] = baseEvent
+    ? baseEvent.tags.map((tag) => [...tag])
+    : fallbackFollowing
+        .filter((pk) => HEX_64_RE.test(pk))
+        .map((pk) => ['p', pk.toLowerCase()]);
+
+  let nextTags: string[][];
+  if (action === 'follow') {
+    const alreadyFollowing = baseTags.some(
+      (tag) => tag[0] === 'p' && Boolean(tag[1]) && tag[1].toLowerCase() === targetLower,
+    );
+    if (alreadyFollowing) {
+      nextTags = baseTags;
+    } else {
+      const newTag = relayHint ? ['p', targetLower, relayHint] : ['p', targetLower];
+      nextTags = [...baseTags, newTag];
+    }
+  } else {
+    nextTags = baseTags.filter(
+      (tag) => !(tag[0] === 'p' && Boolean(tag[1]) && tag[1].toLowerCase() === targetLower),
+    );
+  }
+
+  const nextFollowing: string[] = [];
+  const seen = new Set<string>();
+  for (const tag of nextTags) {
+    if (tag[0] !== 'p' || !tag[1] || !HEX_64_RE.test(tag[1])) continue;
+    const pk = tag[1].toLowerCase();
+    if (!seen.has(pk)) {
+      seen.add(pk);
+      nextFollowing.push(pk);
+    }
+  }
+
+  const created_at = Math.max(nowSec, (baseEvent?.created_at ?? 0) + 1);
+  return {
+    template: {
+      kind: 3,
+      created_at,
+      tags: nextTags,
+      content: baseEvent?.content ?? '',
+    },
+    following: nextFollowing,
+  };
 }

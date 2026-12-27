@@ -1,6 +1,7 @@
 import type { Event } from 'nostr-tools';
 import { loadRuntimeConfig } from '../nostr/config';
 import { db, getAppState, getRecentEvents, pruneOldEvents, setAppState } from '../nostr/db';
+import { buildUpdatedContactsTemplate } from '../nostr/follows';
 import type { UploadConfig } from '../nostr/media/uploader';
 import { normalizeRelayUrl } from '../nostr/outbox/relayList';
 import { relayPool } from '../nostr/pool';
@@ -11,12 +12,24 @@ import {
   restoreNip46Session,
 } from '../nostr/signer/nip46';
 import type { NostrSigner } from '../nostr/signer/types';
-import { indexReplyEvents, ingestProfileEvent, setEvents, setProfiles } from './events';
+import {
+  indexReplyEvents,
+  ingestProfileEvent,
+  setEvents,
+  setProfiles,
+  setUserFollowers,
+  setUserFollowing,
+  userFollowers,
+} from './events';
+import { t } from './i18n';
+import { showToast } from './toast';
 import { applyMuteEvent, loadSavedMuteList, refreshMuteList, resetMuteList } from './mute';
 import { clearAllScrollStates } from './scroll';
 import {
   FOLLOWING_KEY,
   following,
+  getOwnReadRelays,
+  getOwnWriteRelays,
   handleAuthUrl,
   ingestRelayListEvent,
   LAST_READ_NOTIF_KEY,
@@ -49,6 +62,7 @@ import {
 } from './timeline';
 
 let initialCachedEvents: Event[] = [];
+let ownContactsEvent: Event | null = null;
 let connectionStatusPollTimer: ReturnType<typeof setInterval> | null = null;
 
 function syncRelayConnectionStatus(): void {
@@ -203,6 +217,7 @@ export async function logout(): Promise<void> {
   setSigner(null);
   setUserPubkey(null);
   setFollowing([]);
+  ownContactsEvent = null;
   resetMuteList();
   resetTimelines();
   clearAllScrollStates();
@@ -268,6 +283,9 @@ async function bootstrapUserAccount(pubkey: string): Promise<void> {
   }
 
   const contactsEv = latestByKind.get(3);
+  if (contactsEv && (!ownContactsEvent || contactsEv.created_at >= ownContactsEvent.created_at)) {
+    ownContactsEvent = contactsEv;
+  }
   const follows = contactsEv
     ? Array.from(new Set(contactsEv.tags.filter((t) => t[0] === 'p' && t[1]).map((t) => t[1])))
     : following();
@@ -325,6 +343,107 @@ async function discoverRelayLists(pubkeys: string[]): Promise<boolean> {
     }
   }
   return updated;
+}
+
+export function isFollowingPubkey(pubkey: string): boolean {
+  if (!pubkey) return false;
+  const target = pubkey.toLowerCase();
+  return following().some((pk) => pk.toLowerCase() === target);
+}
+
+export async function toggleFollowPubkey(targetPubkey: string): Promise<boolean> {
+  const currentSigner = signer();
+  const myPk = userPubkey();
+  if (!currentSigner || !myPk) {
+    throw new Error(t('auth.loginRequired'));
+  }
+
+  const targetLower = targetPubkey.toLowerCase();
+  const currentlyFollowing = isFollowingPubkey(targetLower);
+  const action: 'follow' | 'unfollow' = currentlyFollowing ? 'unfollow' : 'follow';
+
+  const cfg = runtimeConfig();
+  const queryRelays = Array.from(
+    new Set([
+      ...getOwnWriteRelays(),
+      ...getOwnReadRelays(),
+      ...cfg.bootstrapRelays,
+      ...cfg.defaultRelays,
+    ]),
+  );
+
+  const fetched = await relayPool.query(
+    queryRelays,
+    { kinds: [3], authors: [myPk], limit: 3 },
+    3500,
+  );
+
+  let baseEvent = ownContactsEvent?.pubkey.toLowerCase() === myPk.toLowerCase() ? ownContactsEvent : null;
+  for (const ev of fetched) {
+    if (ev.kind === 3 && ev.pubkey.toLowerCase() === myPk.toLowerCase()) {
+      if (!baseEvent || ev.created_at > baseEvent.created_at) {
+        baseEvent = ev;
+      }
+    }
+  }
+
+  const relayHint = relayListMap.get(targetLower)?.write[0];
+  const { template, following: nextFollowing } = buildUpdatedContactsTemplate(
+    baseEvent,
+    following(),
+    targetLower,
+    action,
+    relayHint,
+  );
+
+  const signed = await currentSigner.signEvent(template);
+  const publishTargets = Array.from(
+    new Set([
+      ...getOwnWriteRelays(),
+      ...cfg.bootstrapRelays,
+      ...cfg.defaultRelays,
+    ]),
+  );
+  const { succeeded } = await relayPool.publish(publishTargets, signed);
+  if (succeeded.length === 0) {
+    throw new Error(t('profile.followUpdateFailed'));
+  }
+
+  ownContactsEvent = signed;
+  setFollowing(nextFollowing);
+  await setAppState(FOLLOWING_KEY, nextFollowing);
+  setUserFollowing((draft) => {
+    draft[myPk] = nextFollowing;
+  });
+
+  const cachedTargetFollowers = userFollowers[targetLower];
+  if (cachedTargetFollowers !== undefined) {
+    const myLower = myPk.toLowerCase();
+    const updatedFollowers =
+      action === 'follow'
+        ? [myLower, ...cachedTargetFollowers.filter((pk) => pk.toLowerCase() !== myLower)]
+        : cachedTargetFollowers.filter((pk) => pk.toLowerCase() !== myLower);
+    setUserFollowers((draft) => {
+      draft[targetLower] = updatedFollowers;
+    });
+  }
+
+  showToast(
+    action === 'follow' ? t('profile.followedToast') : t('profile.unfollowedToast'),
+    action === 'follow' ? 'success' : 'info',
+  );
+
+  if (action === 'follow') {
+    void discoverRelayLists([targetLower]).finally(() => {
+      if (userPubkey() === myPk) {
+        void subscribeFollowingTimeline({ silent: true });
+      }
+    });
+  } else {
+    void subscribeFollowingTimeline({ silent: true });
+  }
+
+  return action === 'follow';
 }
 
 export { getTargetEventId } from '../nostr/repost';

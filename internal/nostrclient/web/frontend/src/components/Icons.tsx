@@ -30,6 +30,8 @@ import {
   Sun as SunNode,
   Trash2 as Trash2Node,
   User as UserNode,
+  UserCheck as UserCheckNode,
+  UserPlus as UserPlusNode,
   Volume2 as Volume2Node,
   VolumeX as VolumeXNode,
   X as XNode,
@@ -119,6 +121,8 @@ export const Smartphone = createIcon(SmartphoneNode);
 export const Sun = createIcon(SunNode);
 export const Trash2 = createIcon(Trash2Node);
 export const User = createIcon(UserNode);
+export const UserCheck = createIcon(UserCheckNode);
+export const UserPlus = createIcon(UserPlusNode);
 export const Volume2 = createIcon(Volume2Node);
 export const VolumeX = createIcon(VolumeXNode);
 export const X = createIcon(XNode);
