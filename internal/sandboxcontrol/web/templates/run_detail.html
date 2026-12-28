@@ -48,6 +48,8 @@
     .badge.failed, .badge.critical, .badge.rejected, .badge.expired, .badge.cancelled { border-color: var(--danger); color: var(--danger); }
     .btn.danger { border-color: var(--danger); color: var(--danger); }
     .approval-box { border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem; margin-top: 0.75rem; background: var(--bg); }
+    .approval-box h3 { margin: 0.9rem 0 0.35rem; font-size: 0.95rem; }
+    .approval-text { margin: 0; white-space: pre-wrap; word-break: break-word; line-height: 1.6; font-size: 0.95rem; }
     .tool-list { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0.5rem 0; }
     .tool-check { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; }
     .reject-row { display: flex; gap: 0.5rem; margin-top: 0.6rem; flex-wrap: wrap; }
@@ -126,14 +128,14 @@
       </div>
 
       <h3>Root Cause</h3>
-      <pre>{{.RootCauseMD}}</pre>
+      <div class="approval-text">{{.RootCauseMD}}</div>
 
       <h3>Remediation Plan</h3>
-      <pre>{{.PlanMD}}</pre>
+      <div class="approval-text">{{.PlanMD}}</div>
 
       {{if .RollbackMD}}
       <h3>Rollback Plan</h3>
-      <pre>{{.RollbackMD}}</pre>
+      <div class="approval-text">{{.RollbackMD}}</div>
       {{end}}
 
       {{if eq .Status "pending"}}
