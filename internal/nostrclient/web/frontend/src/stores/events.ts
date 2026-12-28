@@ -1,5 +1,6 @@
 import type { Event } from 'nostr-tools';
 import { createStore } from 'solid-js';
+import { extractProxyInfo } from '../nostr/content';
 import { db, type ProfileMetadata } from '../nostr/db';
 import { extractFollowersFromContacts, extractFollowingFromContacts } from '../nostr/follows';
 import { parsePollEvent, POLL_RESPONSE_KIND } from '../nostr/poll';
@@ -62,6 +63,15 @@ let eventTimer: ReturnType<typeof setTimeout> | null = null;
 export function ingestProfileEvent(ev: Event): void {
   try {
     const parsed = JSON.parse(ev.content) as ProfileMetadata;
+    const proxy = extractProxyInfo(ev);
+    if (proxy) {
+      const website = parsed.website?.trim();
+      const hasHttpWebsite = Boolean(website && (website.startsWith('https://') || website.startsWith('http://')));
+      parsed.proxy = {
+        ...proxy,
+        url: hasHttpWebsite && (proxy.protocol === 'atproto' || !proxy.url) ? website : proxy.url,
+      };
+    }
     setProfiles((draft) => {
       draft[ev.pubkey] = parsed;
     });

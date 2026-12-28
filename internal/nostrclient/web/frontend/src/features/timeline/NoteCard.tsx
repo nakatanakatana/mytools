@@ -2,8 +2,8 @@ import * as nip19 from 'nostr-tools/nip19';
 import type { Event } from 'nostr-tools/pure';
 import { Show, createEffect, createMemo } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
-import { CornerUpLeft, Heart, MessageCircle, Repeat2 } from '../../components/Icons';
-import { formatRelativeTime } from '../../nostr/content';
+import { CornerUpLeft, ExternalLink, Heart, MessageCircle, Repeat2 } from '../../components/Icons';
+import { extractProxyInfo, formatProxyProtocol, formatRelativeTime } from '../../nostr/content';
 import { getReplyTargetInfo } from '../../nostr/reply';
 import {
   getTargetEventId,
@@ -162,6 +162,8 @@ export function NoteCard(props: NoteCardProps) {
     return `${displayEvent().pubkey.slice(0, 8)}`;
   };
 
+  const proxyInfo = createMemo(() => extractProxyInfo(displayEvent()));
+
   const reaction = () =>
     reactions[displayEvent().id] ?? {
       likes: 0,
@@ -225,6 +227,38 @@ export function NoteCard(props: NoteCardProps) {
               >
                 {formatRelativeTime(displayEvent().created_at)}
               </a>
+              <Show when={proxyInfo()}>
+                {(proxy) => {
+                  const label = () => formatProxyProtocol(proxy().protocol);
+                  return (
+                    <Show
+                      when={proxy().url}
+                      fallback={
+                        <span
+                          class="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-[10px] leading-none text-zinc-500 dark:text-zinc-400"
+                          title={t('note.bridgedFrom', { protocol: label() })}
+                        >
+                          {label()}
+                        </span>
+                      }
+                    >
+                      {(url) => (
+                        <a
+                          href={url()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          title={t('note.openOriginalPost', { protocol: label() })}
+                          class="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-[10px] leading-none text-zinc-600 dark:text-zinc-400 hover:text-violet-600 dark:hover:text-violet-400 hover:border-violet-300 dark:hover:border-violet-700 transition"
+                        >
+                          <span>{label()}</span>
+                          <ExternalLink size={10} />
+                        </a>
+                      )}
+                    </Show>
+                  );
+                }}
+              </Show>
             </div>
 
             <NoteContent event={displayEvent()} />

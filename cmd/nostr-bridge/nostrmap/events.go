@@ -27,7 +27,11 @@ func ProfileEvent(masterSeed []byte, profile source.Profile, createdAt nostr.Tim
 	if err != nil {
 		return nostr.Event{}, fmt.Errorf("marshal profile content: %w", err)
 	}
-	return signedEvent(key, nostr.Event{CreatedAt: createdAt, Kind: nostr.KindProfileMetadata, Content: string(content)})
+	var tags nostr.Tags
+	if proxyTag, ok := profileProxyTag(profile); ok {
+		tags = append(tags, proxyTag)
+	}
+	return signedEvent(key, nostr.Event{CreatedAt: createdAt, Kind: nostr.KindProfileMetadata, Tags: tags, Content: string(content)})
 }
 
 // FollowEvent creates a signed aggregate kind 3 event for the owner's follows.
@@ -66,6 +70,9 @@ func PostEvent(masterSeed []byte, post source.Post, parents map[string]nostr.Eve
 		return nostr.Event{}, err
 	}
 	tags := nostr.Tags{{"r", post.SourceURL}}
+	if proxyTag, ok := postProxyTag(post); ok {
+		tags = append(tags, proxyTag)
+	}
 	if post.ContentWarning != "" {
 		tags = append(tags, nostr.Tag{"content-warning", post.ContentWarning})
 	}
@@ -139,6 +146,48 @@ func signedEvent(key nostr.SecretKey, event nostr.Event) (nostr.Event, error) {
 		return nostr.Event{}, fmt.Errorf("sign Nostr event: %w", err)
 	}
 	return event, nil
+}
+
+func profileProxyTag(profile source.Profile) (nostr.Tag, bool) {
+	switch profile.Identity.Provider {
+	case "bluesky":
+		if profile.Identity.ID == "" {
+			return nil, false
+		}
+		return nostr.Tag{"proxy", "at://" + profile.Identity.ID + "/app.bsky.actor.profile/self", "atproto"}, true
+	case "mastodon":
+		if profile.Identity.ID == "" {
+			return nil, false
+		}
+		return nostr.Tag{"proxy", profile.Identity.ID, "activitypub"}, true
+	default:
+		return nil, false
+	}
+}
+
+func postProxyTag(post source.Post) (nostr.Tag, bool) {
+	switch post.Author.Provider {
+	case "bluesky":
+		id := post.ID
+		if !strings.HasPrefix(id, "at://") {
+			id = post.SourceURL
+		}
+		if id == "" {
+			return nil, false
+		}
+		return nostr.Tag{"proxy", id, "atproto"}, true
+	case "mastodon":
+		id := strings.TrimPrefix(post.ID, "mastodon:")
+		if !strings.HasPrefix(id, "https://") && !strings.HasPrefix(id, "http://") {
+			id = post.SourceURL
+		}
+		if id == "" {
+			return nil, false
+		}
+		return nostr.Tag{"proxy", id, "activitypub"}, true
+	default:
+		return nil, false
+	}
 }
 
 func pTags(masterSeed []byte, identities source.IdentitySet) (nostr.Tags, error) {

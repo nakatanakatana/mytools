@@ -9,9 +9,11 @@ import {
   extractImetaMap,
   extractMediaVideos,
   extractMentionedProfiles,
+  extractProxyInfo,
   extractQuotedEvents,
   extractSubject,
   extractYouTubeVideos,
+  formatProxyProtocol,
 } from './content';
 
 describe('content quote, video & URL extraction', () => {
@@ -122,5 +124,83 @@ describe('content quote, video & URL extraction', () => {
   it('extracts hashtags from content while ignoring URL fragments', () => {
     const content = 'Hello #Nostr and #テスト!\nhttps://example.com/page#anchor #nostr';
     expect(extractHashtags(content)).toEqual(['nostr', 'テスト']);
+  });
+
+  it('extracts NIP-48 proxy info for atproto and activitypub events', () => {
+    const base = {
+      id: '0'.repeat(64),
+      pubkey: '1'.repeat(64),
+      created_at: 1,
+      kind: 1,
+      sig: '2'.repeat(128),
+      content: 'dummy post',
+    };
+
+    expect(
+      extractProxyInfo({
+        ...base,
+        tags: [
+          ['r', 'https://bsky.app/profile/did:plc:alice/post/3k'],
+          ['proxy', 'at://did:plc:alice/app.bsky.feed.post/3k', 'atproto'],
+        ],
+      }),
+    ).toEqual({
+      id: 'at://did:plc:alice/app.bsky.feed.post/3k',
+      protocol: 'atproto',
+      url: 'https://bsky.app/profile/did:plc:alice/post/3k',
+    });
+
+    expect(
+      extractProxyInfo({
+        ...base,
+        tags: [['proxy', 'at://did:plc:alice/app.bsky.feed.post/3k', 'atproto']],
+      }),
+    ).toEqual({
+      id: 'at://did:plc:alice/app.bsky.feed.post/3k',
+      protocol: 'atproto',
+      url: 'https://bsky.app/profile/did:plc:alice/post/3k',
+    });
+
+    expect(
+      extractProxyInfo({
+        ...base,
+        kind: 0,
+        tags: [['proxy', 'at://did:plc:alice/app.bsky.actor.profile/self', 'atproto']],
+      }),
+    ).toEqual({
+      id: 'at://did:plc:alice/app.bsky.actor.profile/self',
+      protocol: 'atproto',
+      url: 'https://bsky.app/profile/did:plc:alice',
+    });
+
+    expect(
+      extractProxyInfo({
+        ...base,
+        tags: [
+          ['r', 'https://social.example/@alice/42'],
+          ['proxy', 'https://social.example/users/alice/statuses/42', 'activitypub'],
+        ],
+      }),
+    ).toEqual({
+      id: 'https://social.example/users/alice/statuses/42',
+      protocol: 'activitypub',
+      url: 'https://social.example/@alice/42',
+    });
+
+    expect(
+      extractProxyInfo({
+        ...base,
+        tags: [['proxy', 'javascript:alert(1)', 'web']],
+      }),
+    ).toEqual({
+      id: 'javascript:alert(1)',
+      protocol: 'web',
+      url: undefined,
+    });
+
+    expect(formatProxyProtocol('atproto')).toBe('Bluesky');
+    expect(formatProxyProtocol('activitypub')).toBe('ActivityPub');
+    expect(formatProxyProtocol('rss')).toBe('RSS');
+    expect(formatProxyProtocol('web')).toBe('Web');
   });
 });

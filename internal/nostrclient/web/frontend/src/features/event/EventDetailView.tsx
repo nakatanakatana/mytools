@@ -3,8 +3,13 @@ import * as nip19 from 'nostr-tools/nip19';
 import type { Event } from 'nostr-tools/pure';
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
-import { ArrowLeft, Code, Copy, Heart, MessageCircle, RefreshCw, Repeat2 } from '../../components/Icons';
-import { extractClientName, formatFullDateTime } from '../../nostr/content';
+import { ArrowLeft, Code, Copy, ExternalLink, Heart, MessageCircle, RefreshCw, Repeat2 } from '../../components/Icons';
+import {
+  extractClientName,
+  extractProxyInfo,
+  formatFullDateTime,
+  formatProxyProtocol,
+} from '../../nostr/content';
 import { getReplyTargetEventId } from '../../nostr/reply';
 import { getTargetRelayHint } from '../../nostr/repost';
 import {
@@ -171,6 +176,11 @@ export function EventDetailView(props: EventDetailViewProps) {
     return ev ? extractClientName(ev) : undefined;
   });
 
+  const proxyInfo = createMemo(() => {
+    const ev = event();
+    return ev ? extractProxyInfo(ev) : null;
+  });
+
   const authorProfile = () => {
     const ev = event();
     return ev ? profiles[ev.pubkey] : undefined;
@@ -318,6 +328,30 @@ export function EventDetailView(props: EventDetailViewProps) {
                     <span>{formatFullDateTime(ev().created_at)}</span>
                     <Show when={clientName()}>
                       {(client) => <span>· via {client()}</span>}
+                    </Show>
+                    <Show when={proxyInfo()}>
+                      {(proxy) => {
+                        const label = () => formatProxyProtocol(proxy().protocol);
+                        return (
+                          <Show
+                            when={proxy().url}
+                            fallback={<span>· {t('note.bridgedFrom', { protocol: label() })}</span>}
+                          >
+                            {(url) => (
+                              <a
+                                href={url()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={t('note.openOriginalPost', { protocol: label() })}
+                                class="inline-flex items-center gap-1 text-violet-600 dark:text-violet-400 hover:underline"
+                              >
+                                <span>· {t('note.bridgedFrom', { protocol: label() })}</span>
+                                <ExternalLink size={11} />
+                              </a>
+                            )}
+                          </Show>
+                        );
+                      }}
                     </Show>
                   </div>
 

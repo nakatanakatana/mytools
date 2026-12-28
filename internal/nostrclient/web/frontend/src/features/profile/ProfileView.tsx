@@ -6,6 +6,7 @@ import { Avatar } from '../../components/Avatar';
 import {
   ArrowLeft,
   Copy,
+  ExternalLink,
   Globe,
   Lock,
   RefreshCw,
@@ -19,6 +20,7 @@ import {
   extractExternalUrls,
   extractMentionedProfiles,
   extractYouTubeVideos,
+  formatProxyProtocol,
 } from '../../nostr/content';
 import type { MuteVisibility } from '../../nostr/mute';
 import {
@@ -380,6 +382,37 @@ export function ProfileView(props: ProfileViewProps) {
               <span class="text-[11px] px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400">
                 {t('profile.followsYou')}
               </span>
+            </Show>
+            <Show when={profile()?.proxy}>
+              {(proxy) => {
+                const label = () => formatProxyProtocol(proxy().protocol);
+                return (
+                  <Show
+                    when={proxy().url}
+                    fallback={
+                      <span
+                        class="text-[11px] px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400"
+                        title={t('profile.bridgedFrom', { protocol: label() })}
+                      >
+                        {label()}
+                      </span>
+                    }
+                  >
+                    {(url) => (
+                      <a
+                        href={url()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={t('profile.bridgedFrom', { protocol: label() })}
+                        class="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-violet-600 dark:hover:text-violet-400 hover:border-violet-300 dark:hover:border-violet-700 transition"
+                      >
+                        <span>{label()}</span>
+                        <ExternalLink size={11} />
+                      </a>
+                    )}
+                  </Show>
+                );
+              }}
             </Show>
           </div>
           <Show when={profile()?.nip05}>
