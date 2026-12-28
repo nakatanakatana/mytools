@@ -4,11 +4,14 @@ import { X } from '../../components/Icons';
 import { RichText } from '../../components/RichText';
 import { t } from '../../stores/i18n';
 import {
+  extractContentWarning,
+  extractCustomEmojis,
   extractExternalUrls,
   extractMediaImages,
   extractMediaVideos,
   extractMentionedProfiles,
   extractQuotedEvents,
+  extractSubject,
   extractYouTubeVideos,
   stripImageUrlsFromText,
 } from '../../nostr/content';
@@ -27,6 +30,16 @@ interface NoteContentProps {
 export function NoteContent(props: NoteContentProps) {
   const [lightboxUrl, setLightboxUrl] = createSignal<string | null>(null);
   const [lightboxDialog, setLightboxDialog] = createSignal<HTMLDialogElement | null>(null);
+  const [cwRevealed, setCwRevealed] = createSignal(false);
+  const [openAltUrl, setOpenAltUrl] = createSignal<string | null>(null);
+
+  createEffect(
+    () => props.event.id,
+    () => {
+      setCwRevealed(false);
+      setOpenAltUrl(null);
+    },
+  );
 
   createEffect(
     () => lightboxDialog(),
@@ -71,6 +84,11 @@ export function NoteContent(props: NoteContentProps) {
 
   const isLarge = () => props.size === 'large';
 
+  const emojis = createMemo(() => extractCustomEmojis(props.event));
+  const contentWarning = createMemo(() => extractContentWarning(props.event));
+  const subject = createMemo(() => extractSubject(props.event));
+  const isContentHidden = () => contentWarning() !== null && !cwRevealed();
+
   const images = createMemo(() => extractMediaImages(props.event));
   const videos = createMemo(() => extractMediaVideos(props.event));
   const youtubeVideos = createMemo(() => extractYouTubeVideos(props.event.content));
@@ -98,87 +116,152 @@ export function NoteContent(props: NoteContentProps) {
 
   return (
     <>
-      <Show when={textBody()}>
-        <RichText
-          text={textBody()}
-          class={
-            isLarge()
-              ? 'text-base leading-relaxed text-zinc-900 dark:text-zinc-100 whitespace-pre-wrap break-words'
-              : 'mt-1 text-[15px] leading-relaxed text-zinc-900 dark:text-zinc-100 whitespace-pre-wrap break-words'
-          }
-        />
+      <Show when={contentWarning()}>
+        {(cw) => (
+          <div class="mt-1.5 rounded-xl border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/80 dark:bg-amber-950/30 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <span class="text-amber-900 dark:text-amber-200 font-medium break-words">
+              {cw().reason ? t('note.cwWithReason', { reason: cw().reason }) : t('note.cwDefault')}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCwRevealed((v) => !v)}
+              class="shrink-0 px-2.5 py-1 rounded-lg bg-amber-200/80 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-900 text-amber-950 dark:text-amber-100 font-semibold transition"
+            >
+              {cwRevealed() ? t('note.cwHide') : t('note.cwShow')}
+            </button>
+          </div>
+        )}
       </Show>
 
-      <Show when={isPollEvent(props.event)}>
-        <PollCard event={props.event} />
-      </Show>
+      <Show when={!isContentHidden()}>
+        <Show when={subject()}>
+          {(title) => (
+            <h3
+              class={
+                isLarge()
+                  ? 'mt-1 mb-1.5 text-base font-bold text-zinc-900 dark:text-zinc-100 break-words'
+                  : 'mt-1 text-[15px] font-bold text-zinc-900 dark:text-zinc-100 break-words'
+              }
+            >
+              {title()}
+            </h3>
+          )}
+        </Show>
 
-      <Show when={images().length > 0}>
-        <div
-          class={`${isLarge() ? 'mt-3 gap-2' : 'mt-2.5 gap-1.5'} grid ${
-            images().length === 1 ? 'grid-cols-1' : 'grid-cols-2'
-          }`}
-        >
-          <For each={images()}>
-            {(img) => (
-              <button
-                type="button"
-                onClick={() => setLightboxUrl(img.url)}
-                class="block overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 text-left"
-                style={
-                  img.dim
-                    ? { 'aspect-ratio': `${img.dim.width} / ${img.dim.height}` }
-                    : undefined
-                }
-              >
-                <img
-                  src={img.url}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  class={`w-full h-full object-cover ${isLarge() ? 'max-h-[28rem]' : 'max-h-96'}`}
-                />
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
+        <Show when={textBody()}>
+          <RichText
+            text={textBody()}
+            emojis={emojis()}
+            class={
+              isLarge()
+                ? 'text-base leading-relaxed text-zinc-900 dark:text-zinc-100 whitespace-pre-wrap break-words'
+                : 'mt-1 text-[15px] leading-relaxed text-zinc-900 dark:text-zinc-100 whitespace-pre-wrap break-words'
+            }
+          />
+        </Show>
 
-      <Show when={videos().length > 0}>
-        <div class={`${isLarge() ? 'mt-3' : 'mt-2.5'} flex flex-col gap-2`}>
-          <For each={videos()}>
-            {(video) => (
-              <div
-                class="overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-black"
-                style={
-                  video.dim
-                    ? { 'aspect-ratio': `${video.dim.width} / ${video.dim.height}` }
-                    : undefined
-                }
-              >
-                <video
-                  src={video.url}
-                  controls
-                  playsinline
-                  preload="metadata"
-                  class={`w-full bg-black ${isLarge() ? 'max-h-[28rem]' : 'max-h-96'}`}
-                />
-              </div>
-            )}
-          </For>
-        </div>
-      </Show>
+        <Show when={isPollEvent(props.event)}>
+          <PollCard event={props.event} />
+        </Show>
 
-      <For each={youtubeVideos()}>{(yt) => <YouTubeCard video={yt} />}</For>
+        <Show when={images().length > 0}>
+          <div
+            class={`${isLarge() ? 'mt-3 gap-2' : 'mt-2.5 gap-1.5'} grid ${
+              images().length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+            }`}
+          >
+            <For each={images()}>
+              {(img) => (
+                <div class="relative overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900">
+                  <button
+                    type="button"
+                    onClick={() => setLightboxUrl(img.url)}
+                    class="block w-full h-full text-left"
+                    style={
+                      img.dim
+                        ? { 'aspect-ratio': `${img.dim.width} / ${img.dim.height}` }
+                        : undefined
+                    }
+                  >
+                    <img
+                      src={img.url}
+                      alt={img.alt ?? ''}
+                      loading="lazy"
+                      decoding="async"
+                      onError={(e) => {
+                        if (img.fallback && e.currentTarget.src !== img.fallback) {
+                          e.currentTarget.src = img.fallback;
+                        }
+                      }}
+                      class={`w-full h-full object-cover ${isLarge() ? 'max-h-[28rem]' : 'max-h-96'}`}
+                    />
+                  </button>
+                  <Show when={img.alt}>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenAltUrl((prev) => (prev === img.url ? null : img.url));
+                      }}
+                      title={img.alt}
+                      class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-bold tracking-wide hover:bg-black/90 transition"
+                    >
+                      ALT
+                    </button>
+                    <Show when={openAltUrl() === img.url}>
+                      <div
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenAltUrl(null);
+                        }}
+                        class="absolute inset-x-0 bottom-0 p-2.5 bg-black/85 text-white text-xs leading-snug max-h-32 overflow-y-auto"
+                      >
+                        {img.alt}
+                      </div>
+                    </Show>
+                  </Show>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
 
-      <For each={quotes()}>{(quote) => <QuotedEventCard quote={quote} />}</For>
+        <Show when={videos().length > 0}>
+          <div class={`${isLarge() ? 'mt-3' : 'mt-2.5'} flex flex-col gap-2`}>
+            <For each={videos()}>
+              {(video) => (
+                <div
+                  class="overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-black"
+                  style={
+                    video.dim
+                      ? { 'aspect-ratio': `${video.dim.width} / ${video.dim.height}` }
+                      : undefined
+                  }
+                >
+                  <video
+                    src={video.url}
+                    controls
+                    playsinline
+                    preload="metadata"
+                    class={`w-full bg-black ${isLarge() ? 'max-h-[28rem]' : 'max-h-96'}`}
+                  />
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
 
-      <For each={mentionedProfiles().slice(0, 2)}>
-        {(prof) => <ProfilePreviewCard profileRef={prof} />}
-      </For>
+        <For each={youtubeVideos()}>{(yt) => <YouTubeCard video={yt} />}</For>
 
-      <Show when={externalUrls().length > 0}>
-        <OgpCard url={externalUrls()[0]} />
+        <For each={quotes()}>{(quote) => <QuotedEventCard quote={quote} />}</For>
+
+        <For each={mentionedProfiles().slice(0, 2)}>
+          {(prof) => <ProfilePreviewCard profileRef={prof} />}
+        </For>
+
+        <Show when={externalUrls().length > 0}>
+          <OgpCard url={externalUrls()[0]} />
+        </Show>
       </Show>
 
       <Show when={lightboxUrl()}>

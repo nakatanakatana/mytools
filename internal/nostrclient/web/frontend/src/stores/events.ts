@@ -190,6 +190,38 @@ export function updateReactionCount(
   });
 }
 
+export async function fetchHashtagNotes(rawTag: string): Promise<Event[]> {
+  const tag = rawTag.trim().replace(/^#/, '').toLowerCase();
+  if (!tag) return [];
+
+  const cfg = runtimeConfig();
+  const relays = Array.from(
+    new Set([...getOwnReadRelays(), ...activeOutboxRelays(), ...cfg.defaultRelays]),
+  ).slice(0, cfg.maxOutboxRelays);
+
+  const fetched = await relayPool.query(
+    relays,
+    { kinds: [1, 1068], '#t': [tag], limit: 60 },
+    4500,
+  );
+
+  const dedup = new Map<string, Event>();
+  setEvents((draft) => {
+    for (const ev of fetched) {
+      dedup.set(ev.id, ev);
+      if (!draft[ev.id]) draft[ev.id] = ev;
+    }
+  });
+  for (const ev of dedup.values()) {
+    requestProfile(ev.pubkey);
+  }
+  indexReplyEvents(dedup.values());
+  if (fetched.length > 0) {
+    void db.events.bulkPut(fetched);
+  }
+  return Array.from(dedup.values()).sort((a, b) => b.created_at - a.created_at);
+}
+
 export async function fetchUserNotes(pubkey: string): Promise<Event[]> {
   requestProfile(pubkey);
   const cfg = runtimeConfig();

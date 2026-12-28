@@ -62,6 +62,12 @@ const ja = {
   'note.openOnYouTube': 'YouTube で開く',
   'note.loadingQuote': '引用イベントを取得中...',
   'note.quoteNotFound': '引用イベントを取得できませんでした ({id}...)',
+  'note.cwDefault': '閲覧注意',
+  'note.cwWithReason': '閲覧注意: {reason}',
+  'note.cwShow': '表示する',
+  'note.cwHide': '隠す',
+  'hashtag.empty': '#{tag} の投稿はまだ見つかりませんでした',
+  'hashtag.loading': '#{tag} の投稿を読み込み中...',
 
   // Polls (NIP-88)
   'poll.votesCount': '{count} 票',
@@ -350,6 +356,12 @@ const en: Record<MessageKey, string> = {
   'note.openOnYouTube': 'Open on YouTube',
   'note.loadingQuote': 'Loading quoted event...',
   'note.quoteNotFound': 'Could not load quoted event ({id}...)',
+  'note.cwDefault': 'Content warning',
+  'note.cwWithReason': 'Content warning: {reason}',
+  'note.cwShow': 'Show',
+  'note.cwHide': 'Hide',
+  'hashtag.empty': 'No posts found for #{tag}',
+  'hashtag.loading': 'Loading posts for #{tag}...',
 
   // Polls (NIP-88)
   'poll.votesCount': '{count} votes',

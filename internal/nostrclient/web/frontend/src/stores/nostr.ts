@@ -450,6 +450,7 @@ export { getTargetEventId } from '../nostr/repost';
 export {
   events,
   fetchEventReplies,
+  fetchHashtagNotes,
   fetchPollResponses,
   fetchUserFollowers,
   fetchUserFollowing,

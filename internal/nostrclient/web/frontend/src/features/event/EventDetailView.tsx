@@ -4,7 +4,7 @@ import type { Event } from 'nostr-tools/pure';
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Avatar } from '../../components/Avatar';
 import { ArrowLeft, Code, Copy, Heart, MessageCircle, RefreshCw, Repeat2 } from '../../components/Icons';
-import { formatFullDateTime } from '../../nostr/content';
+import { extractClientName, formatFullDateTime } from '../../nostr/content';
 import { getReplyTargetEventId } from '../../nostr/reply';
 import { getTargetRelayHint } from '../../nostr/repost';
 import {
@@ -166,6 +166,11 @@ export function EventDetailView(props: EventDetailViewProps) {
     },
   );
 
+  const clientName = createMemo(() => {
+    const ev = event();
+    return ev ? extractClientName(ev) : undefined;
+  });
+
   const authorProfile = () => {
     const ev = event();
     return ev ? profiles[ev.pubkey] : undefined;
@@ -309,8 +314,11 @@ export function EventDetailView(props: EventDetailViewProps) {
 
                   <NoteContent event={ev()} size="large" />
 
-                  <div class="mt-4 pt-3 border-t border-zinc-200 dark:border-zinc-800/80 text-xs text-zinc-500">
-                    {formatFullDateTime(ev().created_at)}
+                  <div class="mt-4 pt-3 border-t border-zinc-200 dark:border-zinc-800/80 text-xs text-zinc-500 flex items-center flex-wrap gap-x-2 gap-y-1">
+                    <span>{formatFullDateTime(ev().created_at)}</span>
+                    <Show when={clientName()}>
+                      {(client) => <span>· via {client()}</span>}
+                    </Show>
                   </div>
 
                   <div class="mt-3 pt-3 border-t border-zinc-200 dark:border-zinc-800/80 flex items-center justify-around text-zinc-500 dark:text-zinc-400">
