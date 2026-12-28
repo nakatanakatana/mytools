@@ -760,4 +760,25 @@ rules:
 	require.NoError(t, err)
 	assert.Equal(t, automation.ApprovalStatusApproved, updated.Status)
 	assert.Equal(t, "alice@example.com", updated.ApprovedBy)
+
+	// Sandbox submits a post-remediation report via sandbox_submit_report.
+	reportPayload := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sandbox_submit_report","arguments":{"summary":"Root cause: Ceph mgr stalled.\nAction: restarted mgr.\nVerification: HEALTH_OK."}}}`
+	reportReq := httptest.NewRequest(http.MethodPost, "/mcp/approval", strings.NewReader(reportPayload))
+	reportReq.Header.Set("X-Sandbox-ID", "sb-run-1")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, reportReq)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"isError":false`)
+
+	run, err := engine.GetRun(t.Context(), "run-test-1")
+	require.NoError(t, err)
+	assert.Equal(t, automation.RunStatusCompleted, run.Status)
+	assert.Contains(t, run.SummaryMD, "Verification: HEALTH_OK.")
+
+	// GET /runs/run-test-1 renders Summary as plain text (.approval-text), not <pre>.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, detailReq)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `<div class="approval-text">Root cause: Ceph mgr stalled.`)
+	assert.NotContains(t, rec.Body.String(), `<pre>Root cause: Ceph mgr stalled.`)
 }

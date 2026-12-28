@@ -656,7 +656,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 		case ptysupervisor.StateDone:
 			e.revokeRunApprovals(ctx, r, activeApprovals, false)
 			r.Status = RunStatusCompleted
-			if snap.Msg != "" {
+			if r.SummaryMD == "" && snap.Msg != "" {
 				r.SummaryMD = snap.Msg
 			}
 			_ = e.store.UpdateRun(ctx, r)
@@ -676,7 +676,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 			if len(activeApprovals) > 0 && transitionedAfterApproval(snap.UpdatedAt, activeApprovals) {
 				e.revokeRunApprovals(ctx, r, activeApprovals, false)
 				r.Status = RunStatusCompleted
-				if snap.Msg != "" {
+				if r.SummaryMD == "" && snap.Msg != "" {
 					r.SummaryMD = snap.Msg
 				}
 				_ = e.store.UpdateRun(ctx, r)
@@ -694,7 +694,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 		case ptysupervisor.StateError:
 			e.revokeRunApprovals(ctx, r, activeApprovals, false)
 			r.Status = RunStatusFailed
-			if snap.Msg != "" {
+			if r.SummaryMD == "" && snap.Msg != "" {
 				r.SummaryMD = snap.Msg
 			}
 			_ = e.store.UpdateRun(ctx, r)
