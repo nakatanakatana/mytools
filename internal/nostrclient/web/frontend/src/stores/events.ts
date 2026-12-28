@@ -2,6 +2,7 @@ import type { Event } from 'nostr-tools';
 import { createStore } from 'solid-js';
 import { db, type ProfileMetadata } from '../nostr/db';
 import { extractFollowersFromContacts, extractFollowingFromContacts } from '../nostr/follows';
+import { parsePollEvent, POLL_RESPONSE_KIND } from '../nostr/poll';
 import { relayPool } from '../nostr/pool';
 import {
   buildReplyBatchPlan,
@@ -32,10 +33,14 @@ const [reactions, setReactions] = createStore<Record<string, ReactionSummary>>({
 const [replyIds, setReplyIds] = createStore<Record<string, string[]>>({});
 const [userFollowing, setUserFollowing] = createStore<Record<string, string[]>>({});
 const [userFollowers, setUserFollowers] = createStore<Record<string, string[]>>({});
+const [pollResponses, setPollResponses] = createStore<Record<string, Event[]>>({});
 
 const followingFetchedAt = new Map<string, number>();
 const followersFetchedAt = new Map<string, number>();
+const pollResponsesFetchedAt = new Map<string, number>();
+const pollResponsesInflight = new Map<string, Promise<Event[]>>();
 const FOLLOW_LIST_TTL_MS = 120_000;
+const POLL_RESPONSES_TTL_MS = 30_000;
 
 const replyIdSets = new Map<string, Set<string>>();
 const replyQueue = new Map<string, string | undefined>();
@@ -207,7 +212,7 @@ export async function fetchUserNotes(pubkey: string): Promise<Event[]> {
 
   const fetched = await relayPool.query(
     relays,
-    { kinds: [1, 6, 16], authors: [pubkey], limit: 50 },
+    { kinds: [1, 6, 16, 1068], authors: [pubkey], limit: 50 },
     4500,
   );
 
@@ -405,6 +410,65 @@ export async function fetchUserFollowers(pubkey: string, force = false): Promise
   return list;
 }
 
+export function recordPollResponse(pollId: string, ev: Event): void {
+  setPollResponses((draft) => {
+    const prev = draft[pollId] ?? [];
+    if (prev.some((existing) => existing.id === ev.id)) return;
+    draft[pollId] = [...prev, ev];
+  });
+}
+
+export async function fetchPollResponses(pollEvent: Event, force = false): Promise<Event[]> {
+  const poll = parsePollEvent(pollEvent);
+  if (!poll) return [];
+
+  const lastFetched = pollResponsesFetchedAt.get(poll.id);
+  if (!force && lastFetched !== undefined && Date.now() - lastFetched < POLL_RESPONSES_TTL_MS) {
+    return pollResponses[poll.id] ?? [];
+  }
+
+  const inflight = pollResponsesInflight.get(poll.id);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    const cfg = runtimeConfig();
+    const relays = Array.from(
+      new Set([...poll.relays, ...getOwnReadRelays(), ...cfg.defaultRelays]),
+    ).slice(0, cfg.maxOutboxRelays);
+
+    const filter: { kinds: number[]; '#e': string[]; limit: number; until?: number } = {
+      kinds: [POLL_RESPONSE_KIND],
+      '#e': [poll.id],
+      limit: 500,
+    };
+    if (poll.endsAt !== undefined) {
+      filter.until = poll.endsAt;
+    }
+
+    const fetched = await relayPool.query(relays, filter, 4500);
+    const byId = new Map<string, Event>();
+    for (const prev of pollResponses[poll.id] ?? []) {
+      byId.set(prev.id, prev);
+    }
+    for (const ev of fetched) {
+      if (ev.kind === POLL_RESPONSE_KIND) {
+        byId.set(ev.id, ev);
+      }
+    }
+    const merged = Array.from(byId.values());
+    setPollResponses((draft) => {
+      draft[poll.id] = merged;
+    });
+    pollResponsesFetchedAt.set(poll.id, Date.now());
+    return merged;
+  })().finally(() => {
+    pollResponsesInflight.delete(poll.id);
+  });
+
+  pollResponsesInflight.set(poll.id, promise);
+  return promise;
+}
+
 export async function fetchEventReplies(
   eventId: string,
   authorPubkey?: string,
@@ -444,11 +508,13 @@ export async function fetchEventReplies(
 export {
   events,
   missingEvents,
+  pollResponses,
   profiles,
   reactions,
   replyIds,
   setEvents,
   setMissingEvents,
+  setPollResponses,
   setProfiles,
   setReactions,
   setUserFollowers,

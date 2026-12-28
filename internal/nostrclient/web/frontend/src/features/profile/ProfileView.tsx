@@ -221,7 +221,7 @@ export function ProfileView(props: ProfileViewProps) {
     if (isOwnProfile()) {
       for (const id of followingTimelineIds()) {
         const ev = events[id];
-        if (ev && ev.pubkey === pk && (ev.kind === 1 || ev.kind === 6 || ev.kind === 16)) {
+        if (ev && ev.pubkey === pk && (ev.kind === 1 || ev.kind === 6 || ev.kind === 16 || ev.kind === 1068)) {
           byId.set(ev.id, ev);
         }
       }
