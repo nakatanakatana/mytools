@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.21.2](https://github.com/nakatanakatana/mytools/compare/v0.21.1...v0.21.2) - 2026-12-28
+
+### Maintenance & Others
+- Update module github.com/moznion/go-sqletch to v0.0.14 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/584
+- feat(sandbox-control): add sandbox_submit_report MCP tool for post-remediation reports by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/583
+
 ## [v0.21.1](https://github.com/nakatanakatana/mytools/compare/v0.21.0...v0.21.1) - 2026-12-28
 
 ### Maintenance & Others
