@@ -732,6 +732,12 @@ rules:
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "ceph_ops_restart_mgr")
 	assert.Contains(t, rec.Body.String(), "/_control/api/approvals/"+aprID+"/approve")
+	assert.Contains(t, rec.Body.String(), `<div class="approval-text">mgr stalled</div>`)
+	assert.Contains(t, rec.Body.String(), `<div class="approval-text">restart mgr</div>`)
+	assert.Contains(t, rec.Body.String(), `<div class="approval-text">none</div>`)
+	assert.NotContains(t, rec.Body.String(), `<pre>mgr stalled</pre>`)
+	assert.NotContains(t, rec.Body.String(), `<pre>restart mgr</pre>`)
+	assert.NotContains(t, rec.Body.String(), `<pre>none</pre>`)
 
 	// Approve without Tailscale header -> 401.
 	unauthReq := httptest.NewRequest(http.MethodPost, "/_control/api/approvals/"+aprID+"/approve", strings.NewReader(`{}`))
