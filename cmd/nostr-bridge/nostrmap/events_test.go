@@ -60,6 +60,25 @@ func TestProfileEventMapsBlueskyProfileAndSignsIt(t *testing.T) {
 			t.Errorf("profile content[%q] = %q, want %q", key, content[key], want)
 		}
 	}
+	assertProxyTag(t, event.Tags, "at://did:plc:alice/app.bsky.actor.profile/self", "atproto")
+}
+
+func TestProfileEventMapsMastodonProfileWithProxyTag(t *testing.T) {
+	profile := source.Profile{
+		Identity:    source.ActorIdentity{Provider: "mastodon", ID: "https://social.example/users/alice"},
+		DisplayName: "Alice",
+		Description: "Hello",
+		AvatarURL:   "https://social.example/avatars/alice.png",
+		ProfileURL:  "https://social.example/@alice",
+	}
+	event, err := ProfileEvent(testSeed, profile, replaceableTestTimestamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Kind != nostr.KindProfileMetadata || !event.VerifySignature() {
+		t.Fatalf("profile event = %#v", event)
+	}
+	assertProxyTag(t, event.Tags, "https://social.example/users/alice", "activitypub")
 }
 
 func TestFollowEventMapsAllFollowedDIDs(t *testing.T) {
@@ -115,6 +134,7 @@ func TestPostEventRetainsTimestampURLAndKnownReplyParent(t *testing.T) {
 	if event.Content != "A reply" || event.Tags.FindWithValue("r", "https://bsky.app/profile/did:plc:alice/post/3k") == nil {
 		t.Fatalf("post content/tags = %q %#v", event.Content, event.Tags)
 	}
+	assertProxyTag(t, event.Tags, "at://did:plc:alice/app.bsky.feed.post/3k", "atproto")
 	if event.Tags.FindWithValue("e", parent.ID.Hex()) == nil || event.Tags.FindWithValue("p", parent.PubKey.Hex()) == nil {
 		t.Fatalf("reply tags = %#v", event.Tags)
 	}
@@ -226,6 +246,10 @@ func TestPostEventAddsContentWarningAndMastodonMediaMetadata(t *testing.T) {
 	if tag := event.Tags.Find("content-warning"); len(tag) != 2 || tag[1] != "Spoiler" {
 		t.Fatalf("content-warning tag = %#v", tag)
 	}
+	assertProxyTag(t, event.Tags, "https://social.example/users/alice/statuses/42", "activitypub")
+	if event.Tags.FindWithValue("r", "https://social.example/@alice/42") == nil {
+		t.Fatalf("r tag missing from %#v", event.Tags)
+	}
 	want := nostr.Tag{"imeta", "url https://cdn.example/movie.mp4", "m video/mp4", "alt Alt", "blurhash U8ABC", "dim 1920x1080"}
 	if got := event.Tags.Find("imeta"); strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("imeta = %#v, want %#v", got, want)
@@ -252,6 +276,14 @@ func identitySet(dids ...string) source.IdentitySet {
 		set[blueskyIdentity(did)] = struct{}{}
 	}
 	return set
+}
+
+func assertProxyTag(t *testing.T, tags nostr.Tags, wantID, wantProtocol string) {
+	t.Helper()
+	tag := tags.Find("proxy")
+	if len(tag) != 3 || tag[1] != wantID || tag[2] != wantProtocol {
+		t.Fatalf("proxy tag = %#v, want [proxy %q %q]", tag, wantID, wantProtocol)
+	}
 }
 
 func assertPTagsForDIDs(t *testing.T, tags nostr.Tags, dids ...string) {

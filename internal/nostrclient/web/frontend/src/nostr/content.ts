@@ -14,6 +14,12 @@ export interface ContentWarning {
   reason: string;
 }
 
+export interface ProxyInfo {
+  id: string;
+  protocol: string;
+  url?: string;
+}
+
 export interface QuotedEventRef {
   id: string;
   relays: string[];
@@ -276,6 +282,56 @@ export function extractClientName(event: Event): string | undefined {
 export function extractSubject(event: Event): string | undefined {
   const tag = event.tags.find((t) => t[0] === 'subject' && Boolean(t[1]?.trim()));
   return tag?.[1]?.trim();
+}
+
+function isHttpUrl(value: string | undefined): value is string {
+  return Boolean(value && (value.startsWith('https://') || value.startsWith('http://')));
+}
+
+function deriveAtprotoWebUrl(id: string): string | undefined {
+  const postMatch = id.match(/^at:\/\/([^/]+)\/app\.bsky\.feed\.post\/([^/]+)$/);
+  if (postMatch) {
+    return `https://bsky.app/profile/${postMatch[1]}/post/${postMatch[2]}`;
+  }
+  const profileMatch = id.match(/^at:\/\/([^/]+)(?:\/app\.bsky\.actor\.profile\/self)?$/);
+  if (profileMatch) {
+    return `https://bsky.app/profile/${profileMatch[1]}`;
+  }
+  return undefined;
+}
+
+export function extractProxyInfo(event: Event): ProxyInfo | null {
+  const tag = event.tags.find((t) => t[0] === 'proxy' && Boolean(t[1]?.trim()) && Boolean(t[2]?.trim()));
+  if (!tag) return null;
+  const id = tag[1].trim();
+  const protocol = tag[2].trim().toLowerCase();
+
+  let url: string | undefined;
+  const rTag = event.tags.find((t) => t[0] === 'r' && isHttpUrl(t[1]?.trim()));
+  if (rTag) {
+    url = rTag[1].trim();
+  } else if (isHttpUrl(id)) {
+    url = id;
+  } else if (protocol === 'atproto') {
+    url = deriveAtprotoWebUrl(id);
+  }
+
+  return { id, protocol, url };
+}
+
+export function formatProxyProtocol(protocol: string): string {
+  switch (protocol.toLowerCase()) {
+    case 'atproto':
+      return 'Bluesky';
+    case 'activitypub':
+      return 'ActivityPub';
+    case 'rss':
+      return 'RSS';
+    case 'web':
+      return 'Web';
+    default:
+      return protocol;
+  }
 }
 
 export function extractHashtags(content: string): string[] {

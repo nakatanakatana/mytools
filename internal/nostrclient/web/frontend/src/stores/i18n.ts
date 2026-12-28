@@ -66,6 +66,8 @@ const ja = {
   'note.cwWithReason': '閲覧注意: {reason}',
   'note.cwShow': '表示する',
   'note.cwHide': '隠す',
+  'note.bridgedFrom': '{protocol} からブリッジ',
+  'note.openOriginalPost': '{protocol} の元投稿を開く',
   'hashtag.empty': '#{tag} の投稿はまだ見つかりませんでした',
   'hashtag.loading': '#{tag} の投稿を読み込み中...',
 
@@ -128,6 +130,7 @@ const ja = {
   'profile.follow': 'フォロー',
   'profile.unfollow': 'フォロー解除',
   'profile.followsYou': 'フォローされています',
+  'profile.bridgedFrom': '{protocol} からブリッジ',
   'profile.followedToast': 'フォローしました',
   'profile.unfollowedToast': 'フォローを解除しました',
   'profile.followUpdateFailed': 'フォロー状態の更新に失敗しました',
@@ -360,6 +363,8 @@ const en: Record<MessageKey, string> = {
   'note.cwWithReason': 'Content warning: {reason}',
   'note.cwShow': 'Show',
   'note.cwHide': 'Hide',
+  'note.bridgedFrom': 'Bridged from {protocol}',
+  'note.openOriginalPost': 'Open original post on {protocol}',
   'hashtag.empty': 'No posts found for #{tag}',
   'hashtag.loading': 'Loading posts for #{tag}...',
 
@@ -422,6 +427,7 @@ const en: Record<MessageKey, string> = {
   'profile.follow': 'Follow',
   'profile.unfollow': 'Unfollow',
   'profile.followsYou': 'Follows you',
+  'profile.bridgedFrom': 'Bridged from {protocol}',
   'profile.followedToast': 'Followed user',
   'profile.unfollowedToast': 'Unfollowed user',
   'profile.followUpdateFailed': 'Failed to update follow status',

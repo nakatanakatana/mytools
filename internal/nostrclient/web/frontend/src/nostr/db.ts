@@ -1,4 +1,5 @@
 import type { Event } from 'nostr-tools/pure';
+import type { ProxyInfo } from './content';
 
 export interface ProfileMetadata {
   name?: string;
@@ -8,6 +9,8 @@ export interface ProfileMetadata {
   banner?: string;
   nip05?: string;
   lud16?: string;
+  website?: string;
+  proxy?: ProxyInfo;
 }
 
 export interface StoredProfile {
