@@ -2,6 +2,7 @@ import type { Event, EventTemplate } from 'nostr-tools';
 import type { SubCloser } from 'nostr-tools/pool';
 import { createSignal } from 'solid-js';
 import { db, setAppState } from '../nostr/db';
+import { extractHashtags } from '../nostr/content';
 import { buildImetaTag, type ProcessedImage } from '../nostr/media/processor';
 import { uploadImage } from '../nostr/media/uploader';
 import { isEventMuted } from '../nostr/mute';
@@ -552,6 +553,10 @@ export async function publishNote(
   }
 
   if (!finalContent) throw new Error(t('composer.emptyContent'));
+
+  for (const tag of extractHashtags(finalContent)) {
+    tags.push(['t', tag]);
+  }
 
   opts?.onProgress?.(t('composer.signing'));
   const template: EventTemplate = {

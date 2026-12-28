@@ -4,6 +4,7 @@ import { Avatar } from '../../components/Avatar';
 import { RefreshCw } from '../../components/Icons';
 import { RichText } from '../../components/RichText';
 import {
+  extractCustomEmojis,
   extractMediaImages,
   extractMediaVideos,
   formatRelativeTime,
@@ -148,6 +149,7 @@ export function QuotedEventCard(props: QuotedEventCardProps) {
               <Show when={textBody()}>
                 <RichText
                   text={textBody()}
+                  emojis={extractCustomEmojis(ev())}
                   class="text-sm text-zinc-800 dark:text-zinc-200 leading-relaxed whitespace-pre-wrap break-words line-clamp-6"
                 />
               </Show>

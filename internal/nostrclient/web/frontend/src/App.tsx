@@ -26,6 +26,9 @@ const ProfileView = lazy(() =>
 const FollowListView = lazy(() =>
   import('./features/profile/FollowListView').then((m) => ({ default: m.FollowListView })),
 );
+const HashtagView = lazy(() =>
+  import('./features/timeline/HashtagView').then((m) => ({ default: m.HashtagView })),
+);
 const SettingsView = lazy(() =>
   import('./features/settings/SettingsView').then((m) => ({ default: m.SettingsView })),
 );
@@ -247,6 +250,10 @@ export function App() {
       {
         path: '/e/:id',
         component: () => <EventDetailView onReply={openReply} />,
+      },
+      {
+        path: '/t/:tag',
+        component: () => <HashtagView onReply={openReply} />,
       },
       {
         path: '/settings',

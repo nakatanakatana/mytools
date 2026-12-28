@@ -5,17 +5,20 @@ import { profiles, requestProfile } from '../stores/nostr';
 interface RichTextProps {
   text: string;
   class?: string;
+  emojis?: Record<string, string>;
 }
 
 type Token =
   | { kind: 'text'; value: string }
   | { kind: 'mention'; pubkey: string; npub: string }
-  | { kind: 'link'; url: string };
+  | { kind: 'link'; url: string }
+  | { kind: 'emoji'; shortcode: string; url: string }
+  | { kind: 'hashtag'; tag: string; raw: string };
 
 const TOKEN_RE =
-  /((?:nostr:)?(?:npub|nprofile)1[023456789acdefghjklmnpqrstuvwxyz]+|https?:\/\/[^\s<>")]+)/gi;
+  /(https?:\/\/[^\s<>")]+|(?:nostr:)?(?:npub|nprofile)1[023456789acdefghjklmnpqrstuvwxyz]+|:[A-Za-z0-9_-]+:|#[^\s\u3000#.,!?;:()[\]{}"'<>]+)/gi;
 
-function tokenize(text: string): Token[] {
+function tokenize(text: string, emojis?: Record<string, string>): Token[] {
   const tokens: Token[] = [];
   let lastIndex = 0;
 
@@ -30,6 +33,23 @@ function tokenize(text: string): Token[] {
       const trailing = raw.slice(cleaned.length);
       tokens.push({ kind: 'link', url: cleaned });
       if (trailing) tokens.push({ kind: 'text', value: trailing });
+    } else if (raw.startsWith(':') && raw.endsWith(':')) {
+      const shortcode = raw.slice(1, -1);
+      const url = emojis?.[shortcode];
+      if (url) {
+        tokens.push({ kind: 'emoji', shortcode, url });
+      } else {
+        tokens.push({ kind: 'text', value: raw });
+      }
+    } else if (raw.startsWith('#')) {
+      const prevChar = start > 0 ? text[start - 1] : '';
+      const isBoundary = start === 0 || /[\s\u3000]/.test(prevChar);
+      const tag = raw.slice(1);
+      if (isBoundary && tag.length > 0) {
+        tokens.push({ kind: 'hashtag', tag: tag.toLowerCase(), raw });
+      } else {
+        tokens.push({ kind: 'text', value: raw });
+      }
     } else {
       const bech32 = raw.replace(/^nostr:/i, '');
       try {
@@ -61,7 +81,7 @@ function tokenize(text: string): Token[] {
 }
 
 export function RichText(props: RichTextProps) {
-  const tokens = createMemo(() => tokenize(props.text));
+  const tokens = createMemo(() => tokenize(props.text, props.emojis));
 
   return (
     <p class={props.class}>
@@ -90,6 +110,28 @@ export function RichText(props: RichTextProps) {
                 class="text-violet-600 dark:text-violet-400 hover:underline break-all"
               >
                 {tok.url}
+              </a>
+            );
+          }
+          if (tok.kind === 'emoji') {
+            return (
+              <img
+                src={tok.url}
+                alt={`:${tok.shortcode}:`}
+                title={`:${tok.shortcode}:`}
+                loading="lazy"
+                decoding="async"
+                class="inline-block h-[1.25em] w-auto align-text-bottom mx-0.5"
+              />
+            );
+          }
+          if (tok.kind === 'hashtag') {
+            return (
+              <a
+                href={`/t/${encodeURIComponent(tok.tag)}`}
+                class="text-violet-600 dark:text-violet-400 hover:underline"
+              >
+                {tok.raw}
               </a>
             );
           }

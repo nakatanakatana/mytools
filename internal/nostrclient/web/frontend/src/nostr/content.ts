@@ -6,6 +6,12 @@ export interface ParsedImeta {
   url: string;
   dim?: { width: number; height: number };
   mimeType?: string;
+  alt?: string;
+  fallback?: string;
+}
+
+export interface ContentWarning {
+  reason: string;
 }
 
 export interface QuotedEventRef {
@@ -33,6 +39,8 @@ const YOUTUBE_URL_RE =
 const NOSTR_PROFILE_REF_RE =
   /(?:nostr:)?((?:npub|nprofile)1[023456789acdefghjklmnpqrstuvwxyz]+)/gi;
 const HTTP_URL_RE = /https?:\/\/[^\s<>")]+/gi;
+const HASHTAG_RE = /(?:^|[\s\u3000])#([^\s\u3000#.,!?;:()[\]{}"'<>]+)/g;
+const EMOJI_SHORTCODE_RE = /^[A-Za-z0-9_-]+$/;
 // Matches nostr:nevent1..., https://nostter.app/nevent1..., nostter.app/nevent1..., or bare nevent1.../note1...
 const NOSTR_EVENT_REF_RE =
   /(?:https?:\/\/[^\s<>"]*?\/|(?:[a-z0-9-]+\.)+[a-z]{2,}\/[^\s<>"]*?|nostr:)?((?:nevent|note)1[023456789acdefghjklmnpqrstuvwxyz]+)/gi;
@@ -44,6 +52,8 @@ export function extractImetaMap(event: Event): Map<string, ParsedImeta> {
     let url = '';
     let mimeType: string | undefined;
     let dim: { width: number; height: number } | undefined;
+    let alt: string | undefined;
+    let fallback: string | undefined;
 
     for (const part of tag.slice(1)) {
       const idx = part.indexOf(' ');
@@ -52,7 +62,10 @@ export function extractImetaMap(event: Event): Map<string, ParsedImeta> {
       const val = part.slice(idx + 1).trim();
       if (key === 'url') url = val;
       else if (key === 'm') mimeType = val;
-      else if (key === 'dim') {
+      else if (key === 'alt' && val) alt = val;
+      else if (key === 'fallback' && (val.startsWith('https://') || val.startsWith('http://'))) {
+        fallback = val;
+      } else if (key === 'dim') {
         const [wStr, hStr] = val.split('x');
         const w = Number(wStr);
         const h = Number(hStr);
@@ -62,7 +75,7 @@ export function extractImetaMap(event: Event): Map<string, ParsedImeta> {
       }
     }
     if (url) {
-      map.set(url, { url, dim, mimeType });
+      map.set(url, { url, dim, mimeType, alt, fallback });
     }
   }
   return map;
@@ -229,6 +242,53 @@ export function extractExternalUrls(content: string, excludeUrls: string[]): str
     if (!seen.has(cleaned)) {
       seen.add(cleaned);
       out.push(cleaned);
+    }
+  }
+  return out;
+}
+
+export function extractCustomEmojis(event: Event): Record<string, string> {
+  const emojis: Record<string, string> = {};
+  for (const tag of event.tags) {
+    if (tag[0] !== 'emoji' || !tag[1] || !tag[2]) continue;
+    const shortcode = tag[1].trim();
+    const url = tag[2].trim();
+    if (!EMOJI_SHORTCODE_RE.test(shortcode)) continue;
+    if (!url.startsWith('https://') && !url.startsWith('http://')) continue;
+    if (!emojis[shortcode]) {
+      emojis[shortcode] = url;
+    }
+  }
+  return emojis;
+}
+
+export function extractContentWarning(event: Event): ContentWarning | null {
+  const tag = event.tags.find((t) => t[0] === 'content-warning');
+  if (!tag) return null;
+  return { reason: (tag[1] ?? '').trim() };
+}
+
+export function extractClientName(event: Event): string | undefined {
+  const tag = event.tags.find((t) => t[0] === 'client' && Boolean(t[1]?.trim()));
+  return tag?.[1]?.trim();
+}
+
+export function extractSubject(event: Event): string | undefined {
+  const tag = event.tags.find((t) => t[0] === 'subject' && Boolean(t[1]?.trim()));
+  return tag?.[1]?.trim();
+}
+
+export function extractHashtags(content: string): string[] {
+  const withoutUrls = content.replace(HTTP_URL_RE, ' ');
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const match of withoutUrls.matchAll(HASHTAG_RE)) {
+    const raw = match[1]?.trim();
+    if (!raw) continue;
+    const lower = raw.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      out.push(lower);
     }
   }
   return out;

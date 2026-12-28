@@ -1,10 +1,16 @@
 import * as nip19 from 'nostr-tools/nip19';
 import { describe, expect, it } from 'vitest';
 import {
+  extractClientName,
+  extractContentWarning,
+  extractCustomEmojis,
   extractExternalUrls,
+  extractHashtags,
+  extractImetaMap,
   extractMediaVideos,
   extractMentionedProfiles,
   extractQuotedEvents,
+  extractSubject,
   extractYouTubeVideos,
 } from './content';
 
@@ -73,5 +79,48 @@ describe('content quote, video & URL extraction', () => {
       '記事: https://example.com/post/1 画像: https://example.com/a.png 引用: https://nostter.app/nevent1qyxhwumn8ghj7mn0wvhxcmmvqyxhwumn8ghj77tpvf6jumt9qywhwumn8ghj7un9d3shjtnwdaehgu3wwa5hyetydejhgtn2wqqjqamnwvaz7tmjv4kxz7fddfczumn0wd68ytnhd9ex2erwv46zu6nsqqst9pj9329pxlg8t5d2upkjjgm3y66wr8kchhlkrdqstt0m8hyx7eqgkaw9f';
     const urls = extractExternalUrls(content, ['https://example.com/a.png']);
     expect(urls).toEqual(['https://example.com/post/1']);
+  });
+
+  it('extracts NIP-30 custom emojis, NIP-36 CW, NIP-89 client, NIP-14 subject, and NIP-92 imeta alt/fallback', () => {
+    const ev = {
+      id: '0'.repeat(64),
+      pubkey: '1'.repeat(64),
+      created_at: 1,
+      kind: 1,
+      sig: '2'.repeat(128),
+      content: 'Hello :wave: https://img.example/a.png',
+      tags: [
+        ['emoji', 'wave', 'https://emoji.example/wave.png'],
+        ['emoji', 'bad_url', 'javascript:alert(1)'],
+        ['content-warning', 'Spoiler alert'],
+        ['client', 'example-client', '31990:111:app'],
+        ['subject', 'Weekly update'],
+        [
+          'imeta',
+          'url https://img.example/a.png',
+          'm image/png',
+          'dim 800x600',
+          'alt A sunset photo',
+          'fallback https://cdn.example/a.png',
+        ],
+      ],
+    };
+
+    expect(extractCustomEmojis(ev)).toEqual({ wave: 'https://emoji.example/wave.png' });
+    expect(extractContentWarning(ev)).toEqual({ reason: 'Spoiler alert' });
+    expect(extractClientName(ev)).toBe('example-client');
+    expect(extractSubject(ev)).toBe('Weekly update');
+    expect(extractImetaMap(ev).get('https://img.example/a.png')).toEqual({
+      url: 'https://img.example/a.png',
+      mimeType: 'image/png',
+      dim: { width: 800, height: 600 },
+      alt: 'A sunset photo',
+      fallback: 'https://cdn.example/a.png',
+    });
+  });
+
+  it('extracts hashtags from content while ignoring URL fragments', () => {
+    const content = 'Hello #Nostr and #テスト!\nhttps://example.com/page#anchor #nostr';
+    expect(extractHashtags(content)).toEqual(['nostr', 'テスト']);
   });
 });
