@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.21.1](https://github.com/nakatanakatana/mytools/compare/v0.21.0...v0.21.1) - 2026-12-28
+
+### Maintenance & Others
+- fix(sandbox-control): render approval request sections as plain text by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/580
+- Update github.com/envoyproxy/go-control-plane/envoy digest to 4ef1e2a by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/581
+
 ## [v0.21.0](https://github.com/nakatanakatana/mytools/compare/v0.20.4...v0.21.0) - 2026-12-28
 
 ### Maintenance & Others
