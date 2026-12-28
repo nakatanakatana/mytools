@@ -23,6 +23,75 @@ type RequestApprovalInput struct {
 	RequestedGrants map[string][]string `json:"requested_grants"`
 }
 
+// SubmitReportInput is the payload passed by an agent via sandbox_submit_report.
+type SubmitReportInput struct {
+	Summary string `json:"summary"`
+	Status  string `json:"status,omitempty"`
+}
+
+// SubmitReport saves a final investigation/remediation report to the Run bound to
+// sandboxID, revokes any active escalated approvals, updates the Run status
+// (defaulting to completed), and dispatches a Web Push notification.
+func (e *Engine) SubmitReport(ctx context.Context, sandboxID string, in SubmitReportInput) (*Run, error) {
+	sandboxID = strings.TrimSpace(sandboxID)
+	if sandboxID == "" {
+		return nil, errors.New("sandbox_id is required")
+	}
+	summary := strings.TrimSpace(in.Summary)
+	if summary == "" {
+		return nil, errors.New("summary is required")
+	}
+	finalStatus := strings.TrimSpace(in.Status)
+	switch finalStatus {
+	case "", RunStatusCompleted:
+		finalStatus = RunStatusCompleted
+	case RunStatusFailed:
+		finalStatus = RunStatusFailed
+	default:
+		return nil, fmt.Errorf("invalid status %q: must be %q or %q", finalStatus, RunStatusCompleted, RunStatusFailed)
+	}
+
+	run, err := e.store.FindLatestRunBySandbox(ctx, sandboxID)
+	if err != nil {
+		return nil, fmt.Errorf("resolve run for sandbox %q: %w", sandboxID, err)
+	}
+
+	activeApprovals := e.activeApprovedForRun(ctx, run.ID)
+	e.revokeRunApprovals(ctx, *run, activeApprovals, false)
+
+	run.SummaryMD = summary
+	run.Status = finalStatus
+	if err := e.store.UpdateRun(ctx, *run); err != nil {
+		return nil, err
+	}
+
+	e.logger.Info("run report submitted",
+		"run_id", run.ID,
+		"sandbox", sandboxID,
+		"status", run.Status,
+	)
+
+	if e.push != nil {
+		prefix := "[Completed]"
+		if run.Status == RunStatusFailed {
+			prefix = "[Failed]"
+		}
+		body := summary
+		if runes := []rune(body); len(runes) > 200 {
+			body = string(runes[:200]) + "..."
+		}
+		_ = e.push.NotifyAll(ctx, pushnotify.Notification{
+			Title:   fmt.Sprintf("%s %s", prefix, run.Title),
+			Body:    body,
+			URL:     "/runs/" + run.ID,
+			Sandbox: run.SandboxName,
+			State:   run.Status,
+			Tag:     "run-" + run.ID,
+		})
+	}
+	return run, nil
+}
+
 // ListApprovalsByRun returns all approval requests associated with runID.
 func (e *Engine) ListApprovalsByRun(ctx context.Context, runID string) ([]Approval, error) {
 	return e.store.ListApprovalsByRun(ctx, runID)

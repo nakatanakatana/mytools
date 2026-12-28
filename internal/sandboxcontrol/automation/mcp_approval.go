@@ -14,6 +14,7 @@ const (
 	approvalMCPVersion    = "0.1.0"
 	approvalMCPProtocol   = "2025-03-26"
 	approvalToolName      = "sandbox_request_approval"
+	reportToolName        = "sandbox_submit_report"
 )
 
 type mcpRPCRequest struct {
@@ -132,6 +133,21 @@ func (e *Engine) dispatchApprovalMCP(ctx context.Context, sandboxID string, req 
 						},
 						"required": []string{"root_cause", "plan", "requested_grants"},
 					},
+				}, {
+					"name":        reportToolName,
+					"description": "Submit the final investigation and remediation report for the current Run. Saves the report to the Run summary, transitions the Run to completed (or failed), revokes any active escalated grants, and notifies the operator.",
+					"inputSchema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"summary": map[string]any{"type": "string", "description": "Detailed post-remediation / triage report including root cause, actions taken, and verification results."},
+							"status": map[string]any{
+								"type":        "string",
+								"enum":        []string{RunStatusCompleted, RunStatusFailed},
+								"description": "Final run status (defaults to completed).",
+							},
+						},
+						"required": []string{"summary"},
+					},
 				}},
 			},
 		}
@@ -140,48 +156,93 @@ func (e *Engine) dispatchApprovalMCP(ctx context.Context, sandboxID string, req 
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
 		}
-		if err := json.Unmarshal(req.Params, &params); err != nil || params.Name != approvalToolName {
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			return &mcpRPCResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &mcpRPCError{Code: -32602, Message: "invalid tools/call params"},
+			}
+		}
+		switch params.Name {
+		case approvalToolName:
+			var input RequestApprovalInput
+			if err := json.Unmarshal(params.Arguments, &input); err != nil {
+				return &mcpRPCResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Result: map[string]any{
+						"content": []map[string]any{{"type": "text", "text": "invalid arguments: " + err.Error()}},
+						"isError": true,
+					},
+				}
+			}
+			approval, err := e.RequestApproval(ctx, sandboxID, input)
+			if err != nil {
+				return &mcpRPCResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Result: map[string]any{
+						"content": []map[string]any{{"type": "text", "text": err.Error()}},
+						"isError": true,
+					},
+				}
+			}
+			payload, _ := json.MarshalIndent(map[string]any{
+				"approval_id": approval.ID,
+				"run_id":      approval.RunID,
+				"status":      approval.Status,
+				"message":     "Approval request submitted. Wait for operator decision before executing Tier 2 actions.",
+			}, "", "  ")
+			return &mcpRPCResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"content": []map[string]any{{"type": "text", "text": string(payload)}},
+					"isError": false,
+				},
+			}
+		case reportToolName:
+			var input SubmitReportInput
+			if err := json.Unmarshal(params.Arguments, &input); err != nil {
+				return &mcpRPCResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Result: map[string]any{
+						"content": []map[string]any{{"type": "text", "text": "invalid arguments: " + err.Error()}},
+						"isError": true,
+					},
+				}
+			}
+			run, err := e.SubmitReport(ctx, sandboxID, input)
+			if err != nil {
+				return &mcpRPCResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Result: map[string]any{
+						"content": []map[string]any{{"type": "text", "text": err.Error()}},
+						"isError": true,
+					},
+				}
+			}
+			payload, _ := json.MarshalIndent(map[string]any{
+				"run_id":  run.ID,
+				"status":  run.Status,
+				"message": "Report saved to Run summary.",
+			}, "", "  ")
+			return &mcpRPCResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"content": []map[string]any{{"type": "text", "text": string(payload)}},
+					"isError": false,
+				},
+			}
+		default:
 			return &mcpRPCResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
 				Error:   &mcpRPCError{Code: -32602, Message: fmt.Sprintf("unsupported tool %q", params.Name)},
 			}
-		}
-		var input RequestApprovalInput
-		if err := json.Unmarshal(params.Arguments, &input); err != nil {
-			return &mcpRPCResponse{
-				JSONRPC: "2.0",
-				ID:      req.ID,
-				Result: map[string]any{
-					"content": []map[string]any{{"type": "text", "text": "invalid arguments: " + err.Error()}},
-					"isError": true,
-				},
-			}
-		}
-		approval, err := e.RequestApproval(ctx, sandboxID, input)
-		if err != nil {
-			return &mcpRPCResponse{
-				JSONRPC: "2.0",
-				ID:      req.ID,
-				Result: map[string]any{
-					"content": []map[string]any{{"type": "text", "text": err.Error()}},
-					"isError": true,
-				},
-			}
-		}
-		payload, _ := json.MarshalIndent(map[string]any{
-			"approval_id": approval.ID,
-			"run_id":      approval.RunID,
-			"status":      approval.Status,
-			"message":     "Approval request submitted. Wait for operator decision before executing Tier 2 actions.",
-		}, "", "  ")
-		return &mcpRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result: map[string]any{
-				"content": []map[string]any{{"type": "text", "text": string(payload)}},
-				"isError": false,
-			},
 		}
 	default:
 		if isNotification {
