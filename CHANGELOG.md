@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.21.0](https://github.com/nakatanakatana/mytools/compare/v0.20.4...v0.21.0) - 2026-12-28
+
+### Maintenance & Others
+- Update module github.com/ncruces/go-sqlite3 to v0.39.1 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/575
+- feat(nostr-client): add NIP-88 poll display, tallying, and voting support by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/577
+- feat(nostr-client): support NIP-30/36/89/92/14/12 tags and hashtag timeline by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/578
+- feat(nostr): emit and display NIP-48 proxy tags for bridged posts and profiles by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/579
+
 ## [v0.20.4](https://github.com/nakatanakatana/mytools/compare/v0.20.3...v0.20.4) - 2026-12-27
 
 ### Maintenance & Others
