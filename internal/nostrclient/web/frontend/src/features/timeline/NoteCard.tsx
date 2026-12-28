@@ -63,7 +63,7 @@ export function NoteCard(props: NoteCardProps) {
     () => {
       if (isLoadingRepost()) return null;
       const ev = displayEvent();
-      return ev.kind === 1 ? { id: ev.id, pubkey: ev.pubkey } : null;
+      return ev.kind === 1 || ev.kind === 1068 ? { id: ev.id, pubkey: ev.pubkey } : null;
     },
     (target) => {
       if (target) {

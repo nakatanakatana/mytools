@@ -11,6 +11,7 @@ import {
   type RelayEntry,
 } from '../nostr/outbox/relayList';
 import { buildOutboxReadPlan, buildOutboxWriteRelays } from '../nostr/outbox/router';
+import { buildPollResponseTemplate, isPollEvent, parsePollEvent } from '../nostr/poll';
 import { relayPool } from '../nostr/pool';
 import {
   extractEmbeddedRepost,
@@ -22,6 +23,7 @@ import {
   events,
   indexReplyEvents,
   reactions,
+  recordPollResponse,
   requestEvent,
   requestProfile,
   setEvents,
@@ -101,7 +103,7 @@ export function hydrateTimelineFromCache(
     if (
       !createdAtById.has(ev.id) &&
       authorSet.has(ev.pubkey) &&
-      (ev.kind === 1 || isRepostEvent(ev))
+      (ev.kind === 1 || isPollEvent(ev) || isRepostEvent(ev))
     ) {
       createdAtById.set(ev.id, ev.created_at);
       ids.push(ev.id);
@@ -166,9 +168,9 @@ function flushIncomingBuffer(): void {
       hydrateRepostTarget(event, toPersist);
     }
 
-    if (target === 'following' && (event.kind === 1 || isRepostEvent(event))) {
+    if (target === 'following' && (event.kind === 1 || isPollEvent(event) || isRepostEvent(event))) {
       newFollowing.push(event);
-    } else if (target === 'global' && (event.kind === 1 || isRepostEvent(event))) {
+    } else if (target === 'global' && (event.kind === 1 || isPollEvent(event) || isRepostEvent(event))) {
       newGlobal.push(event);
     } else if (target === 'notification' && event.pubkey !== myPk) {
       newNotifs.push(event);
@@ -311,7 +313,7 @@ export async function subscribeFollowingTimeline(opts?: { silent?: boolean }): P
   for (const [relayUrl, relayAuthors] of relayToAuthors) {
     const sub = relayPool.subscribe(
       [relayUrl],
-      { kinds: [1, 6, 16], authors: relayAuthors, since, limit: 80 },
+      { kinds: [1, 6, 16, 1068], authors: relayAuthors, since, limit: 80 },
       {
         onevent: (ev) => enqueueIncoming(ev, 'following'),
         oneose: () => {
@@ -339,7 +341,7 @@ export function subscribeGlobalTimeline(): void {
   setHasMoreGlobal(true);
   globalSub = relayPool.subscribe(
     getOwnReadRelays(),
-    { kinds: [1, 6, 16], limit: 60 },
+    { kinds: [1, 6, 16, 1068], limit: 60 },
     { onevent: (ev) => enqueueIncoming(ev, 'global') },
   );
 }
@@ -379,7 +381,7 @@ export async function loadOlderTimeline(feed: 'following' | 'global'): Promise<n
         Array.from(relayToAuthors.entries()).map(([relayUrl, relayAuthors]) =>
           relayPool.query(
             [relayUrl],
-            { kinds: [1, 6, 16], authors: relayAuthors, until, limit: 60 },
+            { kinds: [1, 6, 16, 1068], authors: relayAuthors, until, limit: 60 },
             5000,
           ),
         ),
@@ -388,7 +390,7 @@ export async function loadOlderTimeline(feed: 'following' | 'global'): Promise<n
     } else {
       fetched = await relayPool.query(
         getOwnReadRelays(),
-        { kinds: [1, 6, 16], until, limit: 60 },
+        { kinds: [1, 6, 16, 1068], until, limit: 60 },
         5000,
       );
     }
@@ -770,6 +772,45 @@ export async function publishRepost(target: Event): Promise<void> {
     });
     showToast(err instanceof Error ? err.message : t('action.repostFailed'), 'error');
   }
+}
+
+export async function publishPollVote(pollEvent: Event, optionIds: string[]): Promise<Event> {
+  const currentSigner = signer();
+  const myPk = userPubkey();
+  if (!currentSigner || !myPk) {
+    throw new Error(t('poll.voteLoginRequired'));
+  }
+
+  const poll = parsePollEvent(pollEvent);
+  if (!poll) {
+    throw new Error(t('poll.invalidPoll'));
+  }
+  if (poll.endsAt !== undefined && Math.floor(Date.now() / 1000) >= poll.endsAt) {
+    throw new Error(t('poll.endedError'));
+  }
+
+  const template = buildPollResponseTemplate(poll.id, optionIds);
+  if (template.tags.filter((tag) => tag[0] === 'response').length === 0) {
+    throw new Error(t('poll.selectOption'));
+  }
+
+  const signed = await currentSigner.signEvent(template);
+  recordPollResponse(poll.id, signed);
+
+  const targets = Array.from(
+    new Set([
+      ...poll.relays,
+      ...getOwnWriteRelays(),
+      ...runtimeConfig().defaultRelays,
+    ]),
+  );
+  const { succeeded } = await relayPool.publish(targets, signed);
+  if (succeeded.length === 0) {
+    showToast(t('poll.voteFailed'), 'error');
+  } else {
+    showToast(t('poll.votedToast'), 'success');
+  }
+  return signed;
 }
 
 export async function publishOwnRelayList(entries: RelayEntry[]): Promise<void> {

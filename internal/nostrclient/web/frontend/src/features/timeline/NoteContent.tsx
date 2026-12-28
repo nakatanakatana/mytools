@@ -12,7 +12,9 @@ import {
   extractYouTubeVideos,
   stripImageUrlsFromText,
 } from '../../nostr/content';
+import { isPollEvent } from '../../nostr/poll';
 import { OgpCard } from './OgpCard';
+import { PollCard } from './PollCard';
 import { ProfilePreviewCard } from './ProfilePreviewCard';
 import { QuotedEventCard } from './QuotedEventCard';
 import { YouTubeCard } from './YouTubeCard';
@@ -105,6 +107,10 @@ export function NoteContent(props: NoteContentProps) {
               : 'mt-1 text-[15px] leading-relaxed text-zinc-900 dark:text-zinc-100 whitespace-pre-wrap break-words'
           }
         />
+      </Show>
+
+      <Show when={isPollEvent(props.event)}>
+        <PollCard event={props.event} />
       </Show>
 
       <Show when={images().length > 0}>

@@ -63,6 +63,23 @@ const ja = {
   'note.loadingQuote': '引用イベントを取得中...',
   'note.quoteNotFound': '引用イベントを取得できませんでした ({id}...)',
 
+  // Polls (NIP-88)
+  'poll.votesCount': '{count} 票',
+  'poll.multipleChoice': '複数選択',
+  'poll.ended': '終了済み',
+  'poll.endsAt': '{time} まで',
+  'poll.submitVote': '投票する',
+  'poll.voting': '投票中...',
+  'poll.showResults': '結果を見る',
+  'poll.backToVote': '投票に戻る',
+  'poll.refreshResults': '集計を更新',
+  'poll.voteLoginRequired': '投票するにはログインが必要です',
+  'poll.invalidPoll': '無効な投票イベントです',
+  'poll.endedError': 'この投票はすでに終了しています',
+  'poll.selectOption': '選択肢を選んでください',
+  'poll.votedToast': '投票しました',
+  'poll.voteFailed': '投票の送信に失敗しました',
+
   // Event detail & raw modal
   'event.title': '投稿',
   'event.invalidId': '無効なイベント ID です',
@@ -333,6 +350,23 @@ const en: Record<MessageKey, string> = {
   'note.openOnYouTube': 'Open on YouTube',
   'note.loadingQuote': 'Loading quoted event...',
   'note.quoteNotFound': 'Could not load quoted event ({id}...)',
+
+  // Polls (NIP-88)
+  'poll.votesCount': '{count} votes',
+  'poll.multipleChoice': 'Multiple choice',
+  'poll.ended': 'Ended',
+  'poll.endsAt': 'Ends {time}',
+  'poll.submitVote': 'Vote',
+  'poll.voting': 'Voting...',
+  'poll.showResults': 'Show results',
+  'poll.backToVote': 'Back to vote',
+  'poll.refreshResults': 'Refresh results',
+  'poll.voteLoginRequired': 'Please log in to vote',
+  'poll.invalidPoll': 'Invalid poll event',
+  'poll.endedError': 'This poll has already ended',
+  'poll.selectOption': 'Please select an option',
+  'poll.votedToast': 'Vote submitted',
+  'poll.voteFailed': 'Failed to submit vote',
 
   // Event detail & raw modal
   'event.title': 'Post',

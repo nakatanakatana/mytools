@@ -2,6 +2,7 @@ import {
   ArrowLeft as ArrowLeftNode,
   ArrowUp as ArrowUpNode,
   Bell as BellNode,
+  Check as CheckNode,
   Code as CodeNode,
   Copy as CopyNode,
   CornerUpLeft as CornerUpLeftNode,
@@ -93,6 +94,7 @@ function createIcon(iconNode: IconNode) {
 export const ArrowLeft = createIcon(ArrowLeftNode);
 export const ArrowUp = createIcon(ArrowUpNode);
 export const Bell = createIcon(BellNode);
+export const Check = createIcon(CheckNode);
 export const Code = createIcon(CodeNode);
 export const Copy = createIcon(CopyNode);
 export const CornerUpLeft = createIcon(CornerUpLeftNode);
