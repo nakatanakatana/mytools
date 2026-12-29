@@ -28,6 +28,9 @@ import (
 type SandboxManager interface {
 	Create(ctx context.Context, req service.CreateRequest) (*service.CreateResult, error)
 	EnsureRunningAndReady(ctx context.Context, requester, name string) (*k8s.SandboxInfo, error)
+	Suspend(ctx context.Context, requester, name string) error
+	Delete(ctx context.Context, requester, name string) error
+	SetShutdownTime(ctx context.Context, requester, name string, shutdownTime *time.Time) error
 	PutGrant(ctx context.Context, requester, sandboxName, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error)
 	DeleteGrant(ctx context.Context, requester, sandboxName, provider string) error
 	SyncSandboxMCP(ctx context.Context, sandboxName string)

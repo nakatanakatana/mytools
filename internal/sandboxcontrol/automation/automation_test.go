@@ -31,6 +31,9 @@ type fakeSandboxManager struct {
 	syncedMCP     []string
 	sandboxes     map[string]*k8s.SandboxInfo
 	claims        []k8s.ClaimInfo
+	suspended     []string
+	deleted       []string
+	shutdownTimes map[string]*time.Time
 	prompts       []string
 	promptUIDs    []string
 	statusBySB    map[string]*ptysupervisor.StatusSnapshot
@@ -39,9 +42,10 @@ type fakeSandboxManager struct {
 
 func newFakeEnv() *fakeSandboxManager {
 	return &fakeSandboxManager{
-		grants:     map[string]brokerclient.GrantRequest{},
-		sandboxes:  map[string]*k8s.SandboxInfo{},
-		statusBySB: map[string]*ptysupervisor.StatusSnapshot{},
+		grants:        map[string]brokerclient.GrantRequest{},
+		sandboxes:     map[string]*k8s.SandboxInfo{},
+		shutdownTimes: map[string]*time.Time{},
+		statusBySB:    map[string]*ptysupervisor.StatusSnapshot{},
 	}
 }
 
@@ -63,9 +67,50 @@ func (f *fakeSandboxManager) EnsureRunningAndReady(_ context.Context, _, name st
 	defer f.mu.Unlock()
 	sb, ok := f.sandboxes[name]
 	if !ok {
-		return nil, ErrNotFound
+		return nil, service.ErrSandboxNotFound
 	}
+	sb.Suspended = false
+	sb.Ready = true
 	return sb, nil
+}
+
+func (f *fakeSandboxManager) Suspend(_ context.Context, _, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sb, ok := f.sandboxes[name]
+	if !ok {
+		return service.ErrSandboxNotFound
+	}
+	sb.Suspended = true
+	sb.Ready = false
+	f.suspended = append(f.suspended, name)
+	// Real Service.Suspend revokes all grants for the sandbox.
+	for k := range f.grants {
+		if len(k) > len(name)+1 && k[:len(name)+1] == name+"/" {
+			delete(f.grants, k)
+		}
+	}
+	return nil
+}
+
+func (f *fakeSandboxManager) Delete(_ context.Context, _, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.sandboxes, name)
+	f.deleted = append(f.deleted, name)
+	return nil
+}
+
+func (f *fakeSandboxManager) SetShutdownTime(_ context.Context, _, name string, shutdownTime *time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sb, ok := f.sandboxes[name]
+	if !ok {
+		return service.ErrSandboxNotFound
+	}
+	sb.ShutdownTime = shutdownTime
+	f.shutdownTimes[name] = shutdownTime
+	return nil
 }
 
 func (f *fakeSandboxManager) PutGrant(_ context.Context, _, sandboxName, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error) {
@@ -557,12 +602,14 @@ rules:
 	require.NoError(t, err)
 
 	env := newFakeEnv()
+	env.sandboxes["sb-init-tools"] = &k8s.SandboxInfo{Name: "sb-init-tools", UID: "uid-init-tools", Ready: true}
 	engine, err := NewEngine(EngineOptions{
-		Store:     store,
-		Rules:     rules,
-		Sandboxes: env,
-		Prompts:   env,
-		Owner:     "automation",
+		Store:        store,
+		Rules:        rules,
+		Sandboxes:    env,
+		Prompts:      env,
+		Owner:        "automation",
+		SyncDispatch: true,
 	})
 	require.NoError(t, err)
 
@@ -609,4 +656,153 @@ rules:
 	assert.Equal(t, map[string]string{"contents": "write", "pull_requests": "write"}, env.grants["sb-init-tools/github"].Permissions)
 	assert.Contains(t, env.grants["sb-init-tools/k8s"].AllowedTools, "k8s_rollout_restart")
 	assert.Contains(t, env.grants["sb-init-tools/k8s"].AllowedTools, "flux_reconcile")
+}
+
+func TestApprovalSuspendResumeRecreateAndWaitTTLExpiry(t *testing.T) {
+	store, err := OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	rules, err := ParseRulesYAML([]byte(`
+rules:
+  - name: mimir-alerts
+    enabled: true
+    match:
+      source: alertmanager
+      event_type: alert.firing
+    sandbox:
+      template: pi-ephemeral
+      preset: infra-ops
+      ttl: 30m
+    initial_grants:
+      grafana:
+        allowed_tools: []
+      k8s:
+        allowed_tools: ["k8s_get_*", "flux_reconcile"]
+      github:
+        repositories: ["nakatanakatana/x"]
+        permissions:
+          contents: read
+          pull_requests: read
+        allowed_tools: ["get_*"]
+    approval_policy:
+      allowed_escalation:
+        k8s: ["k8s_rollout_restart"]
+        github: ["create_pull_request"]
+      escalated_permissions:
+        github:
+          contents: write
+          pull_requests: write
+      grant_ttl: 10m
+`))
+	require.NoError(t, err)
+
+	now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+	env := newFakeEnv()
+	env.sandboxes["sb-wait-1"] = &k8s.SandboxInfo{Name: "sb-wait-1", UID: "uid-wait-1", Ready: true}
+	engine, err := NewEngine(EngineOptions{
+		Store:        store,
+		Rules:        rules,
+		Sandboxes:    env,
+		Lookup:       env,
+		Prompts:      env,
+		SyncDispatch: true,
+		Now:          func() time.Time { return now },
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, store.CreateRun(t.Context(), Run{
+		ID:          "run-wait-1",
+		Source:      "alertmanager",
+		RuleName:    "mimir-alerts",
+		DedupeKey:   "alertmanager:wait-1",
+		Title:       "AlertA",
+		Severity:    "warning",
+		Scope:       map[string]string{"namespace": "monitoring"},
+		SandboxName: "sb-wait-1",
+		SandboxUID:  "uid-wait-1",
+		Status:      RunStatusRunning,
+	}))
+
+	// RequestApproval extends TTL to 72h default and suspends the sandbox.
+	apr, err := engine.RequestApproval(t.Context(), "sb-wait-1", RequestApprovalInput{
+		RootCause:       "broken deployment",
+		Plan:            "open PR to fix deployment",
+		Rollback:        "revert PR",
+		RequestedGrants: map[string][]string{"github": {"create_pull_request"}},
+	})
+	require.NoError(t, err)
+	require.True(t, env.sandboxes["sb-wait-1"].Suspended)
+	require.NotNil(t, env.shutdownTimes["sb-wait-1"])
+	assert.Equal(t, now.Add(72*time.Hour), *env.shutdownTimes["sb-wait-1"])
+
+	// Approve resumes the sandbox, resets TTL, reapplies k8s/grafana initial grants, escalates github, and includes context in resume prompt.
+	now = now.Add(5 * time.Hour)
+	_, err = engine.Approve(t.Context(), apr.ID, "alice@example.com", nil)
+	require.NoError(t, err)
+	assert.False(t, env.sandboxes["sb-wait-1"].Suspended)
+	assert.Equal(t, now.Add(30*time.Minute), *env.shutdownTimes["sb-wait-1"])
+	assert.Contains(t, env.grants["sb-wait-1/k8s"].AllowedTools, "flux_reconcile")
+	assert.Contains(t, env.grants["sb-wait-1/github"].AllowedTools, "create_pull_request")
+	assert.Equal(t, map[string]string{"contents": "write", "pull_requests": "write"}, env.grants["sb-wait-1/github"].Permissions)
+	lastPrompt := env.prompts[len(env.prompts)-1]
+	assert.Contains(t, lastPrompt, "broken deployment")
+	assert.Contains(t, lastPrompt, "open PR to fix deployment")
+	assert.Contains(t, lastPrompt, "revert PR")
+	assert.Contains(t, lastPrompt, "sandbox_submit_report")
+
+	// If sandbox disappeared before Approve, Approve recreates it automatically.
+	aprGone, err := engine.RequestApproval(t.Context(), "sb-wait-1", RequestApprovalInput{
+		RootCause:       "pod crash",
+		Plan:            "rollout restart",
+		RequestedGrants: map[string][]string{"k8s": {"k8s_rollout_restart"}},
+	})
+	require.NoError(t, err)
+	delete(env.sandboxes, "sb-wait-1")
+	_, err = engine.Approve(t.Context(), aprGone.ID, "alice@example.com", nil)
+	require.NoError(t, err)
+	updatedRun, err := engine.GetRun(t.Context(), "run-wait-1")
+	require.NoError(t, err)
+	assert.NotEqual(t, "sb-wait-1", updatedRun.SandboxName)
+	assert.Contains(t, env.grants[updatedRun.SandboxName+"/k8s"].AllowedTools, "k8s_rollout_restart")
+
+	// Plain Reject (empty feedback) cancels the run and deletes the suspended sandbox.
+	aprReject, err := engine.RequestApproval(t.Context(), updatedRun.SandboxName, RequestApprovalInput{
+		RootCause:       "false positive",
+		Plan:            "restart",
+		RequestedGrants: map[string][]string{"k8s": {"k8s_rollout_restart"}},
+	})
+	require.NoError(t, err)
+	recreatedSB := updatedRun.SandboxName
+	_, err = engine.Reject(t.Context(), aprReject.ID, "alice@example.com", "")
+	require.NoError(t, err)
+	cancelledRun, err := engine.GetRun(t.Context(), "run-wait-1")
+	require.NoError(t, err)
+	assert.Equal(t, RunStatusCancelled, cancelledRun.Status)
+	assert.Contains(t, env.deleted, recreatedSB)
+
+	// Sweep expires pending approvals older than 72h and deletes their sandbox.
+	env.sandboxes["sb-expire"] = &k8s.SandboxInfo{Name: "sb-expire", UID: "uid-expire", Ready: true}
+	require.NoError(t, store.CreateRun(t.Context(), Run{
+		ID:          "run-expire",
+		Source:      "alertmanager",
+		RuleName:    "mimir-alerts",
+		DedupeKey:   "alertmanager:expire",
+		Title:       "StaleAlert",
+		SandboxName: "sb-expire",
+		SandboxUID:  "uid-expire",
+		Status:      RunStatusRunning,
+	}))
+	aprExpire, err := engine.RequestApproval(t.Context(), "sb-expire", RequestApprovalInput{
+		RootCause:       "stale",
+		Plan:            "restart",
+		RequestedGrants: map[string][]string{"k8s": {"k8s_rollout_restart"}},
+	})
+	require.NoError(t, err)
+	now = now.Add(73 * time.Hour)
+	engine.Sweep(t.Context())
+	expiredApr, err := engine.GetApproval(t.Context(), aprExpire.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ApprovalStatusExpired, expiredApr.Status)
+	assert.Contains(t, env.deleted, "sb-expire")
 }

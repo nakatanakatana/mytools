@@ -30,6 +30,7 @@ const (
 	RunStatusCompleted       = "completed"
 	RunStatusFailed          = "failed"
 	RunStatusResolved        = "resolved"
+	RunStatusCancelled       = "cancelled"
 
 	ApprovalStatusPending   = "pending"
 	ApprovalStatusApproved  = "approved"
@@ -504,6 +505,24 @@ func (s *Store) GetApproval(ctx context.Context, id string) (*Approval, error) {
 // ListApprovalsByRun returns all Approvals for runID ordered newest first.
 func (s *Store) ListApprovalsByRun(ctx context.Context, runID string) ([]Approval, error) {
 	rows, err := s.db.QueryContext(ctx, approvalSelect+` WHERE run_id=? ORDER BY created_at DESC, id DESC`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Approval
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ListPendingApprovals returns all pending approval records ordered by creation time.
+func (s *Store) ListPendingApprovals(ctx context.Context) ([]Approval, error) {
+	rows, err := s.db.QueryContext(ctx, approvalSelect+` WHERE status=? ORDER BY created_at ASC`, ApprovalStatusPending)
 	if err != nil {
 		return nil, err
 	}

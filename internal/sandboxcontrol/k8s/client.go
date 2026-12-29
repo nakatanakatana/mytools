@@ -169,6 +169,8 @@ type Client interface {
 	GetSandbox(ctx context.Context, name string) (*SandboxInfo, error)
 	CreateSandboxFromTemplate(ctx context.Context, opts CreateSandboxOptions) error
 	SetSandboxOperatingMode(ctx context.Context, name, mode string) error
+	SetSandboxShutdownTime(ctx context.Context, name string, shutdownTime *time.Time) error
+	SetClaimShutdownTime(ctx context.Context, name string, shutdownTime *time.Time) error
 	DeleteSandbox(ctx context.Context, name string) error
 	ListCheckpoints(ctx context.Context) ([]CheckpointInfo, error)
 	CreateCheckpoint(ctx context.Context, name, pvcName, snapshotClass, sandboxName, owner string) error
@@ -477,6 +479,60 @@ func (c *KubeClient) SetSandboxOperatingMode(ctx context.Context, name, mode str
 	)
 	if err != nil {
 		return fmt.Errorf("patch sandbox %q operatingMode=%q: %w", name, mode, err)
+	}
+	return nil
+}
+
+func (c *KubeClient) SetSandboxShutdownTime(ctx context.Context, name string, shutdownTime *time.Time) error {
+	spec := map[string]any{}
+	if shutdownTime == nil {
+		spec["shutdownTime"] = nil
+	} else {
+		spec["shutdownTime"] = shutdownTime.UTC().Format(time.RFC3339)
+		spec["shutdownPolicy"] = "Delete"
+	}
+	payload, err := json.Marshal(map[string]any{"spec": spec})
+	if err != nil {
+		return err
+	}
+	_, err = c.dyn.Resource(SandboxGVR).Namespace(c.namespace).Patch(
+		ctx,
+		name,
+		types.MergePatchType,
+		payload,
+		metav1.PatchOptions{},
+	)
+	if err != nil {
+		return fmt.Errorf("patch sandbox %q shutdownTime: %w", name, err)
+	}
+	return nil
+}
+
+func (c *KubeClient) SetClaimShutdownTime(ctx context.Context, name string, shutdownTime *time.Time) error {
+	lifecycle := map[string]any{}
+	if shutdownTime == nil {
+		lifecycle["shutdownTime"] = nil
+	} else {
+		lifecycle["shutdownTime"] = shutdownTime.UTC().Format(time.RFC3339)
+		lifecycle["shutdownPolicy"] = "Delete"
+	}
+	payload, err := json.Marshal(map[string]any{
+		"spec": map[string]any{
+			"lifecycle": lifecycle,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = c.dyn.Resource(SandboxClaimGVR).Namespace(c.namespace).Patch(
+		ctx,
+		name,
+		types.MergePatchType,
+		payload,
+		metav1.PatchOptions{},
+	)
+	if err != nil {
+		return fmt.Errorf("patch sandboxclaim %q shutdownTime: %w", name, err)
 	}
 	return nil
 }

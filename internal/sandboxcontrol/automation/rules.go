@@ -104,6 +104,7 @@ type ApprovalPolicy struct {
 	AllowedEscalation    map[string][]string          `yaml:"allowed_escalation,omitempty"`
 	EscalatedPermissions map[string]map[string]string `yaml:"escalated_permissions,omitempty"`
 	GrantTTL             Duration                     `yaml:"grant_ttl,omitempty"`
+	WaitTTL              Duration                     `yaml:"wait_ttl,omitempty"`
 }
 
 // LoadRulesFile reads and parses a trigger rules YAML file.

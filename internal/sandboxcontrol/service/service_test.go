@@ -136,6 +136,28 @@ func (f *fakeClient) SetSandboxOperatingMode(_ context.Context, name, mode strin
 	f.sandboxes[name] = sb
 	return nil
 }
+func (f *fakeClient) SetSandboxShutdownTime(_ context.Context, name string, shutdownTime *time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sb, ok := f.sandboxes[name]
+	if !ok {
+		return apierrors.NewNotFound(schema.GroupResource{Resource: "sandboxes"}, name)
+	}
+	sb.ShutdownTime = shutdownTime
+	f.sandboxes[name] = sb
+	return nil
+}
+func (f *fakeClient) SetClaimShutdownTime(_ context.Context, name string, shutdownTime *time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.claims[name]
+	if !ok {
+		return apierrors.NewNotFound(schema.GroupResource{Resource: "sandboxclaims"}, name)
+	}
+	c.ShutdownTime = shutdownTime
+	f.claims[name] = c
+	return nil
+}
 func (f *fakeClient) DeleteSandbox(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
