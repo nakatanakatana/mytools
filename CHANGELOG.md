@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.21.3](https://github.com/nakatanakatana/mytools/compare/v0.21.2...v0.21.3) - 2026-12-29
+
+### Maintenance & Others
+- Update dependency @earendil-works/pi-coding-agent to v1.12.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/588
+- fix(sandbox-control): permit initial_grants tools in approval requests by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/590
+- feat(sandbox-control): suspend sandboxes while waiting for approval (72h default wait_ttl) by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/591
+- Update github.com/envoyproxy/go-control-plane/envoy digest to 1ac2994 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/586
+- Update k8s.io/utils digest to df350c7 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/587
+
 ## [v0.21.2](https://github.com/nakatanakatana/mytools/compare/v0.21.1...v0.21.2) - 2026-12-28
 
 ### Maintenance & Others
