@@ -125,6 +125,12 @@ func (e *Engine) RequestApproval(ctx context.Context, sandboxID string, in Reque
 		return nil, fmt.Errorf("resolve run for sandbox %q: %w", sandboxID, err)
 	}
 
+	if rule, hasRule := e.GetRule(run.RuleName); hasRule {
+		if err := validateEscalationGrants(rule.ApprovalPolicy.AllowedEscalation, rule.InitialGrants, cleanedGrants); err != nil {
+			return nil, err
+		}
+	}
+
 	id, err := newApprovalID(e.now().UTC())
 	if err != nil {
 		return nil, err
@@ -199,7 +205,7 @@ func (e *Engine) Approve(ctx context.Context, approvalID, approvedBy string, sel
 
 	rule, hasRule := e.GetRule(run.RuleName)
 	if hasRule {
-		if err := validateEscalationGrants(rule.ApprovalPolicy.AllowedEscalation, grantsToApply); err != nil {
+		if err := validateEscalationGrants(rule.ApprovalPolicy.AllowedEscalation, rule.InitialGrants, grantsToApply); err != nil {
 			return nil, err
 		}
 	}
@@ -222,11 +228,15 @@ func (e *Engine) Approve(ctx context.Context, approvalID, approvedBy string, sel
 					allowedNS = mergeUnique(allowedNS, []string{ns})
 				}
 			}
+			perms := policy.Permissions
+			if hasEscalatedTool(escalatedTools, rule.ApprovalPolicy.AllowedEscalation[providerName]) {
+				perms = mergePermissions(policy.Permissions, rule.ApprovalPolicy.EscalatedPermissions[providerName])
+			}
 			grantReq := brokerclient.GrantRequest{
 				Owner:             e.owner,
 				Profile:           policy.Profile,
 				Repositories:      policy.Repositories,
-				Permissions:       mergePermissions(policy.Permissions, rule.ApprovalPolicy.EscalatedPermissions[providerName]),
+				Permissions:       perms,
 				AllowedTools:      mergedTools,
 				AllowedNamespaces: allowedNS,
 				TTLSeconds:        int64(ttl.Seconds()),
@@ -263,7 +273,7 @@ func (e *Engine) Approve(ctx context.Context, approvalID, approvedBy string, sel
 
 	if e.prompts != nil && run.SandboxName != "" {
 		resumePrompt := fmt.Sprintf(
-			"Approval %s GRANTED by %s (TTL: %s, expires: %s).\nApproved tools: %v\nProceed with executing the approved plan, verify recovery, and summarize the outcome.",
+			"Approval %s GRANTED by %s (TTL: %s, expires: %s).\nApproved tools: %v\nProceed with executing the approved plan, verify recovery, and submit the final report via sandbox_submit_report.",
 			approval.ID, approvedBy, ttl, expiresAt.Format(time.RFC3339), grantsToApply,
 		)
 		if err := e.prompts.SendPrompt(ctx, run.SandboxName, run.SandboxUID, resumePrompt); err != nil {
@@ -414,19 +424,32 @@ func transitionedAfterApproval(statusUpdatedAt time.Time, approvals []Approval) 
 	return false
 }
 
-func validateEscalationGrants(allowed map[string][]string, requested map[string][]string) error {
+func validateEscalationGrants(allowed map[string][]string, initialGrants map[string]GrantPolicy, requested map[string][]string) error {
 	for providerName, tools := range requested {
-		patterns, ok := allowed[providerName]
-		if !ok || len(patterns) == 0 {
+		escalationPatterns := allowed[providerName]
+		initialPatterns := initialGrants[providerName].AllowedTools
+		if len(escalationPatterns) == 0 && len(initialPatterns) == 0 {
 			return fmt.Errorf("provider %q is not permitted for approval escalation", providerName)
 		}
 		for _, tool := range tools {
-			if !matchesAnyToolPattern(tool, patterns) {
+			if !matchesAnyToolPattern(tool, escalationPatterns) && !matchesAnyToolPattern(tool, initialPatterns) {
 				return fmt.Errorf("tool %q for provider %q is not permitted by approval_policy.allowed_escalation", tool, providerName)
 			}
 		}
 	}
 	return nil
+}
+
+func hasEscalatedTool(tools []string, escalationPatterns []string) bool {
+	if len(escalationPatterns) == 0 {
+		return false
+	}
+	for _, tool := range tools {
+		if matchesAnyToolPattern(tool, escalationPatterns) {
+			return true
+		}
+	}
+	return false
 }
 
 func matchesAnyToolPattern(tool string, patterns []string) bool {

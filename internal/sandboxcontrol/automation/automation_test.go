@@ -522,3 +522,91 @@ rules:
 	assert.Equal(t, map[string]string{"contents": "read", "pull_requests": "read"}, restoredGH.Permissions)
 	assert.NotContains(t, restoredGH.AllowedTools, "create_pull_request")
 }
+
+func TestApprovalPermitsInitialGrantToolsWithoutUnnecessaryEscalation(t *testing.T) {
+	store, err := OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	rules, err := ParseRulesYAML([]byte(`
+rules:
+  - name: mimir-alerts
+    enabled: true
+    match:
+      source: alertmanager
+      event_type: alert.firing
+    initial_grants:
+      k8s:
+        allowed_tools: ["k8s_get_*", "flux_reconcile"]
+      github:
+        repositories: ["nakatanakatana/x"]
+        permissions:
+          contents: read
+          pull_requests: read
+        allowed_tools: ["get_*", "list_*"]
+    approval_policy:
+      allowed_escalation:
+        k8s: ["k8s_rollout_restart"]
+        github: ["create_pull_request", "push_files"]
+      escalated_permissions:
+        github:
+          contents: write
+          pull_requests: write
+      grant_ttl: 10m
+`))
+	require.NoError(t, err)
+
+	env := newFakeEnv()
+	engine, err := NewEngine(EngineOptions{
+		Store:     store,
+		Rules:     rules,
+		Sandboxes: env,
+		Prompts:   env,
+		Owner:     "automation",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, store.CreateRun(t.Context(), Run{
+		ID:          "run-init-tools",
+		Source:      "alertmanager",
+		RuleName:    "mimir-alerts",
+		DedupeKey:   "alertmanager:init-tools",
+		Title:       "TestAlert",
+		SandboxName: "sb-init-tools",
+		SandboxUID:  "uid-init-tools",
+		Status:      RunStatusRunning,
+	}))
+
+	// 1. Genuinely disallowed tool is rejected immediately at RequestApproval time.
+	_, err = engine.RequestApproval(t.Context(), "sb-init-tools", RequestApprovalInput{
+		RootCause:       "test",
+		Plan:            "test",
+		RequestedGrants: map[string][]string{"github": {"delete_repository"}},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not permitted by approval_policy.allowed_escalation")
+
+	// 2. Request containing ONLY initial_grants tools succeeds without escalating github permissions to write.
+	aprInitOnly, err := engine.RequestApproval(t.Context(), "sb-init-tools", RequestApprovalInput{
+		RootCause:       "check manifest",
+		Plan:            "read file and reconcile",
+		RequestedGrants: map[string][]string{"k8s": {"flux_reconcile"}, "github": {"get_file_contents"}},
+	})
+	require.NoError(t, err)
+	_, err = engine.Approve(t.Context(), aprInitOnly.ID, "alice@example.com", nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"contents": "read", "pull_requests": "read"}, env.grants["sb-init-tools/github"].Permissions)
+
+	// 3. Request mixing initial_grants tools and escalated tools succeeds and escalates github permissions to write.
+	aprMixed, err := engine.RequestApproval(t.Context(), "sb-init-tools", RequestApprovalInput{
+		RootCause:       "fix manifest",
+		Plan:            "read file, open PR, and reconcile",
+		RequestedGrants: map[string][]string{"k8s": {"flux_reconcile", "k8s_rollout_restart"}, "github": {"get_file_contents", "create_pull_request"}},
+	})
+	require.NoError(t, err)
+	_, err = engine.Approve(t.Context(), aprMixed.ID, "alice@example.com", nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"contents": "write", "pull_requests": "write"}, env.grants["sb-init-tools/github"].Permissions)
+	assert.Contains(t, env.grants["sb-init-tools/k8s"].AllowedTools, "k8s_rollout_restart")
+	assert.Contains(t, env.grants["sb-init-tools/k8s"].AllowedTools, "flux_reconcile")
+}
