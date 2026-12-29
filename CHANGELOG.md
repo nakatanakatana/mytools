@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.21.7](https://github.com/nakatanakatana/mytools/compare/v0.21.6...v0.21.7) - 2026-12-29
+
+### Maintenance & Others
+- feat(sandbox-control): reorganize UI into 4 tabs and add manual pi-durable chat by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/603
+
 ## [v0.21.6](https://github.com/nakatanakatana/mytools/compare/v0.21.5...v0.21.6) - 2026-12-29
 
 ### Maintenance & Others
