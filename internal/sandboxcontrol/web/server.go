@@ -77,6 +77,7 @@ type SlackAuthService interface {
 // AutomationService handles dynamic webhooks, trigger rules, and automation Runs.
 type AutomationService interface {
 	HandleWebhook(ctx context.Context, hookID, authHeader, sigHeader string, body []byte) (automation.WebhookResult, int, error)
+	ProcessRuleEvent(ctx context.Context, ruleName string, ev automation.NormalizedEvent, skipIfSeen bool) (automation.WebhookResult, int, error)
 	ServeMCPApproval(w http.ResponseWriter, r *http.Request)
 	CreateHook(ctx context.Context, req automation.CreateHookRequest) (*automation.CreateHookResponse, error)
 	GetHook(ctx context.Context, id string) (*automation.Hook, error)
@@ -98,6 +99,12 @@ type SandboxHTTPProxy interface {
 	ProxyJSON(ctx context.Context, sandboxName, sandboxUID, path string, body []byte) (int, []byte, error)
 }
 
+// CronJobManager lists and manually triggers labeled Kubernetes CronJobs.
+type CronJobManager interface {
+	ListTriggerableCronJobs(ctx context.Context, namespace string) ([]k8s.CronJobInfo, error)
+	TriggerCronJob(ctx context.Context, namespace, name string) (string, error)
+}
+
 const slackOAuthStateCookie = "sandbox_slack_oauth_state"
 
 // Server serves the Web UI, health probes, JSON API, and preview reverse proxy.
@@ -108,6 +115,7 @@ type Server struct {
 	statusFetcher StatusFetcher
 	pushSvc       PushService
 	automation    AutomationService
+	cronJobs      CronJobManager
 	sandboxProxy  SandboxHTTPProxy
 	preview       *proxy.PreviewHandler
 	tmpl          *template.Template
@@ -139,6 +147,11 @@ func (s *Server) SetSlackAuth(sa SlackAuthService) {
 // SetAutomation configures dynamic webhook endpoints and Run management UI/API.
 func (s *Server) SetAutomation(a AutomationService) {
 	s.automation = a
+}
+
+// SetCronJobManager configures manual CronJob listing and triggering in the Runs UI/API.
+func (s *Server) SetCronJobManager(c CronJobManager) {
+	s.cronJobs = c
 }
 
 type dashboardView struct {
@@ -241,9 +254,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /internal/runs/{id}/sandbox/exec", s.handleInternalSandboxProxy("/exec"))
 	s.mux.HandleFunc("POST /internal/runs/{id}/sandbox/fs/read", s.handleInternalSandboxProxy("/fs/read"))
 	s.mux.HandleFunc("POST /internal/runs/{id}/sandbox/fs/write", s.handleInternalSandboxProxy("/fs/write"))
+	s.mux.HandleFunc("POST /internal/rules/{rule}/events", s.handleInternalRuleEvent)
 	s.mux.HandleFunc("GET /_control/api/hooks", s.handleListHooksAPI)
 	s.mux.HandleFunc("POST /_control/api/hooks", s.handleCreateHookAPI)
 	s.mux.HandleFunc("DELETE /_control/api/hooks/{id}", s.handleDeleteHookAPI)
+	s.mux.HandleFunc("GET /_control/api/cronjobs", s.handleListCronJobsAPI)
+	s.mux.HandleFunc("POST /_control/cronjobs/{name}/trigger", s.handleTriggerCronJob)
 	s.mux.HandleFunc("POST /_control/preview/clear", s.handleClearPreview)
 	s.mux.Handle("/preview/", s.preview)
 	s.mux.HandleFunc("/", s.preview.ServeFallback)

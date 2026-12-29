@@ -219,6 +219,22 @@ func (e *Engine) HandleWebhook(ctx context.Context, hookID, authHeader, sigHeade
 	return e.dispatchTriggerRule(ctx, rule, ev)
 }
 
+// ProcessRuleEvent dispatches a pre-normalized event directly to a named trigger rule
+// (used by Kubernetes CronJobs and internal pollers). When skipIfSeen is true, any
+// previously recorded run with the same (ruleName, dedupeKey) suppresses re-triggering.
+func (e *Engine) ProcessRuleEvent(ctx context.Context, ruleName string, ev NormalizedEvent, skipIfSeen bool) (WebhookResult, int, error) {
+	rule, ok := e.GetRule(ruleName)
+	if !ok || !rule.IsEnabled() {
+		return WebhookResult{}, http.StatusNotFound, ErrNotFound
+	}
+	if skipIfSeen && ev.DedupeKey != "" && (rule.CloseOn.EventType == "" || ev.EventType != rule.CloseOn.EventType) {
+		if existing, err := e.store.LatestRunByDedupeKey(ctx, rule.Name, ev.DedupeKey); err == nil && existing != nil {
+			return WebhookResult{Status: "already_seen", RunID: existing.ID}, http.StatusOK, nil
+		}
+	}
+	return e.dispatchTriggerRule(ctx, rule, ev)
+}
+
 func (e *Engine) dispatchSandboxHook(ctx context.Context, h *Hook, ev NormalizedEvent) (WebhookResult, int, error) {
 	if e.prompts == nil {
 		return WebhookResult{}, http.StatusServiceUnavailable, errors.New("prompt delivery is not configured")
