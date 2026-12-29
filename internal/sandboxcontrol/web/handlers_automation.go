@@ -388,6 +388,53 @@ func (s *Server) handleSteerRunAPI(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/runs/"+url.PathEscape(runID), http.StatusSeeOther)
 }
 
+func (s *Server) handleStartDurableSession(w http.ResponseWriter, r *http.Request) {
+	actor, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.Error(w, "automation is not enabled", http.StatusServiceUnavailable)
+		return
+	}
+	var req automation.ManualDurableRunRequest
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	isJSON := strings.Contains(ct, "application/json")
+	if isJSON {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+	} else {
+		if err := r.ParseForm(); err != nil {
+			http.Redirect(w, r, "/_control?tab=durable&err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+			return
+		}
+		req.Title = r.FormValue("title")
+		req.Prompt = r.FormValue("prompt")
+		req.Preset = r.FormValue("preset")
+		req.Model = r.FormValue("model")
+	}
+	req.Actor = actor
+
+	run, err := s.automation.StartManualDurableRun(r.Context(), req)
+	if err != nil {
+		if isJSON || wantsJSON(r) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		http.Redirect(w, r, "/_control?tab=durable&err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	if isJSON || wantsJSON(r) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(run)
+		return
+	}
+	http.Redirect(w, r, "/runs/"+url.PathEscape(run.ID), http.StatusSeeOther)
+}
+
 func (s *Server) requireRunnerToken(w http.ResponseWriter, r *http.Request) bool {
 	expectedToken := strings.TrimSpace(s.svc.Config().RunnerAuthToken)
 	if expectedToken == "" {

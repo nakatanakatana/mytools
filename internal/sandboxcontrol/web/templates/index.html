@@ -40,33 +40,61 @@
       line-height: 1.5;
     }
     main { max-width: 1200px; margin: 0 auto; padding: 1.5rem; }
-    header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
+    header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; }
     h1 { margin: 0; font-size: 1.5rem; }
-    h2 { margin: 1.5rem 0 0.75rem; font-size: 1.15rem; }
+    h2 { margin: 1.5rem 0 0.75rem; font-size: 1.1rem; }
     .muted { color: var(--muted); font-size: 0.9rem; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1.25rem; flex-wrap: wrap; }
+    .tab-btn {
+      cursor: pointer;
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 6px 6px 0 0;
+      padding: 0.6rem 1rem;
+      font-size: 0.92rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .tab-btn:hover { color: var(--text); background: var(--surface); }
+    .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .tab-count { font-size: 0.75rem; padding: 0.05rem 0.45rem; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+    .tab-count.warn { border-color: var(--warn); color: var(--warn); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
     .flash { padding: 0.75rem 1rem; border-radius: 6px; margin-bottom: 1rem; border: 1px solid var(--border); background: var(--surface); }
     .flash.error { border-color: var(--danger); color: var(--danger); }
     .flash.ok { border-color: var(--ok); }
-    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+    .flash.warn { border-color: var(--warn); }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
-    .card .metric { font-size: 1.75rem; font-weight: 700; }
-    form.create { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; align-items: end; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
+    .card .metric { font-size: 1.65rem; font-weight: 700; }
+    form.create { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.75rem; align-items: end; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
     label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); }
-    input, select, button { font: inherit; padding: 0.45rem 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+    input, select, textarea, button { font: inherit; padding: 0.45rem 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
     button, .btn { cursor: pointer; background: var(--surface); color: var(--text); text-decoration: none; display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.35rem 0.65rem; border-radius: 6px; border: 1px solid var(--border); font-size: 0.85rem; }
-    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
-    button.danger { border-color: var(--danger); color: var(--danger); }
+    button.primary, .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+    button.danger, .btn.danger { border-color: var(--danger); color: var(--danger); }
     table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 0.9rem; }
     th, td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
     th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
     .actions { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
     .actions form { display: inline; }
     .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid var(--border); }
-    .badge.Running, .badge.Ready { border-color: var(--ok); color: var(--ok); }
-    .badge.Suspended, .badge.Starting { border-color: var(--warn); color: var(--warn); }
-    .badge.Failed, .badge.Expired { border-color: var(--danger); color: var(--danger); }
+    .badge.Running, .badge.Ready, .badge.running, .badge.completed, .badge.resolved { border-color: var(--ok); color: var(--ok); }
+    .badge.Suspended, .badge.Starting, .badge.queued, .badge.waiting_approval, .badge.warning { border-color: var(--warn); color: var(--warn); }
+    .badge.Failed, .badge.Expired, .badge.failed, .badge.critical, .badge.high { border-color: var(--danger); color: var(--danger); }
     .preview-inline { display: inline-flex; gap: 0.25rem; align-items: center; }
     .preview-inline input { width: 5.2rem; padding: 0.25rem 0.4rem; font-size: 0.8rem; }
+    .filter-bar { display: flex; gap: 0.35rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+    .filter-btn.active { border-color: var(--accent); color: var(--accent); }
+    details.section-toggle { margin-top: 1.25rem; }
+    details.section-toggle summary { cursor: pointer; font-weight: 600; color: var(--muted); margin-bottom: 0.6rem; }
     code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; }
   </style>
 </head>
@@ -78,303 +106,544 @@
       <div class="muted">Namespace: <code>{{.Data.Namespace}}</code>{{if .UserLogin}} · User: <code>{{.UserLogin}}</code>{{end}}</div>
     </div>
     <div class="actions">
-      {{if .PushEnabled}}
-      <button type="button" id="push-toggle-btn" onclick="togglePushNotifications()">Enable Push</button>
-      {{end}}
+      <a class="btn" href="/_control?tab={{.ActiveTab}}">Refresh</a>
       <a class="btn" href="/runs">Runs</a>
-      <a class="btn" href="/_control">Refresh</a>
-      <a class="btn" href="/_control/api/overview">JSON</a>
     </div>
   </header>
+
+  <nav class="tabs" role="tablist" aria-label="Workspace modes">
+    <button type="button" class="tab-btn {{if eq .ActiveTab "durable"}}active{{end}}" data-tab-btn="durable" onclick="switchTab('durable')">
+      Durable
+      {{if .PendingApprovals}}<span class="tab-count warn">{{len .PendingApprovals}} pending</span>{{else}}<span class="tab-count">{{len .Runs}}</span>{{end}}
+    </button>
+    <button type="button" class="tab-btn {{if eq .ActiveTab "persistent"}}active{{end}}" data-tab-btn="persistent" onclick="switchTab('persistent')">
+      Persistent <span class="tab-count">{{len .PersistentSandboxes}}</span>
+    </button>
+    <button type="button" class="tab-btn {{if eq .ActiveTab "ephemeral"}}active{{end}}" data-tab-btn="ephemeral" onclick="switchTab('ephemeral')">
+      Ephemeral <span class="tab-count">{{len .EphemeralSandboxes}}</span>
+    </button>
+    <button type="button" class="tab-btn {{if eq .ActiveTab "settings"}}active{{end}}" data-tab-btn="settings" onclick="switchTab('settings')">
+      Settings
+    </button>
+  </nav>
 
   {{if .Error}}<div class="flash error">{{.Error}}</div>{{end}}
   {{if .Message}}<div class="flash ok">{{.Message}}</div>{{end}}
 
-  <section class="cards">
-    {{range .Data.WarmPools}}
-    <div class="card">
-      <div class="muted">WarmPool: {{.Name}}</div>
-      <div class="metric">{{.ReadyReplicas}} / {{.DesiredReplicas}}</div>
-      <div class="muted">Template: <code>{{.TemplateName}}</code> (current: {{.CurrentReplicas}})</div>
-    </div>
-    {{else}}
-    <div class="card">
-      <div class="muted">WarmPools</div>
-      <div class="metric">0</div>
-      <div class="muted">No SandboxWarmPool found</div>
+  <!-- ==================== TAB 1: DURABLE ==================== -->
+  <section class="tab-panel {{if eq .ActiveTab "durable"}}active{{end}}" data-tab-panel="durable">
+    {{if .PendingApprovals}}
+    <div class="flash warn">
+      <strong>Pending Approvals ({{len .PendingApprovals}})</strong>
+      <div class="actions" style="margin-top:0.5rem;">
+        {{range .PendingApprovals}}
+        <a class="btn primary" href="/runs/{{.RunID}}">Review {{.ID}} (Run {{.RunID}})</a>
+        {{end}}
+      </div>
     </div>
     {{end}}
-    <div class="card">
-      <div class="muted">Sandboxes</div>
-      <div class="metric">{{len .Data.Sandboxes}}</div>
-      <div class="muted">Claims: {{len .Data.Claims}}</div>
+
+    <h2>New Durable Chat (<code>pi-durable</code>)</h2>
+    {{if .HasDurableRunner}}
+    <form class="create" method="post" action="/_control/durable/sessions">
+      <label>
+        Title (optional)
+        <input name="title" placeholder="Auto-derived from first line of prompt">
+      </label>
+      <label>
+        Initial Permissions Preset
+        <select name="preset">
+          <option value="all-readonly">All Read-Only (k8s + Grafana + GitHub)</option>
+          <option value="infra-readonly">Infra Read-Only (k8s + Grafana)</option>
+          <option value="repo-readonly">Repo Read-Only (GitHub)</option>
+          <option value="none">No MCP Grants (Chat only)</option>
+        </select>
+      </label>
+      <label style="grid-column: 1 / -1;">
+        Prompt
+        <textarea name="prompt" rows="3" required placeholder="Ask a question, investigate an issue, or start a durable task... (history persists in SQLite across restarts)"></textarea>
+      </label>
+      <div>
+        <button type="submit" class="primary">Start Durable Chat</button>
+      </div>
+    </form>
+    {{else}}
+    <div class="card muted">
+      <code>pi-durable-runner</code> is not configured on this instance.
     </div>
-    <div class="card">
-      <div class="muted">Checkpoints</div>
-      <div class="metric">{{len .Data.Checkpoints}}</div>
-      <div class="muted">VolumeSnapshots</div>
+    {{end}}
+
+    <h2>Durable Sessions &amp; Automation Runs</h2>
+    <div class="filter-bar">
+      <button type="button" class="btn filter-btn active" data-run-filter="all" onclick="filterRuns('all')">All</button>
+      <button type="button" class="btn filter-btn" data-run-filter="manual" onclick="filterRuns('manual')">Manual Chat</button>
+      <button type="button" class="btn filter-btn" data-run-filter="alertmanager" onclick="filterRuns('alertmanager')">Alerts</button>
+      <button type="button" class="btn filter-btn" data-run-filter="github" onclick="filterRuns('github')">GitHub / Renovate</button>
     </div>
-    {{if .GitHubAuth}}
-    <div class="card" id="github-auth-card">
-      <div class="muted">GitHub Auth (credential-broker)</div>
-      {{if .GitHubAuth.DeviceFlowEnabled}}
-      <div class="actions" style="margin-top:0.5rem;">
-        <select id="github-sandbox-select" aria-label="Target sandbox">
+    <table>
+      <thead>
+        <tr>
+          <th>Run ID</th>
+          <th>Status</th>
+          <th>Title</th>
+          <th>Source / Rule</th>
+          <th>Created</th>
+        </tr>
+      </thead>
+      <tbody id="durable-runs-body">
+        {{range .Runs}}
+        <tr data-run-source="{{.Source}}">
+          <td><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
+          <td><span class="badge {{.Status}}">{{.Status}}</span></td>
+          <td><a href="/runs/{{.ID}}">{{.Title}}</a></td>
+          <td><code>{{.Source}}</code> <span class="muted">/ {{.RuleName}}</span></td>
+          <td class="muted">{{.CreatedAt.Format "2006-01-02 15:04 UTC"}}</td>
+        </tr>
+        {{else}}
+        <tr><td colspan="5" class="muted">No durable sessions or automation runs yet.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+
+    {{if .CronJobs}}
+    <h2>Scheduled Jobs (<code>CronJob</code>)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>CronJob</th>
+          <th>Schedule</th>
+          <th>Status</th>
+          <th>Last Scheduled</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .CronJobs}}
+        <tr>
+          <td><code>{{.Name}}</code></td>
+          <td><code>{{.Schedule}}</code>{{if .TimeZone}} <span class="muted">({{.TimeZone}})</span>{{end}}</td>
+          <td>
+            {{if .Suspend}}<span class="badge warning">suspended</span>
+            {{else if gt .ActiveCount 0}}<span class="badge running">running ({{.ActiveCount}})</span>
+            {{else}}<span class="badge completed">active</span>{{end}}
+          </td>
+          <td class="muted">{{if .LastScheduleTime}}{{.LastScheduleTime.Format "2006-01-02 15:04 UTC"}}{{else}}-{{end}}</td>
+          <td>
+            <form method="post" action="/_control/cronjobs/{{.Name}}/trigger" style="margin:0;">
+              <button type="submit" class="primary">Run Now</button>
+            </form>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{end}}
+  </section>
+
+  <!-- ==================== TAB 2: PERSISTENT ==================== -->
+  <section class="tab-panel {{if eq .ActiveTab "persistent"}}active{{end}}" data-tab-panel="persistent">
+    <h2>Create Persistent Sandbox / Fork from Checkpoint</h2>
+    <form class="create" method="post" action="/_control/sandboxes">
+      <input type="hidden" name="template" value="{{.PersistentTemplate}}">
+      <label>
+        Name (DNS-1123, optional)
+        <input name="name" placeholder="auto-generated if empty" pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?">
+      </label>
+      <label>
+        TTL (optional, empty = none)
+        <input name="ttl" placeholder="e.g. 24h">
+      </label>
+      <label>
+        Fork from Checkpoint (optional)
+        <select name="checkpoint" id="checkpoint-select">
+          <option value="">(fresh 20Gi PVC workspace)</option>
+          {{range .Data.Checkpoints}}
+          <option value="{{.Name}}">{{.Name}}{{if .SandboxName}} (from {{.SandboxName}}){{end}}</option>
+          {{end}}
+        </select>
+      </label>
+      <label>
+        Pi Preset (AGENTS.md)
+        <select name="pi_preset">
+          <option value="">default</option>
+          <option value="infra-ops">infra-ops</option>
+          <option value="code-review">code-review</option>
+        </select>
+      </label>
+      <label>
+        Pi Skills (comma-separated)
+        <input name="pi_skills" placeholder="e.g. k8s-debug,git-review">
+      </label>
+      <label style="grid-column: 1 / -1;">
+        Extra AGENTS.md instructions (optional)
+        <textarea name="pi_extra_agents_md" rows="2" placeholder="Task-specific instructions appended to ~/.pi/agent/AGENTS.md"></textarea>
+      </label>
+      <div>
+        <button type="submit" class="primary">Create Persistent Sandbox</button>
+      </div>
+    </form>
+
+    <h2>Persistent Sandboxes</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>State</th>
+          <th>Preview &amp; Pi Terminal</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+      {{range .PersistentSandboxes}}
+        <tr>
+          <td>
+            <strong><code>{{.Name}}</code></strong>
+            {{if .ShutdownTime}}<div class="muted">TTL until: {{.ShutdownTime.Format "2006-01-02 15:04 UTC"}}</div>{{end}}
+            {{if $.SandboxGrants}}{{with index $.SandboxGrants .Name}}
+            <div class="actions" style="margin-top:0.35rem;">
+              {{range .}}
+              <span class="badge Ready">{{.Provider}}{{if .Profile}} ({{.Profile}}){{end}} <button type="button" style="border:none;background:none;padding:0 0 0 0.25rem;color:inherit;font-size:inherit;" title="Revoke {{.Provider}}" onclick="revokeMCPGrant('{{.SandboxID}}','{{.Provider}}')">×</button></span>
+              {{end}}
+            </div>
+            {{end}}{{end}}
+          </td>
+          <td>
+            <span class="badge {{.Phase}}">{{.Phase}}</span>
+            {{if $.AgentStatuses}}{{with index $.AgentStatuses .Name}}
+            <div class="muted">Agent: <code>{{.State}}</code>{{if .Msg}} — {{.Msg}}{{end}}</div>
+            {{end}}{{end}}
+            {{if .ReadyReason}}<div class="muted">{{.ReadyReason}}</div>{{end}}
+          </td>
+          <td>
+            <div class="actions">
+              <a class="btn" href="/preview/{{.Name}}/{{$.OpenCodePort}}/" target="_blank" rel="noopener">Open Terminal (Pi)</a>
+              <span class="preview-inline">
+                <input type="number" min="1" max="65535" value="3000" id="port-{{.Name}}" aria-label="Preview port">
+                <button type="button" onclick="openPreview('{{.Name}}')">Preview</button>
+              </span>
+            </div>
+          </td>
+          <td>
+            <div class="actions">
+              <a class="btn" href="/_control/sandboxes/{{.Name}}/logs" target="_blank" rel="noopener">Logs</a>
+              {{if .Suspended}}
+              <form method="post" action="/_control/sandboxes/{{.Name}}/resume"><button type="submit">Resume</button></form>
+              {{else}}
+              <form method="post" action="/_control/sandboxes/{{.Name}}/suspend"><button type="submit">Suspend</button></form>
+              {{end}}
+              <form method="post" action="/_control/sandboxes/{{.Name}}/checkpoint"><button type="submit">Checkpoint</button></form>
+              <form method="post" action="/_control/sandboxes/{{.Name}}/delete" onsubmit="return confirm('Delete sandbox {{.Name}}?')"><button type="submit" class="danger">Delete</button></form>
+            </div>
+          </td>
+        </tr>
+      {{else}}
+        <tr><td colspan="4" class="muted">No persistent sandboxes running.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+
+    <h2>Checkpoints (VolumeSnapshots)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Source PVC / Sandbox</th>
+          <th>Status</th>
+          <th>Size</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+      {{range .Data.Checkpoints}}
+        <tr>
+          <td><code>{{.Name}}</code></td>
+          <td><code>{{.SourcePVC}}</code>{{if .SandboxName}} <span class="muted">({{.SandboxName}})</span>{{end}}</td>
+          <td><span class="badge {{if .ReadyToUse}}Ready{{else}}Starting{{end}}">{{if .ReadyToUse}}Ready{{else}}Creating{{end}}</span></td>
+          <td>{{if .RestoreSize}}{{.RestoreSize}}{{else}}-{{end}}</td>
+          <td>
+            <div class="actions">
+              <button type="button" onclick="selectFork('{{.Name}}')">Fork</button>
+              <form method="post" action="/_control/checkpoints/{{.Name}}/delete" onsubmit="return confirm('Delete checkpoint {{.Name}}?')"><button type="submit" class="danger">Delete</button></form>
+            </div>
+          </td>
+        </tr>
+      {{else}}
+        <tr><td colspan="5" class="muted">No VolumeSnapshot checkpoints.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ==================== TAB 3: EPHEMERAL ==================== -->
+  <section class="tab-panel {{if eq .ActiveTab "ephemeral"}}active{{end}}" data-tab-panel="ephemeral">
+    <section class="cards">
+      {{range .Data.WarmPools}}
+      <div class="card">
+        <div class="muted">WarmPool: {{.Name}}</div>
+        <div class="metric">{{.ReadyReplicas}} / {{.DesiredReplicas}}</div>
+        <div class="muted">Template: <code>{{.TemplateName}}</code> (current: {{.CurrentReplicas}})</div>
+      </div>
+      {{else}}
+      <div class="card">
+        <div class="muted">WarmPools</div>
+        <div class="metric">0</div>
+        <div class="muted">No SandboxWarmPool found</div>
+      </div>
+      {{end}}
+      <div class="card">
+        <div class="muted">Active Ephemeral Sandboxes</div>
+        <div class="metric">{{len .EphemeralSandboxes}}</div>
+        <div class="muted">Claims: {{len .Data.Claims}}</div>
+      </div>
+    </section>
+
+    <h2>Create Ephemeral Sandbox (Short-lived)</h2>
+    <form class="create" method="post" action="/_control/sandboxes">
+      <input type="hidden" name="template" value="{{.EphemeralTemplate}}">
+      <label>
+        Name (DNS-1123, optional)
+        <input name="name" placeholder="auto-generated if empty" pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?">
+      </label>
+      <label>
+        TTL (e.g. 30m, 2h)
+        <input name="ttl" placeholder="2h" value="2h">
+      </label>
+      <label>
+        Pi Preset (AGENTS.md)
+        <select name="pi_preset">
+          <option value="">default</option>
+          <option value="infra-ops">infra-ops</option>
+          <option value="code-review">code-review</option>
+        </select>
+      </label>
+      <label>
+        Pi Skills (comma-separated)
+        <input name="pi_skills" placeholder="e.g. k8s-debug,git-review">
+      </label>
+      <div>
+        <button type="submit" class="primary">Create Ephemeral Sandbox</button>
+      </div>
+    </form>
+
+    <h2>Ephemeral Sandboxes</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>State</th>
+          <th>Preview &amp; Pi Terminal</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+      {{range .EphemeralSandboxes}}
+        <tr>
+          <td>
+            <strong><code>{{.Name}}</code></strong>
+            {{if .ClaimName}}<div class="muted">Claim: <code>{{.ClaimName}}</code></div>{{end}}
+            {{if .ShutdownTime}}<div class="muted">TTL until: {{.ShutdownTime.Format "2006-01-02 15:04 UTC"}}</div>{{end}}
+            {{if $.SandboxGrants}}{{with index $.SandboxGrants .Name}}
+            <div class="actions" style="margin-top:0.35rem;">
+              {{range .}}
+              <span class="badge Ready">{{.Provider}}{{if .Profile}} ({{.Profile}}){{end}} <button type="button" style="border:none;background:none;padding:0 0 0 0.25rem;color:inherit;font-size:inherit;" title="Revoke {{.Provider}}" onclick="revokeMCPGrant('{{.SandboxID}}','{{.Provider}}')">×</button></span>
+              {{end}}
+            </div>
+            {{end}}{{end}}
+          </td>
+          <td>
+            <span class="badge {{.Phase}}">{{.Phase}}</span>
+            {{if $.AgentStatuses}}{{with index $.AgentStatuses .Name}}
+            <div class="muted">Agent: <code>{{.State}}</code>{{if .Msg}} — {{.Msg}}{{end}}</div>
+            {{end}}{{end}}
+            {{if .ReadyReason}}<div class="muted">{{.ReadyReason}}</div>{{end}}
+          </td>
+          <td>
+            <div class="actions">
+              <a class="btn" href="/preview/{{.Name}}/{{$.OpenCodePort}}/" target="_blank" rel="noopener">Open Terminal (Pi)</a>
+              <span class="preview-inline">
+                <input type="number" min="1" max="65535" value="3000" id="port-{{.Name}}" aria-label="Preview port">
+                <button type="button" onclick="openPreview('{{.Name}}')">Preview</button>
+              </span>
+            </div>
+          </td>
+          <td>
+            <div class="actions">
+              <a class="btn" href="/_control/sandboxes/{{.Name}}/logs" target="_blank" rel="noopener">Logs</a>
+              {{if .Suspended}}
+              <form method="post" action="/_control/sandboxes/{{.Name}}/resume"><button type="submit">Resume</button></form>
+              {{else}}
+              <form method="post" action="/_control/sandboxes/{{.Name}}/suspend"><button type="submit">Suspend</button></form>
+              {{end}}
+              <form method="post" action="/_control/sandboxes/{{.Name}}/delete" onsubmit="return confirm('Delete sandbox {{.Name}}?')"><button type="submit" class="danger">Delete</button></form>
+            </div>
+          </td>
+        </tr>
+      {{else}}
+        <tr><td colspan="4" class="muted">No ephemeral sandboxes running.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+
+    <details class="section-toggle">
+      <summary>SandboxClaims ({{len .Data.Claims}})</summary>
+      <table>
+        <thead>
+          <tr>
+            <th>Claim</th>
+            <th>WarmPool</th>
+            <th>Bound Sandbox</th>
+            <th>Ready</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+        {{range .Data.Claims}}
+          <tr>
+            <td><code>{{.Name}}</code></td>
+            <td><code>{{.WarmPoolName}}</code></td>
+            <td><code>{{if .SandboxName}}{{.SandboxName}}{{else}}-{{end}}</code></td>
+            <td><span class="badge {{if .Ready}}Ready{{else}}Starting{{end}}">{{if .Ready}}Ready{{else}}{{if .Reason}}{{.Reason}}{{else}}Pending{{end}}{{end}}</span></td>
+            <td>
+              <form method="post" action="/_control/sandboxes/{{.Name}}/delete" onsubmit="return confirm('Delete claim {{.Name}}?')"><button type="submit" class="danger">Delete</button></form>
+            </td>
+          </tr>
+        {{else}}
+          <tr><td colspan="5" class="muted">No SandboxClaims.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </details>
+  </section>
+
+  <!-- ==================== TAB 4: SETTINGS ==================== -->
+  <section class="tab-panel {{if eq .ActiveTab "settings"}}active{{end}}" data-tab-panel="settings">
+    <section class="cards">
+      {{if .PushEnabled}}
+      <div class="card">
+        <div class="muted">Web Push Notifications</div>
+        <div class="actions" style="margin-top:0.6rem;">
+          <button type="button" id="push-toggle-btn" class="primary" onclick="togglePushNotifications()">Enable Push</button>
+        </div>
+        <div class="muted" style="margin-top:0.5rem;">Receive browser notifications for Mode B approval requests and completed runs.</div>
+      </div>
+      {{end}}
+
+      <div class="card">
+        <div class="muted">Preview &amp; API</div>
+        <div class="actions" style="margin-top:0.6rem;">
+          {{if .ActivePreview}}
+          <form method="post" action="/_control/preview/clear"><button type="submit">Clear Preview ({{.ActivePreview}})</button></form>
+          {{end}}
+          <a class="btn" href="/_control/api/overview">Overview JSON</a>
+          <a class="btn" href="/_control/api/runs">Runs JSON</a>
+          <a class="btn" href="/_control/api/cronjobs">CronJobs JSON</a>
+        </div>
+      </div>
+
+      {{if .GitHubAuth}}
+      <div class="card" id="github-auth-card">
+        <div class="muted">GitHub Auth (Device Flow → credential-broker)</div>
+        {{if .GitHubAuth.DeviceFlowEnabled}}
+        <div class="actions" style="margin-top:0.6rem;">
+          <select id="github-sandbox-select" aria-label="Target sandbox">
+            {{range .Data.Sandboxes}}
+            <option value="{{.Name}}">{{.Name}}</option>
+            {{else}}
+            <option value="">(no sandbox)</option>
+            {{end}}
+          </select>
+          <button type="button" class="primary" onclick="startGitHubDeviceFlow()">GitHub Login</button>
+          <button type="button" onclick="revokeGitHubGrant()">Revoke</button>
+        </div>
+        <div id="github-device-flow-box" class="muted" style="margin-top:0.5rem;">
+          {{if eq .GitHubAuth.Flow.State "pending"}}
+          Sandbox: <code>{{.GitHubAuth.Flow.SandboxID}}</code> ·
+          Code: <strong><code>{{.GitHubAuth.Flow.UserCode}}</code></strong> ·
+          <a href="{{.GitHubAuth.Flow.VerificationURI}}" target="_blank" rel="noopener">{{.GitHubAuth.Flow.VerificationURI}}</a>
+          (waiting for authorization...)
+          {{else if eq .GitHubAuth.Flow.State "failed"}}
+          <span style="color:var(--danger);">{{.GitHubAuth.Flow.Error}}</span>
+          {{end}}
+        </div>
+        {{end}}
+      </div>
+      {{end}}
+    </section>
+
+    <h2>MCP Grants (credential-broker)</h2>
+    <form class="create" id="mcp-grant-form" onsubmit="submitMCPGrant(event)">
+      <label>
+        Sandbox
+        <select id="grant-sandbox-select" required>
           {{range .Data.Sandboxes}}
           <option value="{{.Name}}">{{.Name}}</option>
           {{else}}
           <option value="">(no sandbox)</option>
           {{end}}
         </select>
-        <button type="button" class="primary" onclick="startGitHubDeviceFlow()">GitHub でログイン (Device Flow)</button>
-        <button type="button" onclick="revokeGitHubGrant()">Revoke</button>
-      </div>
-      <div id="github-device-flow-box" class="muted" style="margin-top:0.5rem;">
-        {{if eq .GitHubAuth.Flow.State "pending"}}
-        Sandbox: <code>{{.GitHubAuth.Flow.SandboxID}}</code> ·
-        Code: <strong><code>{{.GitHubAuth.Flow.UserCode}}</code></strong> ·
-        <a href="{{.GitHubAuth.Flow.VerificationURI}}" target="_blank" rel="noopener">{{.GitHubAuth.Flow.VerificationURI}}</a>
-        (waiting for authorization...)
-        {{else if eq .GitHubAuth.Flow.State "failed"}}
-        <span style="color:var(--danger);">{{.GitHubAuth.Flow.Error}}</span>
+      </label>
+      <label>
+        Provider
+        <select id="grant-provider-select" onchange="toggleGrantFields()">
+          <option value="grafana">grafana (keyless read-only)</option>
+          <option value="github">github (App / Device Flow)</option>
+          <option value="gcp">gcp (WIF)</option>
+          <option value="slack">slack (OAuth)</option>
+        </select>
+      </label>
+      <label>
+        Profile
+        <select id="grant-profile-select">
+          <option value="read-only">read-only</option>
+          <option value="default">default</option>
+          <option value="write">write</option>
+        </select>
+      </label>
+      <label id="grant-repos-field" style="display:none;">
+        Repositories (comma-separated, optional)
+        <input id="grant-repos-input" placeholder="owner/repo1,owner/repo2">
+      </label>
+      <label id="grant-gcp-sa-field" style="display:none;">
+        GCP Service Account (optional)
+        <input id="grant-gcp-sa-input" placeholder="sa@project.iam.gserviceaccount.com">
+      </label>
+      <label id="grant-oauth-refresh-field" style="display:none;">
+        OAuth Refresh Token (Slack)
+        <input id="grant-oauth-refresh-input" type="password" placeholder="xoxe-1-...">
+      </label>
+      <label id="grant-oauth-access-field" style="display:none;">
+        OAuth Access Token (optional)
+        <input id="grant-oauth-access-input" type="password" placeholder="xoxe.xoxp-...">
+      </label>
+      <div>
+        <button type="submit" class="primary">Grant MCP</button>
+        {{if .SlackAuthEnabled}}
+        <button type="button" id="slack-oauth-btn" style="display:none;" class="primary" onclick="startSlackOAuth()">Slack Login (OAuth)</button>
         {{end}}
       </div>
-      {{end}}
-    </div>
-    {{end}}
+      <div id="mcp-grant-status" class="muted" style="grid-column: 1 / -1;"></div>
+    </form>
   </section>
-
-  <h2>Create Sandbox / Fork from Checkpoint</h2>
-  <form class="create" method="post" action="/_control/sandboxes">
-    <label>
-      Name (DNS-1123, optional)
-      <input name="name" placeholder="auto-generated if empty" pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?">
-    </label>
-    <label>
-      Template
-      <select name="template" id="template-select">
-        <option value="{{.EphemeralTemplate}}">{{.EphemeralTemplate}} (WarmPool)</option>
-        <option value="{{.PersistentTemplate}}">{{.PersistentTemplate}} (Persistent PVC)</option>
-      </select>
-    </label>
-    <label>
-      TTL (e.g. 2h, 24h, empty = none)
-      <input name="ttl" placeholder="4h">
-    </label>
-    <label>
-      Fork from Checkpoint (optional)
-      <select name="checkpoint" id="checkpoint-select">
-        <option value="">(fresh workspace)</option>
-        {{range .Data.Checkpoints}}
-        <option value="{{.Name}}">{{.Name}}{{if .SandboxName}} (from {{.SandboxName}}){{end}}</option>
-        {{end}}
-      </select>
-    </label>
-    <label>
-      Pi Preset (AGENTS.md)
-      <select name="pi_preset">
-        <option value="">default</option>
-        <option value="infra-ops">infra-ops</option>
-        <option value="code-review">code-review</option>
-      </select>
-    </label>
-    <label>
-      Pi Skills (comma-separated, empty = all)
-      <input name="pi_skills" placeholder="e.g. k8s-debug,git-review">
-    </label>
-    <label style="grid-column: 1 / -1;">
-      Extra AGENTS.md instructions (optional)
-      <textarea name="pi_extra_agents_md" rows="2" placeholder="Task-specific instructions appended to ~/.pi/agent/AGENTS.md" style="font:inherit;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);"></textarea>
-    </label>
-    <button type="submit" class="primary">Create</button>
-  </form>
-
-  <h2>Sandboxes</h2>
-  <table>
-    <thead>
-      <tr>
-        <th>Name</th>
-        <th>State</th>
-        <th>Template / Type</th>
-        <th>Preview &amp; Pi Terminal</th>
-        <th>Actions</th>
-      </tr>
-    </thead>
-    <tbody>
-    {{range .Data.Sandboxes}}
-      <tr>
-        <td>
-          <strong><code>{{.Name}}</code></strong>
-          {{if .ClaimName}}<div class="muted">Claim: <code>{{.ClaimName}}</code></div>{{end}}
-          {{if .ShutdownTime}}<div class="muted">TTL until: {{.ShutdownTime.Format "2006-01-02 15:04 UTC"}}</div>{{end}}
-          {{if $.SandboxGrants}}{{with index $.SandboxGrants .Name}}
-          <div class="actions" style="margin-top:0.35rem;">
-            {{range .}}
-            <span class="badge Ready">{{.Provider}}{{if .Profile}} ({{.Profile}}){{end}} <button type="button" style="border:none;background:none;padding:0 0 0 0.25rem;color:inherit;font-size:inherit;" title="Revoke {{.Provider}}" onclick="revokeMCPGrant('{{.SandboxID}}','{{.Provider}}')">×</button></span>
-            {{end}}
-          </div>
-          {{end}}{{end}}
-        </td>
-        <td>
-          <span class="badge {{.Phase}}">{{.Phase}}</span>
-          {{if $.AgentStatuses}}{{with index $.AgentStatuses .Name}}
-          <div class="muted">Agent: <code>{{.State}}</code>{{if .Msg}} — {{.Msg}}{{end}}</div>
-          {{end}}{{end}}
-          {{if .ReadyReason}}<div class="muted">{{.ReadyReason}}</div>{{end}}
-        </td>
-        <td>
-          <code>{{if .TemplateName}}{{.TemplateName}}{{else}}-{{end}}</code>
-          <div class="muted">{{if .Persistent}}Persistent{{else}}Ephemeral{{end}}</div>
-        </td>
-        <td>
-          <div class="actions">
-            <a class="btn" href="/preview/{{.Name}}/{{$.OpenCodePort}}/" target="_blank" rel="noopener">Open Terminal (Pi)</a>
-            <span class="preview-inline">
-              <input type="number" min="1" max="65535" value="3000" id="port-{{.Name}}" aria-label="Preview port">
-              <button type="button" onclick="openPreview('{{.Name}}')">Preview</button>
-            </span>
-          </div>
-        </td>
-        <td>
-          <div class="actions">
-            <a class="btn" href="/_control/sandboxes/{{.Name}}/logs" target="_blank" rel="noopener">Logs</a>
-            {{if .Suspended}}
-            <form method="post" action="/_control/sandboxes/{{.Name}}/resume"><button type="submit">Resume</button></form>
-            {{else}}
-            <form method="post" action="/_control/sandboxes/{{.Name}}/suspend"><button type="submit">Suspend</button></form>
-            {{end}}
-            {{if .Persistent}}
-            <form method="post" action="/_control/sandboxes/{{.Name}}/checkpoint"><button type="submit">Checkpoint</button></form>
-            {{end}}
-            <form method="post" action="/_control/sandboxes/{{.Name}}/delete" onsubmit="return confirm('Delete sandbox {{.Name}}?')"><button type="submit" class="danger">Delete</button></form>
-          </div>
-        </td>
-      </tr>
-    {{else}}
-      <tr><td colspan="5" class="muted">No sandboxes running.</td></tr>
-    {{end}}
-    </tbody>
-  </table>
-
-  <h2>MCP Grants (credential-broker)</h2>
-  <form class="create" id="mcp-grant-form" onsubmit="submitMCPGrant(event)">
-    <label>
-      Sandbox
-      <select id="grant-sandbox-select" required>
-        {{range .Data.Sandboxes}}
-        <option value="{{.Name}}">{{.Name}}</option>
-        {{else}}
-        <option value="">(no sandbox)</option>
-        {{end}}
-      </select>
-    </label>
-    <label>
-      Provider
-      <select id="grant-provider-select" onchange="toggleGrantFields()">
-        <option value="grafana">grafana (keyless read-only)</option>
-        <option value="github">github (App / Device Flow)</option>
-        <option value="gcp">gcp (WIF)</option>
-        <option value="slack">slack (OAuth)</option>
-      </select>
-    </label>
-    <label>
-      Profile
-      <select id="grant-profile-select">
-        <option value="read-only">read-only</option>
-        <option value="default">default</option>
-        <option value="write">write</option>
-      </select>
-    </label>
-    <label id="grant-repos-field" style="display:none;">
-      Repositories (comma-separated, optional)
-      <input id="grant-repos-input" placeholder="owner/repo1,owner/repo2">
-    </label>
-    <label id="grant-gcp-sa-field" style="display:none;">
-      GCP Service Account (optional)
-      <input id="grant-gcp-sa-input" placeholder="sa@project.iam.gserviceaccount.com">
-    </label>
-    <label id="grant-oauth-refresh-field" style="display:none;">
-      OAuth Refresh Token (Slack)
-      <input id="grant-oauth-refresh-input" type="password" placeholder="xoxe-1-...">
-    </label>
-    <label id="grant-oauth-access-field" style="display:none;">
-      OAuth Access Token (optional)
-      <input id="grant-oauth-access-input" type="password" placeholder="xoxe.xoxp-...">
-    </label>
-    <button type="submit" class="primary">Grant MCP</button>
-    {{if .SlackAuthEnabled}}
-    <button type="button" id="slack-oauth-btn" style="display:none;" class="primary" onclick="startSlackOAuth()">Slack でログイン (OAuth)</button>
-    {{end}}
-    <div id="mcp-grant-status" class="muted" style="grid-column: 1 / -1;"></div>
-  </form>
-
-  <h2>SandboxClaims</h2>
-  <table>
-    <thead>
-      <tr>
-        <th>Claim</th>
-        <th>WarmPool</th>
-        <th>Bound Sandbox</th>
-        <th>Ready</th>
-        <th>Actions</th>
-      </tr>
-    </thead>
-    <tbody>
-    {{range .Data.Claims}}
-      <tr>
-        <td><code>{{.Name}}</code></td>
-        <td><code>{{.WarmPoolName}}</code></td>
-        <td><code>{{if .SandboxName}}{{.SandboxName}}{{else}}-{{end}}</code></td>
-        <td><span class="badge {{if .Ready}}Ready{{else}}Starting{{end}}">{{if .Ready}}Ready{{else}}{{if .Reason}}{{.Reason}}{{else}}Pending{{end}}{{end}}</span></td>
-        <td>
-          <form method="post" action="/_control/sandboxes/{{.Name}}/delete" onsubmit="return confirm('Delete claim {{.Name}}?')"><button type="submit" class="danger">Delete</button></form>
-        </td>
-      </tr>
-    {{else}}
-      <tr><td colspan="5" class="muted">No SandboxClaims.</td></tr>
-    {{end}}
-    </tbody>
-  </table>
-
-  <h2>Checkpoints (VolumeSnapshots)</h2>
-  <table>
-    <thead>
-      <tr>
-        <th>Name</th>
-        <th>Source PVC / Sandbox</th>
-        <th>Status</th>
-        <th>Size</th>
-        <th>Actions</th>
-      </tr>
-    </thead>
-    <tbody>
-    {{range .Data.Checkpoints}}
-      <tr>
-        <td><code>{{.Name}}</code></td>
-        <td><code>{{.SourcePVC}}</code>{{if .SandboxName}} <span class="muted">({{.SandboxName}})</span>{{end}}</td>
-        <td><span class="badge {{if .ReadyToUse}}Ready{{else}}Starting{{end}}">{{if .ReadyToUse}}Ready{{else}}Creating{{end}}</span></td>
-        <td>{{if .RestoreSize}}{{.RestoreSize}}{{else}}-{{end}}</td>
-        <td>
-          <div class="actions">
-            <button type="button" onclick="selectFork('{{.Name}}')">Fork</button>
-            <form method="post" action="/_control/checkpoints/{{.Name}}/delete" onsubmit="return confirm('Delete checkpoint {{.Name}}?')"><button type="submit" class="danger">Delete</button></form>
-          </div>
-        </td>
-      </tr>
-    {{else}}
-      <tr><td colspan="5" class="muted">No VolumeSnapshot checkpoints.</td></tr>
-    {{end}}
-    </tbody>
-  </table>
 </main>
 <script>
-  function copyAttach(name, port) {
-    const cmd = `opencode attach ${window.location.origin}/preview/${name}/${port}`;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(cmd).then(() => alert(`Copied: ${cmd}`)).catch(() => prompt("Copy command:", cmd));
-    } else {
-      prompt("Copy command:", cmd);
-    }
+  function switchTab(tab) {
+    document.querySelectorAll("[data-tab-btn]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-tab-btn") === tab);
+    });
+    document.querySelectorAll("[data-tab-panel]").forEach((panel) => {
+      panel.classList.toggle("active", panel.getAttribute("data-tab-panel") === tab);
+    });
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    window.history.replaceState({}, "", url.toString());
+  }
+  function filterRuns(source) {
+    document.querySelectorAll("[data-run-filter]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-run-filter") === source);
+    });
+    document.querySelectorAll("#durable-runs-body tr[data-run-source]").forEach((row) => {
+      row.style.display = (source === "all" || row.getAttribute("data-run-source") === source) ? "" : "none";
+    });
   }
   function openPreview(name) {
     const input = document.getElementById(`port-${name}`);
@@ -382,8 +651,9 @@
     window.open(`/preview/${name}/${port}/`, "_blank", "noopener");
   }
   function selectFork(checkpoint) {
-    document.getElementById("checkpoint-select").value = checkpoint;
-    document.getElementById("template-select").value = "{{.PersistentTemplate}}";
+    switchTab("persistent");
+    const sel = document.getElementById("checkpoint-select");
+    if (sel) sel.value = checkpoint;
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   let ghPollTimer = null;

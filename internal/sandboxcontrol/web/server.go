@@ -86,8 +86,10 @@ type AutomationService interface {
 	ListRuns(ctx context.Context, limit int) ([]automation.Run, error)
 	GetRun(ctx context.Context, id string) (*automation.Run, error)
 	ListApprovalsByRun(ctx context.Context, runID string) ([]automation.Approval, error)
+	ListPendingApprovals(ctx context.Context) ([]automation.Approval, error)
 	Approve(ctx context.Context, approvalID, approvedBy string, selectedGrants map[string][]string) (*automation.Approval, error)
 	Reject(ctx context.Context, approvalID, decidedBy, feedback string) (*automation.Approval, error)
+	StartManualDurableRun(ctx context.Context, req automation.ManualDurableRunRequest) (*automation.Run, error)
 	SteerRun(ctx context.Context, runID, actor, content, whenBusy string) error
 	ListRunEvents(ctx context.Context, runID string, afterID int64) ([]automation.DurableEvent, error)
 	HasDurableRunner() bool
@@ -155,20 +157,27 @@ func (s *Server) SetCronJobManager(c CronJobManager) {
 }
 
 type dashboardView struct {
-	Data               *service.DashboardData
-	AgentStatuses      map[string]*ptysupervisor.StatusSnapshot
-	SandboxGrants      map[string][]brokerclient.Grant
-	PushEnabled        bool
-	SlackAuthEnabled   bool
-	GitHubAuth         *githubauth.StatusSnapshot
-	GitHubTokenExpires string
-	ActivePreview      string
-	UserLogin          string
-	EphemeralTemplate  string
-	PersistentTemplate string
-	OpenCodePort       int
-	Message            string
-	Error              string
+	ActiveTab           string
+	Data                *service.DashboardData
+	PersistentSandboxes []k8s.SandboxInfo
+	EphemeralSandboxes  []k8s.SandboxInfo
+	AgentStatuses       map[string]*ptysupervisor.StatusSnapshot
+	SandboxGrants       map[string][]brokerclient.Grant
+	HasDurableRunner    bool
+	Runs                []automation.Run
+	PendingApprovals    []automation.Approval
+	CronJobs            []k8s.CronJobInfo
+	PushEnabled         bool
+	SlackAuthEnabled    bool
+	GitHubAuth          *githubauth.StatusSnapshot
+	GitHubTokenExpires  string
+	ActivePreview       string
+	UserLogin           string
+	EphemeralTemplate   string
+	PersistentTemplate  string
+	OpenCodePort        int
+	Message             string
+	Error               string
 }
 
 // NewServer creates the HTTP handler tree for sandbox-control.
@@ -249,6 +258,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /_control/api/runs/{id}", s.handleGetRunAPI)
 	s.mux.HandleFunc("GET /_control/api/runs/{id}/events", s.handleRunEventsAPI)
 	s.mux.HandleFunc("POST /_control/api/runs/{id}/steer", s.handleSteerRunAPI)
+	s.mux.HandleFunc("POST /_control/durable/sessions", s.handleStartDurableSession)
 	s.mux.HandleFunc("POST /_control/api/approvals/{id}/approve", s.handleApproveAPI)
 	s.mux.HandleFunc("POST /_control/api/approvals/{id}/reject", s.handleRejectAPI)
 	s.mux.HandleFunc("POST /internal/runs/{id}/sandbox/exec", s.handleInternalSandboxProxy("/exec"))

@@ -58,7 +58,7 @@
     .tool-list { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0.5rem 0; }
     .tool-check { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; }
     .reject-row { display: flex; gap: 0.5rem; margin-top: 0.6rem; flex-wrap: wrap; }
-    .reject-row input { flex: 1; min-width: 220px; padding: 0.35rem 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
+    .reject-row input, .reject-row textarea { flex: 1; min-width: 220px; padding: 0.45rem 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
     pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; }
     code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; }
   </style>
@@ -71,8 +71,10 @@
       <div class="muted">Run <code>{{.Run.ID}}</code> · Rule <code>{{.Run.RuleName}}</code> · Source <code>{{.Run.Source}}</code></div>
     </div>
     <div class="actions">
-      <a class="btn" href="/runs">All Runs</a>
-      <a class="btn" href="/_control">Dashboard</a>
+      <a class="btn" href="/_control?tab=durable">Durable</a>
+      <a class="btn" href="/_control?tab=persistent">Persistent</a>
+      <a class="btn" href="/_control?tab=ephemeral">Ephemeral</a>
+      <a class="btn" href="/_control?tab=settings">Settings</a>
       {{if .Run.SandboxName}}
       <a class="btn primary" href="/preview/{{.Run.SandboxName}}/{{.OpenCodePort}}/">Open Terminal</a>
       {{end}}
@@ -115,18 +117,22 @@
 
   {{if .HasDurableRunner}}
   <section class="card">
-    <h2>Operator Steering (pi-durable)</h2>
+    <h2>Chat / Operator Steering (<code>pi-durable</code>)</h2>
     <form method="POST" action="/_control/api/runs/{{.Run.ID}}/steer"
           hx-post="/_control/api/runs/{{.Run.ID}}/steer"
           hx-swap="none"
           hx-on::after-request="if(event.detail.successful) this.reset()"
-          class="reject-row" style="margin-top:0;">
-      <input type="text" name="content" placeholder="Send mid-flight steering or follow-up instruction to durable runner..." required>
-      <select name="when_busy" class="btn">
-        <option value="steer">Steer (mid-flight)</option>
-        <option value="followUp">Follow-up (after turn)</option>
-      </select>
-      <button type="submit" class="btn primary">Send</button>
+          style="display:flex;flex-direction:column;gap:0.5rem;">
+      <textarea name="content" rows="3" placeholder="Send a follow-up message or mid-flight steering instruction... (Ctrl+Enter to send)" required
+                style="width:100%;padding:0.5rem 0.65rem;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;"
+                onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){this.form.requestSubmit();}"></textarea>
+      <div class="actions">
+        <select name="when_busy" class="btn">
+          <option value="followUp">Follow-up (queue after current turn)</option>
+          <option value="steer">Steer (interrupt mid-flight)</option>
+        </select>
+        <button type="submit" class="btn primary">Send</button>
+      </div>
     </form>
   </section>
 

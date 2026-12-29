@@ -148,7 +148,15 @@ func (e *Engine) GetRule(name string) (TriggerRule, bool) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	r, ok := e.rules[name]
+	if !ok && name == ManualChatRuleName {
+		return e.manualChatRuleLocked("all-readonly"), true
+	}
 	return r, ok
+}
+
+// ListPendingApprovals returns all pending Mode B approval requests.
+func (e *Engine) ListPendingApprovals(ctx context.Context) ([]Approval, error) {
+	return e.store.ListPendingApprovals(ctx)
 }
 
 // Rules returns a snapshot of all registered trigger rules.

@@ -903,3 +903,59 @@ func TestRunsPageAndManualCronJobTrigger(t *testing.T) {
 	assert.Contains(t, rec.Header().Get("Location"), "/runs?msg=")
 	assert.Equal(t, []string{"renovate-review-poller"}, cj.triggered)
 }
+
+type fakeWebDurableClient struct {
+	started []string
+}
+
+func (f *fakeWebDurableClient) StartRun(_ context.Context, runID, _, _, _ string) error {
+	f.started = append(f.started, runID)
+	return nil
+}
+func (f *fakeWebDurableClient) SubmitInput(_ context.Context, _, _, _, _ string) error { return nil }
+func (f *fakeWebDurableClient) ListEvents(_ context.Context, _ string, _ int64) ([]automation.DurableEvent, error) {
+	return nil, nil
+}
+func (f *fakeWebDurableClient) AbortRun(_ context.Context, _ string) error { return nil }
+
+func TestTabbedDashboardAndManualDurableSession(t *testing.T) {
+	store, err := automation.OpenStore(t.Context(), ":memory:")
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	durable := &fakeWebDurableClient{}
+	engine, err := automation.NewEngine(automation.EngineOptions{
+		Store:   store,
+		Durable: durable,
+	})
+	require.NoError(t, err)
+
+	fakeSvc := &fakeService{cfg: config.Default()}
+	srv, err := NewServer(fakeSvc, &fakeGHAuth{}, nil)
+	require.NoError(t, err)
+	srv.SetAutomation(engine)
+
+	// GET /_control renders the 4-tab layout with Durable active by default.
+	req := httptest.NewRequest(http.MethodGet, "/_control", nil)
+	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.Contains(t, body, `data-tab-btn="durable"`)
+	assert.Contains(t, body, `data-tab-btn="persistent"`)
+	assert.Contains(t, body, `data-tab-btn="ephemeral"`)
+	assert.Contains(t, body, `data-tab-btn="settings"`)
+	assert.Contains(t, body, `/_control/durable/sessions`)
+
+	// POST /_control/durable/sessions starts a manual durable session and redirects to /runs/{id}.
+	form := url.Values{"title": {"Check Ceph"}, "prompt": {"Inspect Ceph health"}, "preset": {"infra-readonly"}}
+	postReq := httptest.NewRequest(http.MethodPost, "/_control/durable/sessions", strings.NewReader(form.Encode()))
+	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	postReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, postReq)
+	assert.Equal(t, http.StatusSeeOther, rec.Code)
+	assert.Contains(t, rec.Header().Get("Location"), "/runs/run-")
+	require.Len(t, durable.started, 1)
+}
