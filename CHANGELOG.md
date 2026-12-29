@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.21.4](https://github.com/nakatanakatana/mytools/compare/v0.21.3...v0.21.4) - 2026-12-29
+
+### Maintenance & Others
+- feat: add pi-durable-runner, steering UI, and lazy pi-ephemeral sandbox delegation by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/592
+
 ## [v0.21.3](https://github.com/nakatanakatana/mytools/compare/v0.21.2...v0.21.3) - 2026-12-29
 
 ### Maintenance & Others
