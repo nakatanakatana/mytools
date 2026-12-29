@@ -49,6 +49,8 @@ type Config struct {
 	SlackClientID     string
 	SlackClientSecret string
 	SlackTokenURL     string
+
+	RunnerAuthToken string
 }
 
 // Parse reads environment variables and validates the result.
@@ -84,6 +86,7 @@ func Parse() (Config, error) {
 		SlackClientID:           os.Getenv("SLACK_CLIENT_ID"),
 		SlackClientSecret:       os.Getenv("SLACK_CLIENT_SECRET"),
 		SlackTokenURL:           os.Getenv("SLACK_TOKEN_URL"),
+		RunnerAuthToken:         strings.TrimSpace(os.Getenv("RUNNER_AUTH_TOKEN")),
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err

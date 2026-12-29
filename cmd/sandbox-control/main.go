@@ -148,10 +148,21 @@ func run(args []string, logger *slog.Logger) error {
 		if pushSvc != nil {
 			pushBroadcaster = pushSvc
 		}
+		var durableClient automation.DurableRunnerClient
+		if cfg.PiDurableRunnerURL != "" {
+			durableClient = automation.NewHTTPDurableRunnerClient(cfg.PiDurableRunnerURL, cfg.RunnerAuthToken)
+			logger.Info("pi-durable-runner enabled", "url", cfg.PiDurableRunnerURL)
+		}
+		var brokerGrants automation.BrokerGrantClient
+		if grantBroker != nil {
+			brokerGrants = grantBroker
+		}
 		ae, err := automation.NewEngine(automation.EngineOptions{
 			Store:     autoStore,
 			Rules:     rules,
 			Sandboxes: svc,
+			Broker:    brokerGrants,
+			Durable:   durableClient,
 			Lookup:    kubeClient,
 			Prompts:   statusCli,
 			Push:      pushBroadcaster,
@@ -169,6 +180,7 @@ func run(args []string, logger *slog.Logger) error {
 		}
 		autoEngine = ae
 		webHandler.SetAutomation(autoEngine)
+		webHandler.SetSandboxProxy(statusCli)
 	}
 
 	httpServer := &http.Server{

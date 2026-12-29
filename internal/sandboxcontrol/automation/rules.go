@@ -50,6 +50,7 @@ type RulesFile struct {
 type TriggerRule struct {
 	Name           string                 `yaml:"name"`
 	Enabled        *bool                  `yaml:"enabled,omitempty"`
+	Runner         string                 `yaml:"runner,omitempty"`
 	Match          MatchSpec              `yaml:"match"`
 	CloseOn        CloseSpec              `yaml:"close_on,omitempty"`
 	Dedupe         DedupeSpec             `yaml:"dedupe,omitempty"`
@@ -62,6 +63,11 @@ type TriggerRule struct {
 // IsEnabled reports whether the rule is active (defaults to true when omitted).
 func (r TriggerRule) IsEnabled() bool {
 	return r.Enabled == nil || *r.Enabled
+}
+
+// IsDurableRunner reports whether this rule executes via pi-durable-runner.
+func (r TriggerRule) IsDurableRunner() bool {
+	return strings.EqualFold(strings.TrimSpace(r.Runner), "pi-durable")
 }
 
 // MatchSpec matches incoming normalized events.

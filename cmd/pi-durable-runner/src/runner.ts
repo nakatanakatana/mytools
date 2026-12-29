@@ -1,0 +1,504 @@
+import { DatabaseSync } from "node:sqlite";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels, createProvider, type MutableModels } from "@earendil-works/pi-ai/models";
+import * as openaiCompletions from "@earendil-works/pi-ai/api/openai-completions";
+import {
+  Harness,
+  MemoryStorage,
+  createRegistry,
+  defineExtension,
+  defineTool,
+  section,
+  type ConversationId,
+  type Extension,
+  type Storage,
+} from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { AgentGatewayMCPClient } from "./mcp.js";
+import { SandboxExecClient } from "./sandbox-exec.js";
+
+export interface RunnerEvent {
+  id: number;
+  run_id: string;
+  timestamp: string;
+  kind: "status" | "assistant" | "tool_call" | "tool_result" | "steering" | "error";
+  title: string;
+  detail: string;
+}
+
+export interface StartRunRequest {
+  run_id: string;
+  prompt: string;
+  system_prompt?: string;
+  model?: string;
+}
+
+export interface InputRunRequest {
+  content: string;
+  when_busy?: "steer" | "followUp";
+  actor?: string;
+}
+
+export interface DurableRunnerConfig {
+  dbPath?: string; // Empty or ":memory:" uses MemoryStorage + in-memory sqlite index
+  bifrostUrl: string;
+  bifrostApiKey?: string;
+  defaultModel: string;
+  agentgatewayUrl: string;
+  sandboxControlUrl: string;
+  runnerToken: string;
+  models?: MutableModels; // Optional override for unit tests
+}
+
+const DEFAULT_SYSTEM_PROMPT = [
+  "You are a durable infrastructure operations and software engineering agent.",
+  "Use `mcp_list_tools` and `mcp_call_tool` to interact with `/mcp/k8s`, `/mcp/grafana`, `/mcp/github`, and `/mcp/approval`.",
+  "For read-only triage and Tier 1/2 MCP operations, prefer MCP tools directly without starting a sandbox.",
+  "When code edits, builds, or tests are required (e.g. cloning a repo, running `kustomize build` or `go test`, and pushing a PR), use `sandbox_bash`, `sandbox_read_file`, and `sandbox_write_file` which execute inside an isolated `pi-ephemeral` sandbox.",
+  "If a Tier 2 high-risk action or write escalation is required, call `mcp_call_tool` with server `/mcp/approval` and tool `sandbox_request_approval`.",
+  "When investigation or remediation is complete, ALWAYS call `mcp_call_tool` with server `/mcp/approval` and tool `sandbox_submit_report`.",
+].join("\n");
+
+export class DurableRunner {
+  private readonly cfg: DurableRunnerConfig;
+  private readonly harness: Harness;
+  private readonly opsExtension: Extension;
+  private readonly metaDB: DatabaseSync;
+  private readonly mcp: AgentGatewayMCPClient;
+  private readonly sandboxExec: SandboxExecClient;
+  private readonly subscribers = new Map<string, Set<(ev: RunnerEvent) => void>>();
+  private readonly convToRun = new Map<number, string>();
+  private readonly runToConv = new Map<string, ConversationId>();
+
+  private constructor(
+    cfg: DurableRunnerConfig,
+    harness: Harness,
+    opsExtension: Extension,
+    metaDB: DatabaseSync,
+    mcp: AgentGatewayMCPClient,
+    sandboxExec: SandboxExecClient,
+  ) {
+    this.cfg = cfg;
+    this.harness = harness;
+    this.opsExtension = opsExtension;
+    this.metaDB = metaDB;
+    this.mcp = mcp;
+    this.sandboxExec = sandboxExec;
+
+    // Load persisted run_id <-> conversation_id mappings on startup.
+    const rows = this.metaDB.prepare("SELECT run_id, conversation_id FROM runner_sessions").all() as Array<{
+      run_id: string;
+      conversation_id: string;
+    }>;
+    for (const row of rows) {
+      const convId = Number(row.conversation_id) as ConversationId;
+      this.runToConv.set(row.run_id, convId);
+      this.convToRun.set(Number(convId), row.run_id);
+    }
+  }
+
+  static async open(cfg: DurableRunnerConfig): Promise<DurableRunner> {
+    const useMemory = !cfg.dbPath || cfg.dbPath === ":memory:";
+    const storage: Storage = useMemory
+      ? new MemoryStorage()
+      : await openNodeSqliteStorage(cfg.dbPath!);
+
+    const metaDB = new DatabaseSync(useMemory ? ":memory:" : cfg.dbPath!);
+    if (!useMemory) {
+      metaDB.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    }
+    metaDB.exec(`
+      CREATE TABLE IF NOT EXISTS runner_sessions (
+        run_id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS runner_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS runner_events_run_idx ON runner_events(run_id, id);
+    `);
+
+    const mcp = new AgentGatewayMCPClient({
+      baseUrl: cfg.agentgatewayUrl,
+      runnerToken: cfg.runnerToken,
+    });
+    const sandboxExec = new SandboxExecClient({
+      sandboxControlUrl: cfg.sandboxControlUrl,
+      runnerToken: cfg.runnerToken,
+    });
+
+    // Late-bound reference so tool closures can record timeline events and resolve run_id.
+    let runnerRef: DurableRunner | null = null;
+    const resolveRunId = (convId: ConversationId): string => runnerRef?.convToRun.get(Number(convId)) ?? String(convId);
+    const record = (runId: string, kind: RunnerEvent["kind"], title: string, detail: string) => {
+      runnerRef?.recordEvent(runId, kind, title, detail);
+    };
+
+    const mcpListTool = defineTool({
+      name: "mcp_list_tools",
+      description: "List available MCP tools on an agentgateway MCP server (/mcp/k8s, /mcp/grafana, /mcp/github, or /mcp/approval).",
+      parameters: {
+        type: "object",
+        properties: {
+          server: {
+            type: "string",
+            enum: ["/mcp/k8s", "/mcp/grafana", "/mcp/github", "/mcp/approval"],
+            description: "MCP server path on agentgateway.",
+          },
+        },
+        required: ["server"],
+      } as const,
+      replay: "safe",
+      execute: async (rawArgs, api) => {
+        const args = rawArgs as { server: string };
+        const runId = resolveRunId(api.conversationId);
+        record(runId, "tool_call", `mcp_list_tools(${args.server})`, JSON.stringify(args));
+        const tools = await mcp.listTools(runId, args.server);
+        const text = JSON.stringify(tools, null, 2);
+        record(runId, "tool_result", `mcp_list_tools(${args.server})`, `${tools.length} tools available`);
+        return { output: [{ type: "text", text }] };
+      },
+    });
+
+    const mcpCallTool = defineTool({
+      name: "mcp_call_tool",
+      description: "Call a tool on an agentgateway MCP server (/mcp/k8s, /mcp/grafana, /mcp/github, or /mcp/approval).",
+      parameters: {
+        type: "object",
+        properties: {
+          server: {
+            type: "string",
+            enum: ["/mcp/k8s", "/mcp/grafana", "/mcp/github", "/mcp/approval"],
+            description: "MCP server path on agentgateway.",
+          },
+          tool: { type: "string", description: "MCP tool name." },
+          arguments: { type: "object", description: "Tool arguments object." },
+        },
+        required: ["server", "tool"],
+      } as const,
+      replay: "unsafe",
+      execute: async (rawArgs, api) => {
+        const args = rawArgs as { server: string; tool: string; arguments?: Record<string, unknown> };
+        const runId = resolveRunId(api.conversationId);
+        record(runId, "tool_call", `${args.server}:${args.tool}`, JSON.stringify(args.arguments ?? {}));
+        const res = await mcp.callTool(runId, args.server, args.tool, args.arguments ?? {});
+        record(
+          runId,
+          res.isError ? "error" : "tool_result",
+          `${args.server}:${args.tool}`,
+          res.text.slice(0, 2000),
+        );
+        const shouldTerminate =
+          !res.isError &&
+          args.server === "/mcp/approval" &&
+          (args.tool === "sandbox_request_approval" || args.tool === "sandbox_submit_report");
+        return {
+          output: [{ type: "text", text: res.text }],
+          isError: res.isError,
+          ...(shouldTerminate ? { control: { terminate: true } } : {}),
+        };
+      },
+    });
+
+    const sandboxBashTool = defineTool({
+      name: "sandbox_bash",
+      description: "Execute a shell command inside an isolated pi-ephemeral sandbox (/workspace). Lazily provisions the sandbox on first use.",
+      parameters: {
+        type: "object",
+        properties: {
+          command: { type: "string", description: "Shell command to run in /workspace." },
+          workdir: { type: "string", description: "Optional working directory inside /workspace." },
+          timeout_seconds: { type: "number", description: "Timeout in seconds (default 120, max 300)." },
+        },
+        required: ["command"],
+      } as const,
+      replay: "unsafe",
+      execute: async (rawArgs, api) => {
+        const args = rawArgs as { command: string; workdir?: string; timeout_seconds?: number };
+        const runId = resolveRunId(api.conversationId);
+        record(runId, "tool_call", "sandbox_bash", args.command);
+        try {
+          const res = await sandboxExec.exec(runId, args.command, args.workdir, args.timeout_seconds);
+          const out = `exit_code: ${res.exit_code}${res.timed_out ? " (timed out)" : ""}\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`;
+          record(runId, res.exit_code === 0 ? "tool_result" : "error", "sandbox_bash", out.slice(0, 2000));
+          return { output: [{ type: "text", text: out }], isError: res.exit_code !== 0 };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          record(runId, "error", "sandbox_bash", msg);
+          return { output: [{ type: "text", text: msg }], isError: true };
+        }
+      },
+    });
+
+    const sandboxReadFileTool = defineTool({
+      name: "sandbox_read_file",
+      description: "Read a file inside the isolated pi-ephemeral sandbox (/workspace).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative or /workspace-scoped path to read." },
+        },
+        required: ["path"],
+      } as const,
+      replay: "safe",
+      execute: async (rawArgs, api) => {
+        const args = rawArgs as { path: string };
+        const runId = resolveRunId(api.conversationId);
+        record(runId, "tool_call", "sandbox_read_file", args.path);
+        try {
+          const res = await sandboxExec.readFile(runId, args.path);
+          record(runId, "tool_result", "sandbox_read_file", `${res.path} (${res.size} bytes)`);
+          return { output: [{ type: "text", text: res.content }] };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          record(runId, "error", "sandbox_read_file", msg);
+          return { output: [{ type: "text", text: msg }], isError: true };
+        }
+      },
+    });
+
+    const sandboxWriteFileTool = defineTool({
+      name: "sandbox_write_file",
+      description: "Write a file inside the isolated pi-ephemeral sandbox (/workspace).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative or /workspace-scoped path to write." },
+          content: { type: "string", description: "Full file contents to write." },
+        },
+        required: ["path", "content"],
+      } as const,
+      replay: "unsafe",
+      execute: async (rawArgs, api) => {
+        const args = rawArgs as { path: string; content: string };
+        const runId = resolveRunId(api.conversationId);
+        record(runId, "tool_call", "sandbox_write_file", `${args.path} (${args.content.length} bytes)`);
+        try {
+          const res = await sandboxExec.writeFile(runId, args.path, args.content);
+          record(runId, "tool_result", "sandbox_write_file", `wrote ${res.bytes} bytes to ${res.path}`);
+          return { output: [{ type: "text", text: `Wrote ${res.bytes} bytes to ${res.path}` }] };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          record(runId, "error", "sandbox_write_file", msg);
+          return { output: [{ type: "text", text: msg }], isError: true };
+        }
+      },
+    });
+
+    const opsExtension = defineExtension({
+      name: "durable-ops",
+      tools: [mcpListTool, mcpCallTool, sandboxBashTool, sandboxReadFileTool, sandboxWriteFileTool],
+      sections: [
+        section("durable-ops-instructions", () => DEFAULT_SYSTEM_PROMPT),
+      ],
+    });
+    const registry = createRegistry();
+    registry.install(opsExtension);
+
+    const models = cfg.models ?? buildBifrostModels(cfg.bifrostUrl, cfg.bifrostApiKey ?? "", cfg.defaultModel);
+
+    const harness = await Harness.open(
+      storage,
+      {
+        models,
+        registry,
+        onReport: (report) => {
+          console.error("[pi-durable-runner] report:", report.kind, report.error);
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
+    harness.resume();
+
+    runnerRef = new DurableRunner(cfg, harness, opsExtension, metaDB, mcp, sandboxExec);
+    return runnerRef;
+  }
+
+  async startRun(req: StartRunRequest): Promise<{ run_id: string; conversation_id: string }> {
+    const existing = this.runToConv.get(req.run_id);
+    if (existing) {
+      await this.submitInput(req.run_id, { content: req.prompt, when_busy: "followUp" });
+      return { run_id: req.run_id, conversation_id: String(existing) };
+    }
+
+    const modelId = req.model?.trim() || this.cfg.defaultModel;
+    const conv = await this.harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: {
+          model: { provider: "bifrost", modelId },
+          extensions: [this.opsExtension],
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
+
+    const convId = String(conv.id);
+    this.runToConv.set(req.run_id, conv.id);
+    this.convToRun.set(Number(conv.id), req.run_id);
+    this.metaDB
+      .prepare("INSERT OR REPLACE INTO runner_sessions (run_id, conversation_id, created_at) VALUES (?, ?, ?)")
+      .run(req.run_id, convId, new Date().toISOString());
+
+    this.recordEvent(req.run_id, "status", "durable_session_started", `conversation=${convId} model=${modelId}`);
+
+    const promptText = req.system_prompt?.trim()
+      ? `${req.system_prompt.trim()}\n\n${req.prompt}`
+      : req.prompt;
+
+    const sub = await conv.submit(
+      { type: "input", content: promptText, whenBusy: "followUp" },
+      BACKGROUND_CONTEXT,
+    );
+    this.trackSubmission(req.run_id, sub);
+
+    return { run_id: req.run_id, conversation_id: convId };
+  }
+
+  async submitInput(runId: string, req: InputRunRequest): Promise<{ status: string }> {
+    const convId = this.runToConv.get(runId);
+    if (!convId) {
+      throw new Error(`unknown run_id: ${runId}`);
+    }
+    const conv = await this.harness.conversation(convId, BACKGROUND_CONTEXT);
+    if (!conv) {
+      throw new Error(`conversation not found for run_id: ${runId}`);
+    }
+    const mode = req.when_busy === "steer" ? "steer" : "followUp";
+    const actor = req.actor?.trim() ? ` (${req.actor.trim()})` : "";
+    this.recordEvent(runId, "steering", `${mode}${actor}`, req.content);
+
+    const sub = await conv.submit(
+      { type: "input", content: req.content, whenBusy: mode },
+      BACKGROUND_CONTEXT,
+    );
+    this.trackSubmission(runId, sub);
+    return { status: "accepted" };
+  }
+
+  async abortRun(runId: string): Promise<{ status: string }> {
+    const convId = this.runToConv.get(runId);
+    if (!convId) {
+      return { status: "not_found" };
+    }
+    const conv = await this.harness.conversation(convId, BACKGROUND_CONTEXT);
+    if (!conv) {
+      return { status: "not_found" };
+    }
+    await conv.abort(BACKGROUND_CONTEXT);
+    this.recordEvent(runId, "status", "aborted", "Conversation aborted by sandbox-control");
+    return { status: "aborted" };
+  }
+
+  listEvents(runId: string, afterId = 0): RunnerEvent[] {
+    return this.metaDB
+      .prepare("SELECT id, run_id, timestamp, kind, title, detail FROM runner_events WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT 500")
+      .all(runId, afterId) as unknown as RunnerEvent[];
+  }
+
+  subscribe(runId: string, listener: (ev: RunnerEvent) => void): () => void {
+    let set = this.subscribers.get(runId);
+    if (!set) {
+      set = new Set();
+      this.subscribers.set(runId, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+      if (set && set.size === 0) {
+        this.subscribers.delete(runId);
+      }
+    };
+  }
+
+  async waitForIdle(): Promise<void> {
+    await this.harness.waitForIdle(BACKGROUND_CONTEXT);
+  }
+
+  async close(): Promise<void> {
+    await this.harness.close(BACKGROUND_CONTEXT);
+    this.metaDB.close();
+  }
+
+  private trackSubmission(runId: string, sub: { wait: (ctx: typeof BACKGROUND_CONTEXT) => Promise<{ status: string }> }): void {
+    void sub
+      .wait(BACKGROUND_CONTEXT)
+      .then((settled) => {
+        this.recordEvent(runId, "status", "turn_settled", `status=${settled.status}`);
+      })
+      .catch((err) => {
+        this.recordEvent(runId, "error", "turn_failed", err instanceof Error ? err.message : String(err));
+      });
+  }
+
+  private recordEvent(runId: string, kind: RunnerEvent["kind"], title: string, detail: string): void {
+    const timestamp = new Date().toISOString();
+    const res = this.metaDB
+      .prepare("INSERT INTO runner_events (run_id, timestamp, kind, title, detail) VALUES (?, ?, ?, ?, ?)")
+      .run(runId, timestamp, kind, title, detail);
+    const ev: RunnerEvent = {
+      id: Number(res.lastInsertRowid),
+      run_id: runId,
+      timestamp,
+      kind,
+      title,
+      detail,
+    };
+    const listeners = this.subscribers.get(runId);
+    if (listeners) {
+      for (const fn of listeners) {
+        try {
+          fn(ev);
+        } catch {
+          // ignore subscriber write errors
+        }
+      }
+    }
+  }
+}
+
+export function buildBifrostModels(bifrostUrl: string, apiKey: string, defaultModel: string): MutableModels {
+  const models = createModels();
+  const baseUrl = bifrostUrl.replace(/\/+$/, "");
+  models.setProvider(
+    createProvider({
+      id: "bifrost",
+      name: "Bifrost LLM Gateway",
+      baseUrl,
+      auth: {
+        apiKey: {
+          name: "Bifrost API Key",
+          resolve: async () => ({
+            auth: { apiKey: apiKey || "bifrost-internal" },
+            source: "BIFROST_API_KEY",
+          }),
+        },
+      },
+      models: [
+        {
+          id: defaultModel,
+          name: defaultModel,
+          api: "openai-completions",
+          provider: "bifrost",
+          baseUrl,
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 128_000,
+          maxTokens: 16_384,
+        },
+      ],
+      api: {
+        stream: openaiCompletions.stream,
+        streamSimple: openaiCompletions.streamSimple,
+      },
+    }),
+  );
+  return models;
+}

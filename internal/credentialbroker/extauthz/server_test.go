@@ -402,3 +402,56 @@ func TestCheckApprovalRouteInjectsSandboxIDAndFailsClosed(t *testing.T) {
 		t.Fatalf("unknown IP approval status = %v, want PermissionDenied", denyResp.GetStatus())
 	}
 }
+
+func TestCheckRunnerTokenAuth(t *testing.T) {
+	srv, err := New(Options{
+		Resolver:        fakeResolver{err: errors.New("not a sandbox pod")},
+		Grants:          fakeGrantStore{grant: &store.Grant{SandboxID: "run-durable-1", Provider: "k8s", Owner: "automation", AllowedTools: []string{"k8s_get_pods"}, AllowedNamespaces: []string{"monitoring"}}},
+		Providers:       provider.NewRegistry(provider.NewK8s()),
+		RunnerAuthToken: "secret-runner-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Valid runner token + sandbox ID succeeds and strips runner headers.
+	req := checkRequest("10.42.1.50", "POST", "/mcp/k8s")
+	req.Attributes.Request.Http.Headers = map[string]string{
+		"x-runner-token":      "secret-runner-token",
+		"x-runner-sandbox-id": "run-durable-1",
+	}
+	resp, err := srv.Check(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.GetStatus().GetCode() != int32(codes.OK) {
+		t.Fatalf("runner token status = %v, want OK", resp.GetStatus())
+	}
+	removed := resp.GetOkResponse().GetHeadersToRemove()
+	hasTokenRemoved, hasIDRemoved := false, false
+	for _, h := range removed {
+		if h == "x-runner-token" {
+			hasTokenRemoved = true
+		}
+		if h == "x-runner-sandbox-id" {
+			hasIDRemoved = true
+		}
+	}
+	if !hasTokenRemoved || !hasIDRemoved {
+		t.Fatalf("expected runner headers to be stripped, got %v", removed)
+	}
+
+	// Wrong runner token fails closed.
+	badReq := checkRequest("10.42.1.50", "POST", "/mcp/k8s")
+	badReq.Attributes.Request.Http.Headers = map[string]string{
+		"x-runner-token":      "wrong-token",
+		"x-runner-sandbox-id": "run-durable-1",
+	}
+	badResp, err := srv.Check(t.Context(), badReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if badResp.GetStatus().GetCode() != int32(codes.PermissionDenied) {
+		t.Fatalf("bad runner token status = %v, want PermissionDenied", badResp.GetStatus())
+	}
+}

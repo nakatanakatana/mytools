@@ -129,6 +129,25 @@ ENV HOME=/home/pi
 ENTRYPOINT ["/usr/local/bin/pty-supervisor"]
 CMD ["--", "pi"]
 
+# pi-durable-runner image (Node.js + @earendil-works/pi-durable + SQLite WAL)
+FROM docker.io/library/node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS pi-durable-runner-build
+WORKDIR /app
+COPY cmd/pi-durable-runner/package.json cmd/pi-durable-runner/package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY cmd/pi-durable-runner/tsconfig.json ./
+COPY cmd/pi-durable-runner/src ./src
+RUN npm run build && npm prune --omit=dev --ignore-scripts
+
+FROM docker.io/library/node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS pi-durable-runner
+WORKDIR /app
+COPY --from=pi-durable-runner-build /app/package.json ./
+COPY --from=pi-durable-runner-build /app/node_modules ./node_modules
+COPY --from=pi-durable-runner-build /app/dist ./dist
+RUN mkdir -p /var/lib/pi-durable && chown -R 1000:1000 /app /var/lib/pi-durable
+USER 1000:1000
+ENV NODE_ENV=production
+ENTRYPOINT ["node", "/app/dist/index.js"]
+
 # all apps image
 FROM base AS mytools
 COPY --from=builder-from /app/output /app
