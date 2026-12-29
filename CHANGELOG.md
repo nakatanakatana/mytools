@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.21.6](https://github.com/nakatanakatana/mytools/compare/v0.21.5...v0.21.6) - 2026-12-29
+
+### Maintenance & Others
+- feat(sandbox-control): add CronJob event endpoint, trigger CLI, and manual UI run by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/601
+
 ## [v0.21.5](https://github.com/nakatanakatana/mytools/compare/v0.21.4...v0.21.5) - 2026-12-29
 
 ### Maintenance & Others
