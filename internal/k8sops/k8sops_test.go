@@ -138,6 +138,18 @@ func newTestServer(t *testing.T, maxTier int, readyFn func(context.Context) erro
 	})
 }
 
+type testRPCError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type testRPCResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *testRPCError   `json:"error,omitempty"`
+}
+
 func int32Ptr(v int32) *int32 { return &v }
 
 func postRPCWithHeaders(t *testing.T, srv http.Handler, body any, headers map[string]string) *httptest.ResponseRecorder {
@@ -190,7 +202,7 @@ func TestMCPProtocolAndTierEnforcement(t *testing.T) {
 		"params":  map[string]any{"protocolVersion": "2025-03-26"},
 	})
 	assert.Equal(t, http.StatusOK, rec.Code)
-	var initResp jsonRPCResponse
+	var initResp testRPCResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &initResp))
 	assert.Nil(t, initResp.Error)
 
@@ -231,7 +243,7 @@ func TestMCPProtocolAndTierEnforcement(t *testing.T) {
 		"params":  map[string]any{"name": "flux_reconcile", "arguments": map[string]any{}},
 	})
 	assert.Equal(t, http.StatusOK, rec.Code)
-	var blockedResp jsonRPCResponse
+	var blockedResp testRPCResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &blockedResp))
 	require.NotNil(t, blockedResp.Error)
 	assert.Contains(t, blockedResp.Error.Message, "exceeds max tier")
@@ -292,7 +304,7 @@ func TestTier1AndTier2ToolsAndNamespaceScopeEnforcement(t *testing.T) {
 				} `json:"content"`
 				IsError bool `json:"isError"`
 			} `json:"result"`
-			Error *jsonRPCError `json:"error"`
+			Error *testRPCError `json:"error"`
 		}
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 		require.Nil(t, resp.Error, "unexpected jsonrpc error: %+v", resp.Error)

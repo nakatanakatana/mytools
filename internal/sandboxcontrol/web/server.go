@@ -23,7 +23,7 @@ import (
 	"github.com/nakatanakatana/mytools/internal/webpush"
 )
 
-//go:embed templates/index.html templates/runs.html templates/run_detail.html templates/sw.js templates/manifest.json
+//go:embed templates/index.html templates/runs.html templates/run_detail.html templates/sw.js templates/manifest.json templates/htmx.min.js
 var templateFS embed.FS
 
 // ControlService is the subset of service.Service needed by the HTTP layer.
@@ -202,6 +202,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
 	s.mux.HandleFunc("GET /sw.js", s.handleServiceWorker)
 	s.mux.HandleFunc("GET /manifest.json", s.handleManifest)
+	s.mux.HandleFunc("GET /_control/static/htmx.min.js", s.handleHTMXScript)
 	s.mux.HandleFunc("GET /_control", s.handleDashboard)
 	s.mux.HandleFunc("GET /_control/{$}", s.handleDashboard)
 	s.mux.HandleFunc("GET /_control/api/overview", s.handleOverviewJSON)
@@ -230,6 +231,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /runs/{id}", s.handleRunDetailPage)
 	s.mux.HandleFunc("GET /_control/runs", s.handleRunsPage)
 	s.mux.HandleFunc("GET /_control/runs/{id}", s.handleRunDetailPage)
+	s.mux.HandleFunc("GET /_control/runs/{id}/timeline", s.handleRunTimelinePartial)
 	s.mux.HandleFunc("GET /_control/api/runs", s.handleListRunsAPI)
 	s.mux.HandleFunc("GET /_control/api/runs/{id}", s.handleGetRunAPI)
 	s.mux.HandleFunc("GET /_control/api/runs/{id}/events", s.handleRunEventsAPI)

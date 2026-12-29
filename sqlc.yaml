@@ -14,3 +14,10 @@ sql:
       go:
         package: storesqlc
         out: cmd/nostr-relay/store/sqlc
+  - engine: sqlite
+    schema: internal/sandboxcontrol/automation/sql/schema.sql
+    queries: internal/sandboxcontrol/automation/sql/query.sql
+    gen:
+      go:
+        package: automationsqlc
+        out: internal/sandboxcontrol/automation/sqlc

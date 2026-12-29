@@ -7,18 +7,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
-	serverName               = "k8s-ops-mcp"
-	serverVersion            = "0.2.0"
-	defaultMCPProtocol       = "2025-03-26"
-	HeaderAllowedNamespaces  = "X-K8s-Allowed-Namespaces"
+	serverName              = "k8s-ops-mcp"
+	serverVersion           = "0.2.0"
+	HeaderAllowedNamespaces = "X-K8s-Allowed-Namespaces"
 )
 
 type ctxKeyAllowedNamespaces struct{}
@@ -119,10 +120,10 @@ type Options struct {
 // Server serves Streamable HTTP MCP requests alongside /healthz and /readyz.
 type Server struct {
 	maxTier int
-	tools   []ToolDefinition
 	toolMap map[string]ToolDefinition
 	ready   func(ctx context.Context) error
 	logger  *slog.Logger
+	mcpHTTP http.Handler
 	mux     *http.ServeMux
 }
 
@@ -137,14 +138,100 @@ func NewServer(opts Options) *Server {
 	}
 	s := &Server{
 		maxTier: opts.MaxTier,
-		tools:   opts.Tools,
 		toolMap: toolMap,
 		ready:   opts.Ready,
 		logger:  opts.Logger,
 		mux:     http.NewServeMux(),
 	}
+
+	mcpSrv := mcp.NewServer(&mcp.Implementation{
+		Name:    serverName,
+		Version: serverVersion,
+	}, nil)
+	mcpSrv.AddReceivingMiddleware(s.tierCheckMiddleware)
+
+	for _, t := range opts.Tools {
+		if t.Tier > opts.MaxTier {
+			continue
+		}
+		tool := t
+		mcpSrv.AddTool(&mcp.Tool{
+			Name:        tool.Name,
+			Description: tool.Description,
+			InputSchema: tool.InputSchema,
+		}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return s.invokeTool(ctx, tool, req.Params.Arguments)
+		})
+	}
+
+	s.mcpHTTP = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return mcpSrv
+	}, &mcp.StreamableHTTPOptions{
+		Stateless:                  true,
+		JSONResponse:               true,
+		DisableLocalhostProtection: true,
+	})
 	s.routes()
 	return s
+}
+
+func (s *Server) tierCheckMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if method == "tools/call" {
+			if callReq, ok := req.(*mcp.CallToolRequest); ok {
+				if tool, exists := s.toolMap[callReq.Params.Name]; exists && tool.Tier > s.maxTier {
+					s.logger.Warn("tool call blocked by max tier", "tool", tool.Name, "tier", tool.Tier, "max_tier", s.maxTier)
+					return nil, &jsonrpc.Error{
+						Code:    jsonrpc.CodeInvalidParams,
+						Message: fmt.Sprintf("tool %q (tier %d) exceeds max tier %d", tool.Name, tool.Tier, s.maxTier),
+					}
+				}
+			}
+		}
+		return next(ctx, method, req)
+	}
+}
+
+func (s *Server) invokeTool(ctx context.Context, tool ToolDefinition, rawArgs json.RawMessage) (*mcp.CallToolResult, error) {
+	audit := &toolAuditInfo{}
+	callCtx := withAuditInfo(ctx, audit)
+	allowedNS := allowedNamespacesFromContext(ctx)
+
+	start := time.Now()
+	result, err := tool.Handler(callCtx, rawArgs)
+	duration := time.Since(start)
+
+	logAttrs := []any{
+		"tool", tool.Name,
+		"tier", tool.Tier,
+		"namespace", audit.Namespace,
+		"resource", audit.Resource,
+		"allowed_namespaces", allowedNS,
+		"duration_ms", duration.Milliseconds(),
+	}
+	for k, v := range audit.Extra {
+		logAttrs = append(logAttrs, k, v)
+	}
+
+	if err != nil {
+		s.logger.Info("mcp tool call", append(logAttrs, "is_error", true, "error", err.Error())...)
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
+			IsError: true,
+		}, nil
+	}
+
+	text, err := formatToolResult(result)
+	if err != nil {
+		return nil, &jsonrpc.Error{
+			Code:    jsonrpc.CodeInternalError,
+			Message: fmt.Sprintf("encode tool result: %v", err),
+		}
+	}
+	s.logger.Info("mcp tool call", append(logAttrs, "is_error", false)...)
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: text}},
+	}, nil
 }
 
 func (s *Server) routes() {
@@ -188,232 +275,16 @@ func (s *Server) handleMCPDelete(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-type jsonRPCRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
-
-type jsonRPCResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Result  any             `json:"result,omitempty"`
-	Error   *jsonRPCError   `json:"error,omitempty"`
-}
-
-type jsonRPCError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, jsonRPCResponse{
-			JSONRPC: "2.0",
-			Error:   &jsonRPCError{Code: -32700, Message: "failed to read request body"},
-		})
-		return
-	}
-	trimmed := trimLeftSpace(raw)
-	if len(trimmed) == 0 {
-		writeJSON(w, http.StatusBadRequest, jsonRPCResponse{
-			JSONRPC: "2.0",
-			Error:   &jsonRPCError{Code: -32700, Message: "empty request body"},
-		})
-		return
-	}
-
 	ctx := withAllowedNamespaces(r.Context(), parseAllowedNamespacesHeader(r.Header.Get(HeaderAllowedNamespaces)))
-
-	if trimmed[0] == '[' {
-		var batch []jsonRPCRequest
-		if err := json.Unmarshal(trimmed, &batch); err != nil {
-			writeJSON(w, http.StatusBadRequest, jsonRPCResponse{
-				JSONRPC: "2.0",
-				Error:   &jsonRPCError{Code: -32700, Message: "invalid JSON-RPC batch"},
-			})
-			return
-		}
-		responses := make([]jsonRPCResponse, 0, len(batch))
-		for _, req := range batch {
-			if resp := s.dispatch(ctx, req); resp != nil {
-				responses = append(responses, *resp)
-			}
-		}
-		if len(responses) == 0 {
-			w.WriteHeader(http.StatusAccepted)
-			return
-		}
-		writeJSON(w, http.StatusOK, responses)
-		return
+	req := r.Clone(ctx)
+	if strings.TrimSpace(req.Header.Get("Content-Type")) == "" {
+		req.Header.Set("Content-Type", "application/json")
 	}
-
-	var req jsonRPCRequest
-	if err := json.Unmarshal(trimmed, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, jsonRPCResponse{
-			JSONRPC: "2.0",
-			Error:   &jsonRPCError{Code: -32700, Message: "invalid JSON-RPC request"},
-		})
-		return
+	if strings.TrimSpace(req.Header.Get("Accept")) == "" {
+		req.Header.Set("Accept", "application/json, text/event-stream")
 	}
-	resp := s.dispatch(ctx, req)
-	if resp == nil {
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	writeJSON(w, http.StatusOK, resp)
-}
-
-func (s *Server) dispatch(ctx context.Context, req jsonRPCRequest) *jsonRPCResponse {
-	isNotification := len(req.ID) == 0 || string(req.ID) == "null"
-	if req.JSONRPC != "" && req.JSONRPC != "2.0" {
-		if isNotification {
-			return nil
-		}
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &jsonRPCError{Code: -32600, Message: "unsupported jsonrpc version"},
-		}
-	}
-
-	switch req.Method {
-	case "initialize":
-		var params struct {
-			ProtocolVersion string `json:"protocolVersion"`
-		}
-		_ = json.Unmarshal(req.Params, &params)
-		proto := params.ProtocolVersion
-		if proto == "" {
-			proto = defaultMCPProtocol
-		}
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result: map[string]any{
-				"protocolVersion": proto,
-				"capabilities": map[string]any{
-					"tools": map[string]any{"listChanged": false},
-				},
-				"serverInfo": map[string]any{
-					"name":    serverName,
-					"version": serverVersion,
-				},
-			},
-		}
-	case "notifications/initialized", "notifications/cancelled":
-		return nil
-	case "ping":
-		if isNotification {
-			return nil
-		}
-		return &jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
-	case "tools/list":
-		exposed := make([]ToolDefinition, 0, len(s.tools))
-		for _, t := range s.tools {
-			if t.Tier <= s.maxTier {
-				exposed = append(exposed, t)
-			}
-		}
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result:  map[string]any{"tools": exposed},
-		}
-	case "tools/call":
-		return s.handleToolCall(ctx, req)
-	default:
-		if isNotification {
-			return nil
-		}
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &jsonRPCError{Code: -32601, Message: fmt.Sprintf("method %q not found", req.Method)},
-		}
-	}
-}
-
-func (s *Server) handleToolCall(ctx context.Context, req jsonRPCRequest) *jsonRPCResponse {
-	var params struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-	}
-	if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &jsonRPCError{Code: -32602, Message: "invalid tools/call params"},
-		}
-	}
-	tool, ok := s.toolMap[params.Name]
-	if !ok {
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &jsonRPCError{Code: -32602, Message: fmt.Sprintf("unknown tool %q", params.Name)},
-		}
-	}
-	if tool.Tier > s.maxTier {
-		s.logger.Warn("tool call blocked by max tier", "tool", tool.Name, "tier", tool.Tier, "max_tier", s.maxTier)
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &jsonRPCError{Code: -32602, Message: fmt.Sprintf("tool %q (tier %d) exceeds max tier %d", tool.Name, tool.Tier, s.maxTier)},
-		}
-	}
-
-	audit := &toolAuditInfo{}
-	callCtx := withAuditInfo(ctx, audit)
-	allowedNS := allowedNamespacesFromContext(ctx)
-
-	start := time.Now()
-	result, err := tool.Handler(callCtx, params.Arguments)
-	duration := time.Since(start)
-
-	logAttrs := []any{
-		"tool", tool.Name,
-		"tier", tool.Tier,
-		"namespace", audit.Namespace,
-		"resource", audit.Resource,
-		"allowed_namespaces", allowedNS,
-		"duration_ms", duration.Milliseconds(),
-	}
-	for k, v := range audit.Extra {
-		logAttrs = append(logAttrs, k, v)
-	}
-
-	if err != nil {
-		s.logger.Info("mcp tool call", append(logAttrs, "is_error", true, "error", err.Error())...)
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result: map[string]any{
-				"content": []map[string]any{{"type": "text", "text": err.Error()}},
-				"isError": true,
-			},
-		}
-	}
-
-	text, err := formatToolResult(result)
-	if err != nil {
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Error:   &jsonRPCError{Code: -32603, Message: fmt.Sprintf("encode tool result: %v", err)},
-		}
-	}
-	s.logger.Info("mcp tool call", append(logAttrs, "is_error", false)...)
-	return &jsonRPCResponse{
-		JSONRPC: "2.0",
-		ID:      req.ID,
-		Result: map[string]any{
-			"content": []map[string]any{{"type": "text", "text": text}},
-			"isError": false,
-		},
-	}
+	s.mcpHTTP.ServeHTTP(w, req)
 }
 
 func formatToolResult(v any) (string, error) {

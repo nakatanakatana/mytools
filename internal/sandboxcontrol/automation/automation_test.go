@@ -408,7 +408,8 @@ func TestModeBApprovalMCPApproveAutoRevokeAndReject(t *testing.T) {
 	rec = httptest.NewRecorder()
 	engine.ServeMCPApproval(rec, mcpReq)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `"isError":false`)
+	assert.NotContains(t, rec.Body.String(), `"isError":true`)
+	assert.Contains(t, rec.Body.String(), `approval_id`)
 
 	run, err = engine.GetRun(t.Context(), res.RunID)
 	require.NoError(t, err)

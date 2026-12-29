@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -86,6 +87,9 @@ type Engine struct {
 
 	mu    sync.RWMutex
 	rules map[string]TriggerRule
+
+	mcpOnce sync.Once
+	mcpHTTP http.Handler
 }
 
 // NewEngine constructs an automation Engine.
