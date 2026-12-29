@@ -116,6 +116,9 @@ jobs:
           - name: pi-sandbox
             context: .
             target: pi-sandbox
+          - name: pi-durable-runner
+            context: .
+            target: pi-durable-runner
           - name: nostr-client
             context: .
             target: nostr-client
@@ -185,6 +188,7 @@ jobs:
           - credential-broker
           - k8s-ops-mcp
           - pi-sandbox
+          - pi-durable-runner
           - nostr-client
     runs-on: ubuntu-latest
     steps:

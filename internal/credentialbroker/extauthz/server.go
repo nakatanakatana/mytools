@@ -3,6 +3,7 @@ package extauthz
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,19 +32,21 @@ type GrantStore interface {
 
 // Options configures the extAuthz server.
 type Options struct {
-	Resolver  caller.Resolver
-	Grants    GrantStore
-	Providers *provider.Registry
-	Logger    *slog.Logger
+	Resolver        caller.Resolver
+	Grants          GrantStore
+	Providers       *provider.Registry
+	RunnerAuthToken string
+	Logger          *slog.Logger
 }
 
 // Server implements envoy.service.auth.v3.Authorization.
 type Server struct {
 	authv3.UnimplementedAuthorizationServer
-	resolver  caller.Resolver
-	grants    GrantStore
-	providers *provider.Registry
-	log       *slog.Logger
+	resolver    caller.Resolver
+	grants      GrantStore
+	providers   *provider.Registry
+	runnerToken string
+	log         *slog.Logger
 }
 
 // New constructs the extAuthz server.
@@ -60,7 +63,13 @@ func New(opts Options) (*Server, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Server{resolver: opts.Resolver, grants: opts.Grants, providers: opts.Providers, log: opts.Logger}, nil
+	return &Server{
+		resolver:    opts.Resolver,
+		grants:      opts.Grants,
+		providers:   opts.Providers,
+		runnerToken: strings.TrimSpace(opts.RunnerAuthToken),
+		log:         opts.Logger,
+	}, nil
 }
 
 // Register registers the Authorization service and grpc.health.v1 on a gRPC
@@ -89,9 +98,14 @@ func (s *Server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 	if sourceIP == "" {
 		return s.deny("missing source IP", logArgs...), nil
 	}
+	usedRunnerAuth := false
 	identity, err := s.resolver.Resolve(ctx, sourceIP)
 	if err != nil || identity == nil || identity.SandboxID == "" {
-		return s.deny("unknown sandbox caller", logArgs...), nil
+		identity = s.resolveRunnerIdentity(httpReq.GetHeaders())
+		if identity == nil {
+			return s.deny("unknown sandbox caller", logArgs...), nil
+		}
+		usedRunnerAuth = true
 	}
 	logArgs = append(logArgs, "sandbox_id", identity.SandboxID, "pod", identity.PodName, "namespace", identity.Namespace)
 
@@ -106,6 +120,10 @@ func (s *Server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 			return s.deny("metadata encode failed", logArgs...), nil
 		}
 		s.log.Info("ext_authz decision", append(logArgs, "provider", "approval", "decision", "allow")...)
+		removeHeaders := []string{"authorization"}
+		if usedRunnerAuth {
+			removeHeaders = append(removeHeaders, "x-runner-token", "x-runner-sandbox-id")
+		}
 		return &authv3.CheckResponse{
 			Status:          &status.Status{Code: int32(codes.OK)},
 			DynamicMetadata: metadataStruct,
@@ -115,7 +133,7 @@ func (s *Server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 						Header:       &corev3.HeaderValue{Key: "x-sandbox-id", Value: identity.SandboxID},
 						AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
 					}},
-					HeadersToRemove: []string{"authorization"},
+					HeadersToRemove: removeHeaders,
 				},
 			},
 		}, nil
@@ -167,6 +185,9 @@ func (s *Server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 	}
 
 	okResponse := &authv3.OkHttpResponse{}
+	if usedRunnerAuth {
+		okResponse.HeadersToRemove = append(okResponse.HeadersToRemove, "x-runner-token", "x-runner-sandbox-id")
+	}
 	if result.Authorization != "" {
 		okResponse.Headers = append(okResponse.Headers, &corev3.HeaderValueOption{
 			Header:       &corev3.HeaderValue{Key: "authorization", Value: result.Authorization},
@@ -223,6 +244,33 @@ func isApprovalPath(path string) bool {
 		path = path[:i]
 	}
 	return pathMatches(strings.ToLower(path), "/mcp/approval")
+}
+
+func (s *Server) resolveRunnerIdentity(headers map[string]string) *caller.Identity {
+	if s.runnerToken == "" || len(headers) == 0 {
+		return nil
+	}
+	var token, sandboxID string
+	for k, v := range headers {
+		switch strings.ToLower(k) {
+		case "x-runner-token":
+			token = strings.TrimSpace(v)
+		case "x-runner-sandbox-id":
+			sandboxID = strings.TrimSpace(v)
+		}
+	}
+	if token == "" || sandboxID == "" {
+		return nil
+	}
+	if subtle.ConstantTimeCompare([]byte(token), []byte(s.runnerToken)) != 1 {
+		return nil
+	}
+	return &caller.Identity{
+		SandboxID: sandboxID,
+		Owner:     "automation",
+		PodName:   "pi-durable-runner",
+		Namespace: "agent-sandbox-system",
+	}
 }
 
 func cleanNamespaces(in []string) []string {

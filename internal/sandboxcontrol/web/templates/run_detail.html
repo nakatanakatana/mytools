@@ -50,6 +50,10 @@
     .approval-box { border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem; margin-top: 0.75rem; background: var(--bg); }
     .approval-box h3 { margin: 0.9rem 0 0.35rem; font-size: 0.95rem; }
     .approval-text { margin: 0; white-space: pre-wrap; word-break: break-word; line-height: 1.6; font-size: 0.95rem; }
+    .timeline { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+    .timeline-item { border: 1px solid var(--border); border-radius: 6px; padding: 0.55rem 0.75rem; background: var(--bg); font-size: 0.88rem; }
+    .timeline-head { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.25rem; }
+    .timeline-detail { margin: 0; white-space: pre-wrap; word-break: break-word; color: var(--muted); font-size: 0.85rem; }
     .tool-list { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0.5rem 0; }
     .tool-check { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; }
     .reject-row { display: flex; gap: 0.5rem; margin-top: 0.6rem; flex-wrap: wrap; }
@@ -106,6 +110,91 @@
     <h2>Summary</h2>
     <div class="approval-text">{{.Run.SummaryMD}}</div>
   </section>
+  {{end}}
+
+  {{if .HasDurableRunner}}
+  <section class="card">
+    <h2>Operator Steering (pi-durable)</h2>
+    <form method="POST" action="/_control/api/runs/{{.Run.ID}}/steer" class="reject-row" style="margin-top:0;">
+      <input type="text" name="content" placeholder="Send mid-flight steering or follow-up instruction to durable runner..." required>
+      <select name="when_busy" class="btn">
+        <option value="steer">Steer (mid-flight)</option>
+        <option value="followUp">Follow-up (after turn)</option>
+      </select>
+      <button type="submit" class="btn primary">Send</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Execution Timeline</h2>
+    <ul id="durable-timeline" class="timeline">
+      {{range .DurableEvents}}
+      <li class="timeline-item" data-id="{{.ID}}">
+        <div class="timeline-head">
+          <div><span class="badge">{{.Kind}}</span> <strong>{{.Title}}</strong></div>
+          <span class="muted">{{.Timestamp}}</span>
+        </div>
+        {{if .Detail}}<div class="timeline-detail">{{.Detail}}</div>{{end}}
+      </li>
+      {{else}}
+      <li class="muted" id="timeline-empty">No durable events recorded yet.</li>
+      {{end}}
+    </ul>
+  </section>
+  <script>
+  (function() {
+    const list = document.getElementById('durable-timeline');
+    if (!list) return;
+    let lastId = 0;
+    list.querySelectorAll('[data-id]').forEach(el => {
+      const id = Number(el.getAttribute('data-id')) || 0;
+      if (id > lastId) lastId = id;
+    });
+    const runStatus = {{.Run.Status}};
+    if (runStatus !== 'running' && runStatus !== 'waiting_approval' && runStatus !== 'queued') return;
+    setInterval(async () => {
+      try {
+        const res = await fetch('/_control/api/runs/{{.Run.ID}}/events?after=' + lastId);
+        if (!res.ok) return;
+        const data = await res.json();
+        const events = data.events || [];
+        if (!events.length) return;
+        const empty = document.getElementById('timeline-empty');
+        if (empty) empty.remove();
+        for (const ev of events) {
+          if (ev.id <= lastId) continue;
+          lastId = ev.id;
+          const li = document.createElement('li');
+          li.className = 'timeline-item';
+          li.setAttribute('data-id', String(ev.id));
+          const head = document.createElement('div');
+          head.className = 'timeline-head';
+          const left = document.createElement('div');
+          const badge = document.createElement('span');
+          badge.className = 'badge';
+          badge.textContent = ev.kind || 'status';
+          const title = document.createElement('strong');
+          title.textContent = ' ' + (ev.title || '');
+          left.appendChild(badge);
+          left.appendChild(title);
+          const ts = document.createElement('span');
+          ts.className = 'muted';
+          ts.textContent = ev.timestamp || '';
+          head.appendChild(left);
+          head.appendChild(ts);
+          li.appendChild(head);
+          if (ev.detail) {
+            const d = document.createElement('div');
+            d.className = 'timeline-detail';
+            d.textContent = ev.detail;
+            li.appendChild(d);
+          }
+          list.appendChild(li);
+        }
+      } catch (_) {}
+    }, 3000);
+  })();
+  </script>
   {{end}}
 
   {{if .Approvals}}

@@ -806,3 +806,146 @@ rules:
 	assert.Equal(t, ApprovalStatusExpired, expiredApr.Status)
 	assert.Contains(t, env.deleted, "sb-expire")
 }
+
+type fakeDurableRunner struct {
+	mu      sync.Mutex
+	started []string
+	inputs  []string
+	aborted []string
+	events  []DurableEvent
+}
+
+func (f *fakeDurableRunner) StartRun(_ context.Context, runID, prompt, _, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.started = append(f.started, runID+":"+prompt)
+	return nil
+}
+
+func (f *fakeDurableRunner) SubmitInput(_ context.Context, runID, content, whenBusy, actor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.inputs = append(f.inputs, runID+":"+whenBusy+":"+actor+":"+content)
+	return nil
+}
+
+func (f *fakeDurableRunner) AbortRun(_ context.Context, runID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.aborted = append(f.aborted, runID)
+	return nil
+}
+
+func (f *fakeDurableRunner) ListEvents(_ context.Context, _ string, _ int64) ([]DurableEvent, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]DurableEvent(nil), f.events...), nil
+}
+
+type fakeBrokerGrants struct {
+	mu      sync.Mutex
+	grants  map[string]brokerclient.GrantRequest
+	deleted []string
+}
+
+func (f *fakeBrokerGrants) PutGrant(_ context.Context, sandboxID, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.grants == nil {
+		f.grants = map[string]brokerclient.GrantRequest{}
+	}
+	f.grants[sandboxID+"/"+provider] = req
+	return &brokerclient.Grant{SandboxID: sandboxID, Provider: provider, AllowedTools: req.AllowedTools}, nil
+}
+
+func (f *fakeBrokerGrants) DeleteGrant(_ context.Context, sandboxID, provider string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.grants, sandboxID+"/"+provider)
+	f.deleted = append(f.deleted, sandboxID+"/"+provider)
+	return nil
+}
+
+func TestDurableRunnerLifecycleSteerAndLazySandbox(t *testing.T) {
+	store, err := OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	rules, err := ParseRulesYAML([]byte(`
+rules:
+  - name: mimir-durable
+    enabled: true
+    runner: pi-durable
+    match:
+      source: alertmanager
+      event_type: alert.firing
+    sandbox:
+      template: pi-ephemeral
+      ttl: 30m
+    initial_grants:
+      k8s:
+        allowed_tools: ["k8s_get_*", "flux_reconcile"]
+    approval_policy:
+      allowed_escalation:
+        k8s: ["k8s_rollout_restart"]
+      grant_ttl: 10m
+      wait_ttl: 72h
+    prompt_template: "Investigate {{ .title }}"
+`))
+	require.NoError(t, err)
+
+	env := newFakeEnv()
+	durable := &fakeDurableRunner{
+		events: []DurableEvent{{ID: 1, Kind: "tool_call", Title: "/mcp/k8s:k8s_get_pods"}},
+	}
+	broker := &fakeBrokerGrants{}
+	engine, err := NewEngine(EngineOptions{
+		Store:        store,
+		Rules:        rules,
+		Sandboxes:    env,
+		Broker:       broker,
+		Durable:      durable,
+		Lookup:       env,
+		SyncDispatch: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, engine.EnsureInitialAlertmanagerHook(t.Context(), "hook-dur", "secret-dur"))
+
+	// Trigger run: starts in pi-durable-runner with ZERO sandbox created.
+	amPayload := []byte(`{"status":"firing","groupKey":"dur-1","commonLabels":{"alertname":"PodCrash","namespace":"app","severity":"warning"}}`)
+	res, status, err := engine.HandleWebhook(t.Context(), "hook-dur", "Bearer secret-dur", "", amPayload)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, status)
+	assert.Empty(t, env.created, "durable run should not eagerly create a sandbox pod")
+	require.Len(t, durable.started, 1)
+	assert.Contains(t, broker.grants[res.RunID+"/k8s"].AllowedTools, "flux_reconcile")
+
+	// Operator steering forwards to pi-durable-runner.
+	require.NoError(t, engine.SteerRun(t.Context(), res.RunID, "alice@example.com", "check logs first", "steer"))
+	require.Len(t, durable.inputs, 1)
+	assert.Contains(t, durable.inputs[0], ":steer:alice@example.com:check logs first")
+
+	// Approval escalates grant in broker and sends followUp to pi-durable-runner without touching K8s sandboxes.
+	apr, err := engine.RequestApproval(t.Context(), res.RunID, RequestApprovalInput{
+		RootCause:       "stuck pod",
+		Plan:            "restart deployment",
+		RequestedGrants: map[string][]string{"k8s": {"k8s_rollout_restart"}},
+	})
+	require.NoError(t, err)
+	_, err = engine.Approve(t.Context(), apr.ID, "alice@example.com", nil)
+	require.NoError(t, err)
+	assert.Contains(t, broker.grants[res.RunID+"/k8s"].AllowedTools, "k8s_rollout_restart")
+	assert.Empty(t, env.created)
+
+	// Lazy sandbox creation happens ONLY when EnsureRunSandbox is called (e.g. bash/file edit).
+	sb, err := engine.EnsureRunSandbox(t.Context(), res.RunID)
+	require.NoError(t, err)
+	assert.NotEmpty(t, sb.Name)
+	require.Len(t, env.created, 1)
+	assert.Equal(t, "pi-ephemeral", env.created[0].Template)
+
+	// Events list delegates to pi-durable-runner.
+	events, err := engine.ListRunEvents(t.Context(), res.RunID, 0)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+}

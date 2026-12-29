@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -90,6 +91,15 @@ type AutomationService interface {
 	ListApprovalsByRun(ctx context.Context, runID string) ([]automation.Approval, error)
 	Approve(ctx context.Context, approvalID, approvedBy string, selectedGrants map[string][]string) (*automation.Approval, error)
 	Reject(ctx context.Context, approvalID, decidedBy, feedback string) (*automation.Approval, error)
+	SteerRun(ctx context.Context, runID, actor, content, whenBusy string) error
+	ListRunEvents(ctx context.Context, runID string, afterID int64) ([]automation.DurableEvent, error)
+	HasDurableRunner() bool
+	EnsureRunSandbox(ctx context.Context, runID string) (*k8s.SandboxInfo, error)
+}
+
+// SandboxHTTPProxy forwards internal JSON POST requests to a sandbox via sandbox-router.
+type SandboxHTTPProxy interface {
+	ProxyJSON(ctx context.Context, sandboxName, sandboxUID, path string, body []byte) (int, []byte, error)
 }
 
 const slackOAuthStateCookie = "sandbox_slack_oauth_state"
@@ -102,6 +112,7 @@ type Server struct {
 	statusFetcher StatusFetcher
 	pushSvc       PushService
 	automation    AutomationService
+	sandboxProxy  SandboxHTTPProxy
 	preview       *proxy.PreviewHandler
 	tmpl          *template.Template
 	runsTmpl      *template.Template
@@ -117,6 +128,11 @@ func (s *Server) SetStatusFetcher(f StatusFetcher) {
 // SetPushService configures optional Web Push subscription endpoints.
 func (s *Server) SetPushService(p PushService) {
 	s.pushSvc = p
+}
+
+// SetSandboxProxy configures the router-backed HTTP proxy for pi-durable sandbox delegation.
+func (s *Server) SetSandboxProxy(p SandboxHTTPProxy) {
+	s.sandboxProxy = p
 }
 
 // SetSlackAuth configures optional Slack OAuth v2 login endpoints.
@@ -220,8 +236,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /_control/runs/{id}", s.handleRunDetailPage)
 	s.mux.HandleFunc("GET /_control/api/runs", s.handleListRunsAPI)
 	s.mux.HandleFunc("GET /_control/api/runs/{id}", s.handleGetRunAPI)
+	s.mux.HandleFunc("GET /_control/api/runs/{id}/events", s.handleRunEventsAPI)
+	s.mux.HandleFunc("POST /_control/api/runs/{id}/steer", s.handleSteerRunAPI)
 	s.mux.HandleFunc("POST /_control/api/approvals/{id}/approve", s.handleApproveAPI)
 	s.mux.HandleFunc("POST /_control/api/approvals/{id}/reject", s.handleRejectAPI)
+	s.mux.HandleFunc("POST /internal/runs/{id}/sandbox/exec", s.handleInternalSandboxProxy("/exec"))
+	s.mux.HandleFunc("POST /internal/runs/{id}/sandbox/fs/read", s.handleInternalSandboxProxy("/fs/read"))
+	s.mux.HandleFunc("POST /internal/runs/{id}/sandbox/fs/write", s.handleInternalSandboxProxy("/fs/write"))
 	s.mux.HandleFunc("GET /_control/api/hooks", s.handleListHooksAPI)
 	s.mux.HandleFunc("POST /_control/api/hooks", s.handleCreateHookAPI)
 	s.mux.HandleFunc("DELETE /_control/api/hooks/{id}", s.handleDeleteHookAPI)
@@ -1052,14 +1073,120 @@ func (s *Server) handleRunDetailPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("failed to list approvals: %v", err), http.StatusInternalServerError)
 		return
 	}
+	var durableEvents []automation.DurableEvent
+	if s.automation.HasDurableRunner() {
+		durableEvents, _ = s.automation.ListRunEvents(r.Context(), run.ID, 0)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = s.runDetailTmpl.Execute(w, map[string]any{
-		"Run":             run,
-		"Approvals":       approvals,
-		"TargetNamespace": run.Scope["namespace"],
-		"ScopeJSON":       automation.MarshalScopeJSON(run.Scope),
-		"OpenCodePort":    s.svc.Config().OpenCodePort,
+		"Run":              run,
+		"Approvals":        approvals,
+		"TargetNamespace":  run.Scope["namespace"],
+		"ScopeJSON":        automation.MarshalScopeJSON(run.Scope),
+		"OpenCodePort":     s.svc.Config().OpenCodePort,
+		"HasDurableRunner": s.automation.HasDurableRunner(),
+		"DurableEvents":    durableEvents,
 	})
+}
+
+func (s *Server) handleRunEventsAPI(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"events":[]}`))
+		return
+	}
+	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	events, err := s.automation.ListRunEvents(r.Context(), r.PathValue("id"), afterID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	if events == nil {
+		events = []automation.DurableEvent{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"events": events})
+}
+
+func (s *Server) handleSteerRunAPI(w http.ResponseWriter, r *http.Request) {
+	actor, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	runID := r.PathValue("id")
+	var content, whenBusy string
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if strings.Contains(ct, "application/json") {
+		var body struct {
+			Content  string `json:"content"`
+			WhenBusy string `json:"when_busy"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		content = body.Content
+		whenBusy = body.WhenBusy
+	} else {
+		_ = r.ParseForm()
+		content = r.FormValue("content")
+		whenBusy = r.FormValue("when_busy")
+	}
+	if err := s.automation.SteerRun(r.Context(), runID, actor, content, whenBusy); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.Contains(ct, "application/json") {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"accepted"}`))
+		return
+	}
+	http.Redirect(w, r, "/runs/"+url.PathEscape(runID), http.StatusSeeOther)
+}
+
+func (s *Server) handleInternalSandboxProxy(targetPath string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		expectedToken := strings.TrimSpace(s.svc.Config().RunnerAuthToken)
+		if expectedToken == "" {
+			http.Error(w, "runner delegation not configured", http.StatusServiceUnavailable)
+			return
+		}
+		gotToken := strings.TrimSpace(r.Header.Get("X-Runner-Token"))
+		if subtle.ConstantTimeCompare([]byte(gotToken), []byte(expectedToken)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if s.automation == nil || s.sandboxProxy == nil {
+			http.Error(w, "sandbox proxy unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		runID := r.PathValue("id")
+		sb, err := s.automation.EnsureRunSandbox(r.Context(), runID)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("ensure sandbox for run %q: %v", runID, err), http.StatusBadGateway)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			http.Error(w, "read body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		statusCode, respBody, err := s.sandboxProxy.ProxyJSON(r.Context(), sb.Name, sb.UID, targetPath, body)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("proxy sandbox %q %s: %v", sb.Name, targetPath, err), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(statusCode)
+		_, _ = w.Write(respBody)
+	}
 }
 
 func (s *Server) handleListRunsAPI(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,162 @@
+import http from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import path from "node:path";
+import { DurableRunner, type InputRunRequest, type StartRunRequest } from "./runner.js";
+
+const PORT = Number(process.env.PORT ?? "8085");
+const DATA_DIR = process.env.DATA_DIR ?? "/var/lib/pi-durable";
+const DB_PATH = process.env.PI_DURABLE_DB_PATH ?? path.join(DATA_DIR, "sessions.db");
+const BIFROST_URL = process.env.BIFROST_URL ?? "http://bifrost.proxy.svc.cluster.local:8080/v1";
+const BIFROST_API_KEY = process.env.BIFROST_API_KEY ?? "";
+const DEFAULT_MODEL = process.env.BIFROST_MODEL ?? "deepseek-v4.1-flash";
+const AGENTGATEWAY_URL = process.env.AGENTGATEWAY_URL ?? "http://agentgateway.proxy.svc.cluster.local:3000";
+const SANDBOX_CONTROL_URL = process.env.SANDBOX_CONTROL_URL ?? "http://sandbox-control.agent-sandbox-system.svc.cluster.local:8080";
+const RUNNER_AUTH_TOKEN = (process.env.RUNNER_AUTH_TOKEN ?? "").trim();
+
+function authorize(req: http.IncomingMessage): boolean {
+  if (!RUNNER_AUTH_TOKEN) {
+    return true;
+  }
+  const got = String(req.headers["x-runner-token"] ?? "").trim();
+  if (!got || got.length !== RUNNER_AUTH_TOKEN.length) {
+    return false;
+  }
+  return timingSafeEqual(Buffer.from(got), Buffer.from(RUNNER_AUTH_TOKEN));
+}
+
+async function readJSON<T>(req: http.IncomingMessage): Promise<T> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > 2 * 1024 * 1024) {
+      throw new Error("request body too large");
+    }
+    chunks.push(buf);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as T;
+}
+
+function sendJSON(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+export function createHTTPServer(runner: DurableRunner): http.Server {
+  return http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    const method = req.method ?? "GET";
+
+    if (method === "GET" && (url.pathname === "/healthz" || url.pathname === "/readyz")) {
+      sendJSON(res, 200, { status: "ok" });
+      return;
+    }
+
+    if (!authorize(req)) {
+      sendJSON(res, 401, { error: "unauthorized" });
+      return;
+    }
+
+    try {
+      if (method === "POST" && url.pathname === "/v1/runs") {
+        const body = await readJSON<StartRunRequest>(req);
+        if (!body.run_id || !body.prompt) {
+          sendJSON(res, 400, { error: "run_id and prompt are required" });
+          return;
+        }
+        const result = await runner.startRun(body);
+        sendJSON(res, 202, result);
+        return;
+      }
+
+      const inputMatch = url.pathname.match(/^\/v1\/runs\/([^/]+)\/input$/);
+      if (method === "POST" && inputMatch) {
+        const runId = decodeURIComponent(inputMatch[1]);
+        const body = await readJSON<InputRunRequest>(req);
+        if (!body.content) {
+          sendJSON(res, 400, { error: "content is required" });
+          return;
+        }
+        const result = await runner.submitInput(runId, body);
+        sendJSON(res, 202, result);
+        return;
+      }
+
+      const abortMatch = url.pathname.match(/^\/v1\/runs\/([^/]+)\/abort$/);
+      if (method === "POST" && abortMatch) {
+        const runId = decodeURIComponent(abortMatch[1]);
+        const result = await runner.abortRun(runId);
+        sendJSON(res, 200, result);
+        return;
+      }
+
+      const eventsMatch = url.pathname.match(/^\/v1\/runs\/([^/]+)\/events$/);
+      if (method === "GET" && eventsMatch) {
+        const runId = decodeURIComponent(eventsMatch[1]);
+        const afterId = Number(url.searchParams.get("after") ?? "0") || 0;
+        const accept = String(req.headers.accept ?? "");
+        if (accept.includes("text/event-stream")) {
+          res.writeHead(200, {
+            "content-type": "text/event-stream",
+            "cache-control": "no-cache",
+            connection: "keep-alive",
+          });
+          for (const ev of runner.listEvents(runId, afterId)) {
+            res.write(`id: ${ev.id}\ndata: ${JSON.stringify(ev)}\n\n`);
+          }
+          const unsubscribe = runner.subscribe(runId, (ev) => {
+            res.write(`id: ${ev.id}\ndata: ${JSON.stringify(ev)}\n\n`);
+          });
+          const keepalive = setInterval(() => {
+            res.write(": keepalive\n\n");
+          }, 15_000);
+          req.on("close", () => {
+            clearInterval(keepalive);
+            unsubscribe();
+          });
+          return;
+        }
+        sendJSON(res, 200, { events: runner.listEvents(runId, afterId) });
+        return;
+      }
+
+      sendJSON(res, 404, { error: "not found" });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      sendJSON(res, 500, { error: msg });
+    }
+  });
+}
+
+async function main(): Promise<void> {
+  const runner = await DurableRunner.open({
+    dbPath: DB_PATH,
+    bifrostUrl: BIFROST_URL,
+    bifrostApiKey: BIFROST_API_KEY,
+    defaultModel: DEFAULT_MODEL,
+    agentgatewayUrl: AGENTGATEWAY_URL,
+    sandboxControlUrl: SANDBOX_CONTROL_URL,
+    runnerToken: RUNNER_AUTH_TOKEN,
+  });
+
+  const server = createHTTPServer(runner);
+  server.listen(PORT, () => {
+    console.log(`[pi-durable-runner] listening on :${PORT} db=${DB_PATH} model=${DEFAULT_MODEL}`);
+  });
+
+  const shutdown = async () => {
+    server.close();
+    await runner.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error("[pi-durable-runner] fatal:", err);
+    process.exit(1);
+  });
+}

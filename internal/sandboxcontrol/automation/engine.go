@@ -53,11 +53,20 @@ type PushBroadcaster interface {
 	NotifyAll(ctx context.Context, msg pushnotify.Notification) error
 }
 
+// BrokerGrantClient directly manages grants in credential-broker without
+// requiring a physical Kubernetes Sandbox CR (used for pi-durable runs).
+type BrokerGrantClient interface {
+	PutGrant(ctx context.Context, sandboxID, provider string, req brokerclient.GrantRequest) (*brokerclient.Grant, error)
+	DeleteGrant(ctx context.Context, sandboxID, provider string) error
+}
+
 // EngineOptions configures the automation engine.
 type EngineOptions struct {
 	Store        *Store
 	Rules        []TriggerRule
 	Sandboxes    SandboxManager
+	Broker       BrokerGrantClient
+	Durable      DurableRunnerClient
 	Lookup       SandboxLookup
 	Prompts      PromptClient
 	Push         PushBroadcaster
@@ -73,6 +82,8 @@ type EngineOptions struct {
 type Engine struct {
 	store        *Store
 	sandboxes    SandboxManager
+	broker       BrokerGrantClient
+	durable      DurableRunnerClient
 	lookup       SandboxLookup
 	prompts      PromptClient
 	push         PushBroadcaster
@@ -110,6 +121,8 @@ func NewEngine(opts EngineOptions) (*Engine, error) {
 	e := &Engine{
 		store:        opts.Store,
 		sandboxes:    opts.Sandboxes,
+		broker:       opts.Broker,
+		durable:      opts.Durable,
 		lookup:       opts.Lookup,
 		prompts:      opts.Prompts,
 		push:         opts.Push,
@@ -484,6 +497,11 @@ func (e *Engine) executeRun(ctx context.Context, rule TriggerRule, ev Normalized
 		}
 	}
 
+	if rule.IsDurableRunner() && e.durable != nil {
+		e.executeDurableRun(ctx, run, rule, ev, failRun)
+		return
+	}
+
 	if e.sandboxes == nil {
 		failRun("sandbox manager is not configured")
 		return
@@ -557,6 +575,159 @@ func (e *Engine) executeRun(ctx context.Context, rule TriggerRule, ev Normalized
 			Tag:     "run-" + run.ID,
 		})
 	}
+}
+
+func (e *Engine) executeDurableRun(ctx context.Context, run Run, rule TriggerRule, ev NormalizedEvent, failRun func(string, ...any)) {
+	run.SandboxName = run.ID
+	run.Status = RunStatusRunning
+	_ = e.store.UpdateRun(ctx, run)
+
+	// Apply initial grants directly to credential-broker keyed by run.ID.
+	grantTTL := defaultApprovalWaitTTL
+	if rule.ApprovalPolicy.WaitTTL.Duration() > 0 {
+		grantTTL = rule.ApprovalPolicy.WaitTTL.Duration()
+	}
+	for providerName, policy := range rule.InitialGrants {
+		var allowedNS []string
+		if providerName == "k8s" {
+			allowedNS = mergeUnique(policy.AllowedNamespaces, nil)
+			if ns := strings.TrimSpace(run.Scope["namespace"]); ns != "" {
+				allowedNS = mergeUnique(allowedNS, []string{ns})
+			}
+		}
+		grantReq := brokerclient.GrantRequest{
+			Owner:             e.owner,
+			Profile:           policy.Profile,
+			Repositories:      policy.Repositories,
+			Permissions:       policy.Permissions,
+			AllowedTools:      policy.AllowedTools,
+			AllowedNamespaces: allowedNS,
+			TTLSeconds:        int64(grantTTL.Seconds()),
+		}
+		if err := e.putGrant(ctx, true, run.ID, providerName, grantReq); err != nil {
+			e.logger.Warn("durable initial grant failed", "run_id", run.ID, "provider", providerName, "error", err)
+		}
+	}
+
+	prompt, err := RenderPrompt(rule, ev)
+	if err != nil {
+		failRun("render prompt: %v", err)
+		return
+	}
+	if err := e.durable.StartRun(ctx, run.ID, prompt, "", ""); err != nil {
+		failRun("start durable run: %v", err)
+		return
+	}
+
+	if e.push != nil {
+		_ = e.push.NotifyAll(ctx, pushnotify.Notification{
+			Title:   fmt.Sprintf("[%s] %s", strings.ToUpper(run.Severity), run.Title),
+			Body:    fmt.Sprintf("Durable investigation started (run %s).", run.ID),
+			URL:     "/runs/" + run.ID,
+			Sandbox: run.SandboxName,
+			State:   RunStatusRunning,
+			Tag:     "run-" + run.ID,
+		})
+	}
+}
+
+// SteerRun injects mid-flight steering or follow-up input into a pi-durable run.
+func (e *Engine) SteerRun(ctx context.Context, runID, actor, content, whenBusy string) error {
+	if e.durable == nil {
+		return errors.New("pi-durable-runner is not configured")
+	}
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return errors.New("content is required")
+	}
+	if whenBusy != "followUp" {
+		whenBusy = "steer"
+	}
+	if _, err := e.store.GetRun(ctx, runID); err != nil {
+		return err
+	}
+	return e.durable.SubmitInput(ctx, runID, content, whenBusy, actor)
+}
+
+// ListRunEvents returns persisted timeline events for a pi-durable run.
+func (e *Engine) ListRunEvents(ctx context.Context, runID string, afterID int64) ([]DurableEvent, error) {
+	if e.durable == nil {
+		return nil, nil
+	}
+	return e.durable.ListEvents(ctx, runID, afterID)
+}
+
+// HasDurableRunner reports whether pi-durable-runner is configured.
+func (e *Engine) HasDurableRunner() bool {
+	return e.durable != nil
+}
+
+// EnsureRunSandbox lazily provisions (or resumes) a pi-ephemeral sandbox for a
+// durable run when shell or workspace file operations are needed.
+func (e *Engine) EnsureRunSandbox(ctx context.Context, runID string) (*k8s.SandboxInfo, error) {
+	if e.sandboxes == nil {
+		return nil, errors.New("sandbox manager is not configured")
+	}
+	run, err := e.store.GetRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	rule, hasRule := e.GetRule(run.RuleName)
+	activeTTL := defaultActiveSandboxTTL
+	if hasRule && rule.Sandbox.TTL.Duration() > 0 {
+		activeTTL = rule.Sandbox.TTL.Duration()
+	}
+	// If the run already has a physical sandbox (distinct from run.ID), try to resume it.
+	if run.SandboxName != "" && run.SandboxName != run.ID {
+		if sb, err := e.sandboxes.EnsureRunningAndReady(ctx, e.owner, run.SandboxName); err == nil {
+			return sb, nil
+		}
+	}
+	sbName := "run-" + strings.TrimPrefix(run.ID, "run-")
+	if len(sbName) > 48 {
+		sbName = sbName[:48]
+	}
+	res, err := e.sandboxes.Create(ctx, service.CreateRequest{
+		Name:     sbName,
+		Owner:    e.owner,
+		Template: rule.Sandbox.Template,
+		TTL:      activeTTL,
+		PiPreset: rule.Sandbox.Preset,
+		PiSkills: append([]string(nil), rule.Sandbox.Skills...),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create lazy sandbox for run %q: %w", runID, err)
+	}
+	sb, err := e.waitForSandboxReady(ctx, res.Name)
+	if err != nil {
+		return nil, fmt.Errorf("wait for lazy sandbox %q: %w", res.Name, err)
+	}
+	run.SandboxName = sb.Name
+	run.SandboxUID = sb.UID
+	_ = e.store.UpdateRun(ctx, *run)
+	return sb, nil
+}
+
+func (e *Engine) putGrant(ctx context.Context, durable bool, sandboxID, providerName string, req brokerclient.GrantRequest) error {
+	if durable && e.broker != nil {
+		_, err := e.broker.PutGrant(ctx, sandboxID, providerName, req)
+		return err
+	}
+	if e.sandboxes == nil {
+		return errors.New("sandbox manager is not configured")
+	}
+	_, err := e.sandboxes.PutGrant(ctx, e.owner, sandboxID, providerName, req)
+	return err
+}
+
+func (e *Engine) deleteGrant(ctx context.Context, durable bool, sandboxID, providerName string) error {
+	if durable && e.broker != nil {
+		return e.broker.DeleteGrant(ctx, sandboxID, providerName)
+	}
+	if e.sandboxes == nil {
+		return nil
+	}
+	return e.sandboxes.DeleteGrant(ctx, e.owner, sandboxID, providerName)
 }
 
 func (e *Engine) waitForSandboxReady(ctx context.Context, nameOrClaim string) (*k8s.SandboxInfo, error) {

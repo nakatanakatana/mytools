@@ -21,10 +21,11 @@ var webFS embed.FS
 
 // Server exposes the Web terminal UI, WebSocket PTY relay, and status/health endpoints.
 type Server struct {
-	sup       *Supervisor
-	staticDir string
-	logger    *slog.Logger
-	mux       *http.ServeMux
+	sup          *Supervisor
+	staticDir    string
+	workspaceDir string
+	logger       *slog.Logger
+	mux          *http.ServeMux
 }
 
 // NewServer builds the HTTP handler for pty-supervisor.
@@ -50,6 +51,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /profile", s.handlePostProfile)
 	s.mux.HandleFunc("POST /mcp/sync", s.handleMCPSync)
 	s.mux.HandleFunc("POST /prompt", s.handlePostPrompt)
+	s.mux.HandleFunc("POST /exec", s.handlePostExec)
+	s.mux.HandleFunc("POST /fs/read", s.handlePostFSRead)
+	s.mux.HandleFunc("POST /fs/write", s.handlePostFSWrite)
 	s.mux.HandleFunc("GET /ws/pty", s.handleWSPty)
 	if s.staticDir != "" {
 		if info, err := os.Stat(s.staticDir); err == nil && info.IsDir() {

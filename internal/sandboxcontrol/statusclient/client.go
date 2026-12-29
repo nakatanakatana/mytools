@@ -193,3 +193,38 @@ func (c *Client) SendPrompt(ctx context.Context, sandboxName, sandboxUID, prompt
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return nil
 }
+
+// ProxyJSON forwards a JSON POST request to a sandbox's pty-supervisor via sandbox-router
+// (used by sandbox-control to delegate pi-durable-runner bash/fs calls into pi-ephemeral).
+func (c *Client) ProxyJSON(ctx context.Context, sandboxName, sandboxUID, path string, body []byte) (int, []byte, error) {
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.routerURL+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Sandbox-ID", sandboxName)
+	req.Header.Set("X-Sandbox-Namespace", c.namespace)
+	req.Header.Set("X-Sandbox-Port", strconv.Itoa(c.port))
+	if sandboxUID != "" {
+		req.Header.Set("X-Sandbox-UID", sandboxUID)
+	}
+	if c.minter != nil {
+		tok, err := c.minter.MintScopedToken(c.namespace, sandboxName, sandboxUID, c.port, http.MethodPost, path)
+		if err != nil {
+			return 0, nil, fmt.Errorf("mint sandbox proxy token: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	client := &http.Client{Timeout: 310 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	return resp.StatusCode, respBody, nil
+}

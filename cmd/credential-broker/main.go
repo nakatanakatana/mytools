@@ -102,10 +102,11 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	authzServer, err := extauthz.New(extauthz.Options{
-		Resolver:  resolver,
-		Grants:    grants,
-		Providers: registry,
-		Logger:    logger,
+		Resolver:        resolver,
+		Grants:          grants,
+		Providers:       registry,
+		RunnerAuthToken: cfg.RunnerAuthToken,
+		Logger:          logger,
 	})
 	if err != nil {
 		return fmt.Errorf("init extAuthz server: %w", err)
