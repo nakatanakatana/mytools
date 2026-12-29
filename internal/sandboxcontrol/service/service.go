@@ -463,6 +463,30 @@ func (s *Service) Resume(ctx context.Context, requester, name string) error {
 	return s.client.SetSandboxOperatingMode(ctx, sb.Name, k8s.OperatingModeRunning)
 }
 
+// SetShutdownTime updates the shutdownTime on a Sandbox and any SandboxClaim
+// bound to it. Passing nil clears the shutdownTime.
+func (s *Service) SetShutdownTime(ctx context.Context, requester, name string, shutdownTime *time.Time) error {
+	sb, _, err := s.ownedSandbox(ctx, requester, name)
+	if err != nil {
+		return err
+	}
+	if err := s.client.SetSandboxShutdownTime(ctx, sb.Name, shutdownTime); err != nil {
+		return err
+	}
+	claims, err := s.client.ListClaims(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range claims {
+		if c.SandboxName == sb.Name || c.Name == name {
+			if err := s.client.SetClaimShutdownTime(ctx, c.Name, shutdownTime); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // EnsureRunningAndReady resumes the sandbox if it is suspended and waits until Ready=True.
 // Returns the resolved SandboxInfo.
 func (s *Service) EnsureRunningAndReady(ctx context.Context, requester, name string) (*k8s.SandboxInfo, error) {
