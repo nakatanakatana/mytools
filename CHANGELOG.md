@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.21.5](https://github.com/nakatanakatana/mytools/compare/v0.21.4...v0.21.5) - 2026-12-29
+
+### Maintenance & Others
+- Update dependency typescript to v7 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/596
+- Update dependency @types/node to v26 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/595
+- refactor(sandbox-control): organize automation and web packages by responsibility by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/598
+
 ## [v0.21.4](https://github.com/nakatanakatana/mytools/compare/v0.21.3...v0.21.4) - 2026-12-29
 
 ### Maintenance & Others
