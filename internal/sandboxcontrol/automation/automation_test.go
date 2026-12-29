@@ -950,3 +950,64 @@ rules:
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 }
+
+func TestStartManualDurableRunAndApprovalEscalation(t *testing.T) {
+	store, err := OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	durable := &fakeDurableRunner{}
+	broker := &fakeBrokerGrants{}
+	engine, err := NewEngine(EngineOptions{
+		Store: store,
+		Rules: []TriggerRule{{
+			Name: "renovate-review",
+			InitialGrants: map[string]GrantPolicy{
+				"github": {Repositories: []string{"nakatanakatana/x", "nakatanakatana/mytools"}},
+			},
+		}},
+		Broker:  broker,
+		Durable: durable,
+	})
+	require.NoError(t, err)
+
+	run, err := engine.StartManualDurableRun(t.Context(), ManualDurableRunRequest{
+		Actor:  "alice@example.com",
+		Prompt: "Check why pods in monitoring are restarting\nInclude recent events.",
+		Preset: "all-readonly",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "manual", run.Source)
+	assert.Equal(t, ManualChatRuleName, run.RuleName)
+	assert.Equal(t, "Check why pods in monitoring are restarting", run.Title)
+	assert.Equal(t, RunStatusRunning, run.Status)
+	require.Len(t, durable.started, 1)
+	assert.Contains(t, broker.grants, run.ID+"/k8s")
+	assert.Contains(t, broker.grants, run.ID+"/grafana")
+	assert.Contains(t, broker.grants, run.ID+"/github")
+	assert.ElementsMatch(t, []string{"nakatanakatana/x", "nakatanakatana/mytools"}, broker.grants[run.ID+"/github"].Repositories)
+
+	// Mode B approval works out of the box on manual-chat sessions.
+	apr, err := engine.RequestApproval(t.Context(), run.ID, RequestApprovalInput{
+		RootCause:       "Stuck rollout",
+		Plan:            "Restart deployment",
+		RequestedGrants: map[string][]string{"k8s": {"k8s_rollout_restart"}},
+	})
+	require.NoError(t, err)
+	pending, err := engine.ListPendingApprovals(t.Context())
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, apr.ID, pending[0].ID)
+
+	// Preset "none" grants no external MCP providers.
+	chatOnly, err := engine.StartManualDurableRun(t.Context(), ManualDurableRunRequest{
+		Actor:  "alice@example.com",
+		Title:  "Quick Question",
+		Prompt: "Explain Raft consensus.",
+		Preset: "none",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Quick Question", chatOnly.Title)
+	assert.NotContains(t, broker.grants, chatOnly.ID+"/k8s")
+	assert.NotContains(t, broker.grants, chatOnly.ID+"/github")
+}

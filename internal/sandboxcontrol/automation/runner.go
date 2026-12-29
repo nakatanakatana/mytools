@@ -126,6 +126,163 @@ func (e *Engine) executeDurableRun(ctx context.Context, run Run, rule TriggerRul
 	}
 }
 
+// ManualDurableRunRequest configures an interactive ad-hoc pi-durable chat session.
+type ManualDurableRunRequest struct {
+	Actor  string `json:"-"`
+	Title  string `json:"title"`
+	Prompt string `json:"prompt"`
+	Preset string `json:"preset,omitempty"` // all-readonly (default), infra-readonly, repo-readonly, none
+	Model  string `json:"model,omitempty"`
+}
+
+const ManualChatRuleName = "manual-chat"
+
+// StartManualDurableRun creates and launches an interactive pi-durable Run directly
+// from the Web UI or API without requiring an external webhook or CronJob.
+func (e *Engine) StartManualDurableRun(ctx context.Context, req ManualDurableRunRequest) (*Run, error) {
+	if e.durable == nil {
+		return nil, errors.New("pi-durable-runner is not configured")
+	}
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		return nil, errors.New("prompt is required")
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		firstLine, _, _ := strings.Cut(prompt, "\n")
+		title = strings.TrimSpace(firstLine)
+		if len(title) > 72 {
+			title = title[:72] + "..."
+		}
+		if title == "" {
+			title = "Durable Chat"
+		}
+	}
+	preset := strings.TrimSpace(req.Preset)
+	if preset == "" {
+		preset = "all-readonly"
+	}
+
+	now := e.now().UTC()
+	runID, err := newRunID(now)
+	if err != nil {
+		return nil, err
+	}
+	payloadRaw, _ := json.Marshal(map[string]any{
+		"actor":  strings.TrimSpace(req.Actor),
+		"preset": preset,
+		"prompt": prompt,
+	})
+	run := Run{
+		ID:          runID,
+		Source:      "manual",
+		RuleName:    ManualChatRuleName,
+		DedupeKey:   "manual:" + runID,
+		Title:       title,
+		Severity:    "info",
+		Scope:       map[string]string{"actor": strings.TrimSpace(req.Actor), "preset": preset},
+		PayloadJSON: string(payloadRaw),
+		SandboxName: runID,
+		Status:      RunStatusRunning,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := e.store.CreateRun(ctx, run); err != nil {
+		return nil, fmt.Errorf("create manual durable run: %w", err)
+	}
+
+	rule := e.manualChatRule(preset)
+	grantTTL := e.approvalWaitTTL(ManualChatRuleName)
+	e.applyInitialGrants(ctx, true, run.ID, run, rule, nil, grantTTL)
+
+	if err := e.durable.StartRun(ctx, run.ID, prompt, "", strings.TrimSpace(req.Model)); err != nil {
+		run.Status = RunStatusFailed
+		run.SummaryMD = "start durable run: " + err.Error()
+		_ = e.store.UpdateRun(ctx, run)
+		return nil, fmt.Errorf("start durable run: %w", err)
+	}
+	e.logger.Info("started manual durable session", "run_id", run.ID, "actor", req.Actor, "preset", preset)
+	return &run, nil
+}
+
+func (e *Engine) manualChatRule(preset string) TriggerRule {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.manualChatRuleLocked(preset)
+}
+
+func (e *Engine) manualChatRuleLocked(preset string) TriggerRule {
+	// If a custom manual-chat rule is configured in trigger-rules.yaml, use it as base.
+	if configured, ok := e.rules[ManualChatRuleName]; ok {
+		return configured
+	}
+
+	// Collect any repositories already configured across trigger rules for repo-readonly convenience.
+	var repos []string
+	seenRepo := map[string]struct{}{}
+	for _, r := range e.rules {
+		if gh, ok := r.InitialGrants["github"]; ok {
+			for _, repo := range gh.Repositories {
+				if _, dup := seenRepo[repo]; !dup && strings.TrimSpace(repo) != "" {
+					seenRepo[repo] = struct{}{}
+					repos = append(repos, strings.TrimSpace(repo))
+				}
+			}
+		}
+	}
+
+	grants := map[string]GrantPolicy{}
+	k8sReadOnly := GrantPolicy{
+		AllowedTools: []string{
+			"k8s_get_pods", "k8s_get_workloads", "k8s_get_nodes",
+			"k8s_get_services", "k8s_get_storage", "k8s_get_certificates",
+			"k8s_get_external_secrets", "k8s_logs", "k8s_events",
+			"flux_status", "ceph_status_readonly",
+		},
+	}
+	ghReadOnly := GrantPolicy{
+		Repositories: repos,
+		Permissions: map[string]string{
+			"contents":      "read",
+			"pull_requests": "read",
+			"checks":        "read",
+			"actions":       "read",
+		},
+		AllowedTools: []string{"get_*", "list_*"},
+	}
+
+	switch preset {
+	case "none":
+		// No external MCP grants.
+	case "infra-readonly":
+		grants["k8s"] = k8sReadOnly
+		grants["grafana"] = GrantPolicy{}
+	case "repo-readonly":
+		grants["github"] = ghReadOnly
+	default: // "all-readonly"
+		grants["k8s"] = k8sReadOnly
+		grants["grafana"] = GrantPolicy{}
+		grants["github"] = ghReadOnly
+	}
+
+	return TriggerRule{
+		Name:          ManualChatRuleName,
+		Runner:        "pi-durable",
+		InitialGrants: grants,
+		ApprovalPolicy: ApprovalPolicy{
+			AllowedEscalation: map[string][]string{
+				"k8s":    {"flux_reconcile", "eso_force_sync", "k8s_rollout_restart", "k8s_delete_pod", "k8s_scale", "cert_force_reissue", "ceph_ops_restart_mgr"},
+				"github": {"push_files", "create_or_update_file", "create_branch", "create_pull_request", "add_issue_comment", "create_pull_request_review"},
+			},
+			EscalatedPermissions: map[string]map[string]string{
+				"github": {"contents": "write", "pull_requests": "write"},
+			},
+			GrantTTL: Duration(10 * time.Minute),
+			WaitTTL:  Duration(defaultApprovalWaitTTL),
+		},
+	}
+}
+
 // SteerRun injects mid-flight steering or follow-up input into a pi-durable run.
 func (e *Engine) SteerRun(ctx context.Context, runID, actor, content, whenBusy string) error {
 	if e.durable == nil {

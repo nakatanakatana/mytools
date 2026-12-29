@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nakatanakatana/mytools/internal/ptysupervisor"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/automation"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
@@ -29,19 +30,59 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("failed to load overview: %v", err), http.StatusInternalServerError)
 		return
 	}
+	if data == nil {
+		data = &service.DashboardData{Namespace: s.svc.Config().Namespace}
+	}
 	cfg := s.svc.Config()
+	activeTab := normalizeDashboardTab(r.URL.Query().Get("tab"))
+	var persistentSBs, ephemeralSBs []k8s.SandboxInfo
+	for _, sb := range data.Sandboxes {
+		if sb.Persistent {
+			persistentSBs = append(persistentSBs, sb)
+		} else {
+			ephemeralSBs = append(ephemeralSBs, sb)
+		}
+	}
+	var (
+		hasDurable       bool
+		runs             []automation.Run
+		pendingApprovals []automation.Approval
+		cronJobs         []k8s.CronJobInfo
+	)
+	if s.automation != nil {
+		hasDurable = s.automation.HasDurableRunner()
+		if list, listErr := s.automation.ListRuns(r.Context(), 50); listErr == nil {
+			runs = list
+		}
+		if pend, pendErr := s.automation.ListPendingApprovals(r.Context()); pendErr == nil {
+			pendingApprovals = pend
+		}
+	}
+	if s.cronJobs != nil {
+		if list, cjErr := s.cronJobs.ListTriggerableCronJobs(r.Context(), cfg.CronJobNamespace); cjErr == nil {
+			cronJobs = list
+		}
+	}
+
 	view := dashboardView{
-		Data:               data,
-		AgentStatuses:      s.fetchAgentStatuses(r.Context(), data.Sandboxes),
-		SandboxGrants:      s.fetchSandboxGrants(r.Context(), requester, data.Sandboxes),
-		PushEnabled:        s.pushSvc != nil,
-		SlackAuthEnabled:   s.slackAuth != nil && s.slackAuth.Enabled(),
-		UserLogin:          requester,
-		EphemeralTemplate:  cfg.EphemeralTemplate,
-		PersistentTemplate: cfg.PersistentTemplate,
-		OpenCodePort:       cfg.OpenCodePort,
-		Message:            r.URL.Query().Get("msg"),
-		Error:              r.URL.Query().Get("err"),
+		ActiveTab:           activeTab,
+		Data:                data,
+		PersistentSandboxes: persistentSBs,
+		EphemeralSandboxes:  ephemeralSBs,
+		AgentStatuses:       s.fetchAgentStatuses(r.Context(), data.Sandboxes),
+		SandboxGrants:       s.fetchSandboxGrants(r.Context(), requester, data.Sandboxes),
+		HasDurableRunner:    hasDurable,
+		Runs:                runs,
+		PendingApprovals:    pendingApprovals,
+		CronJobs:            cronJobs,
+		PushEnabled:         s.pushSvc != nil,
+		SlackAuthEnabled:    s.slackAuth != nil && s.slackAuth.Enabled(),
+		UserLogin:           requester,
+		EphemeralTemplate:   cfg.EphemeralTemplate,
+		PersistentTemplate:  cfg.PersistentTemplate,
+		OpenCodePort:        cfg.OpenCodePort,
+		Message:             r.URL.Query().Get("msg"),
+		Error:               r.URL.Query().Get("err"),
 	}
 	if c, err := r.Cookie(proxy.PreviewTargetCookieName); err == nil {
 		if sb, port, parseErr := proxy.ParsePreviewTargetCookie(c.Value); parseErr == nil {
@@ -150,7 +191,20 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request) {
 		redirectWithError(w, r, err.Error())
 		return
 	}
-	redirectWithMessage(w, r, fmt.Sprintf("Created %s %q (%s)", res.Kind, res.Name, res.Template))
+	tab := "ephemeral"
+	if res.Template == s.svc.Config().PersistentTemplate {
+		tab = "persistent"
+	}
+	http.Redirect(w, r, proxy.ControlBasePath+"?tab="+tab+"&msg="+url.QueryEscape(fmt.Sprintf("Created %s %q (%s)", res.Kind, res.Name, res.Template)), http.StatusSeeOther)
+}
+
+func normalizeDashboardTab(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "durable", "persistent", "ephemeral", "settings":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "durable"
+	}
 }
 
 func (s *Server) handleSuspend(w http.ResponseWriter, r *http.Request) {
