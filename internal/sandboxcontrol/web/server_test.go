@@ -717,7 +717,8 @@ rules:
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, mcpReq)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `"isError":false`)
+	assert.NotContains(t, rec.Body.String(), `"isError":true`)
+	assert.Contains(t, rec.Body.String(), `approval_id`)
 
 	approvals, err := engine.ListApprovalsByRun(t.Context(), "run-test-1")
 	require.NoError(t, err)
@@ -738,6 +739,21 @@ rules:
 	assert.NotContains(t, rec.Body.String(), `<pre>mgr stalled</pre>`)
 	assert.NotContains(t, rec.Body.String(), `<pre>restart mgr</pre>`)
 	assert.NotContains(t, rec.Body.String(), `<pre>none</pre>`)
+
+	// Embedded htmx static asset is served locally.
+	htmxReq := httptest.NewRequest(http.MethodGet, "/_control/static/htmx.min.js", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, htmxReq)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Header().Get("Content-Type"), "application/javascript")
+
+	// Timeline partial returns 200 while run is active (waiting_approval).
+	tlReq := httptest.NewRequest(http.MethodGet, "/_control/runs/run-test-1/timeline", nil)
+	tlReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, tlReq)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "timeline-empty")
 
 	// Approve without Tailscale header -> 401.
 	unauthReq := httptest.NewRequest(http.MethodPost, "/_control/api/approvals/"+aprID+"/approve", strings.NewReader(`{}`))
@@ -768,7 +784,8 @@ rules:
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, reportReq)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `"isError":false`)
+	assert.NotContains(t, rec.Body.String(), `"isError":true`)
+	assert.Contains(t, rec.Body.String(), `Report saved to Run summary.`)
 
 	run, err := engine.GetRun(t.Context(), "run-test-1")
 	require.NoError(t, err)
@@ -781,4 +798,9 @@ rules:
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `<div class="approval-text">Root cause: Ceph mgr stalled.`)
 	assert.NotContains(t, rec.Body.String(), `<pre>Root cause: Ceph mgr stalled.`)
+
+	// Timeline partial returns HTTP 286 once run is completed so htmx stops polling.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, tlReq)
+	assert.Equal(t, 286, rec.Code)
 }

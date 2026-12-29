@@ -20,6 +20,7 @@ import (
 
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
+	"golang.org/x/oauth2"
 )
 
 const (
@@ -148,17 +149,24 @@ func (m *Manager) StartAuth(sandboxID, userOwner, profile, redirectURI string) (
 	}
 	m.mu.Unlock()
 
-	u, err := url.Parse(m.authorizeURL)
-	if err != nil {
-		return "", "", fmt.Errorf("parse slack authorize url: %w", err)
+	authURL := m.oauthConfig(redirectURI).AuthCodeURL(
+		state,
+		oauth2.SetAuthURLParam("user_scope", m.userScopes),
+	)
+	return state, authURL, nil
+}
+
+func (m *Manager) oauthConfig(redirectURI string) *oauth2.Config {
+	return &oauth2.Config{
+		ClientID:     m.clientID,
+		ClientSecret: m.clientSecret,
+		RedirectURL:  redirectURI,
+		Endpoint: oauth2.Endpoint{
+			AuthURL:   m.authorizeURL,
+			TokenURL:  m.tokenURL,
+			AuthStyle: oauth2.AuthStyleInParams,
+		},
 	}
-	q := u.Query()
-	q.Set("client_id", m.clientID)
-	q.Set("user_scope", m.userScopes)
-	q.Set("redirect_uri", redirectURI)
-	q.Set("state", state)
-	u.RawQuery = q.Encode()
-	return state, u.String(), nil
 }
 
 // CompleteAuth validates state + cookie + owner, exchanges code for rotating Slack OAuth tokens,

@@ -212,7 +212,54 @@ func (s *Server) handleRunDetailPage(w http.ResponseWriter, r *http.Request) {
 		"OpenCodePort":     s.svc.Config().OpenCodePort,
 		"HasDurableRunner": s.automation.HasDurableRunner(),
 		"DurableEvents":    durableEvents,
+		"IsRunActive":      isRunActiveStatus(run.Status),
 	})
+}
+
+func isRunActiveStatus(status string) bool {
+	return status == automation.RunStatusQueued ||
+		status == automation.RunStatusRunning ||
+		status == automation.RunStatusWaitingApproval
+}
+
+func (s *Server) handleHTMXScript(w http.ResponseWriter, _ *http.Request) {
+	data, err := templateFS.ReadFile("templates/htmx.min.js")
+	if err != nil {
+		http.NotFound(w, nil)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleRunTimelinePartial(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	run, err := s.automation.GetRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var durableEvents []automation.DurableEvent
+	if s.automation.HasDurableRunner() {
+		durableEvents, _ = s.automation.ListRunEvents(r.Context(), run.ID, 0)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if !isRunActiveStatus(run.Status) {
+		// HTTP 286 instructs htmx to stop polling once the run reaches a terminal state.
+		w.WriteHeader(286)
+	}
+	_ = s.runDetailTmpl.ExecuteTemplate(w, "timeline_items", durableEvents)
 }
 
 func (s *Server) handleRunEventsAPI(w http.ResponseWriter, r *http.Request) {
@@ -272,6 +319,11 @@ func (s *Server) handleSteerRunAPI(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(ct, "application/json") {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"accepted"}`))
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Trigger", "refreshTimeline")
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	http.Redirect(w, r, "/runs/"+url.PathEscape(runID), http.StatusSeeOther)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
+	"golang.org/x/oauth2"
 )
 
 const (
@@ -254,14 +255,15 @@ func (m *Manager) Status(ctx context.Context, sandboxID string) StatusSnapshot {
 	return snap
 }
 
-type deviceCodeResponse struct {
-	DeviceCode      string `json:"device_code"`
-	UserCode        string `json:"user_code"`
-	VerificationURI string `json:"verification_uri"`
-	ExpiresIn       int    `json:"expires_in"`
-	Interval        int    `json:"interval"`
-	Error           string `json:"error"`
-	ErrorDesc       string `json:"error_description"`
+func (m *Manager) oauthConfig() *oauth2.Config {
+	return &oauth2.Config{
+		ClientID: m.clientID,
+		Endpoint: oauth2.Endpoint{
+			DeviceAuthURL: m.githubBaseURL + "/login/device/code",
+			TokenURL:      m.githubBaseURL + "/login/oauth/access_token",
+			AuthStyle:     oauth2.AuthStyleInParams,
+		},
+	}
 }
 
 type accessTokenResponse struct {
@@ -289,16 +291,19 @@ func (m *Manager) StartDeviceFlow(ctx context.Context, sandboxID, owner string) 
 		return FlowStatus{}, nil, errors.New("owner is required")
 	}
 
-	dcResp, err := m.requestDeviceCode(ctx)
+	oauthCtx := context.WithValue(ctx, oauth2.HTTPClient, m.httpClient)
+	dcResp, err := m.oauthConfig().DeviceAuth(oauthCtx)
 	if err != nil {
-		return FlowStatus{}, nil, err
+		return FlowStatus{}, nil, fmt.Errorf("request github device code: %w", err)
+	}
+	if dcResp.DeviceCode == "" || dcResp.UserCode == "" || dcResp.VerificationURI == "" {
+		return FlowStatus{}, nil, errors.New("github device code response missing required fields")
 	}
 
-	expiresIn := time.Duration(dcResp.ExpiresIn) * time.Second
-	if expiresIn <= 0 {
-		expiresIn = 15 * time.Minute
+	expiresAt := dcResp.Expiry.UTC()
+	if expiresAt.IsZero() {
+		expiresAt = m.now().UTC().Add(15 * time.Minute)
 	}
-	expiresAt := m.now().UTC().Add(expiresIn)
 
 	interval := time.Duration(dcResp.Interval) * time.Second
 	if interval < m.minInterval {
@@ -332,40 +337,6 @@ func (m *Manager) StartDeviceFlow(ctx context.Context, sandboxID, owner string) 
 	go m.pollLoop(pollCtx, sid, sandboxID, owner, deviceCode, interval, done)
 
 	return status, done, nil
-}
-
-func (m *Manager) requestDeviceCode(ctx context.Context) (*deviceCodeResponse, error) {
-	form := url.Values{}
-	form.Set("client_id", m.clientID)
-	encoded := form.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.githubBaseURL+"/login/device/code", strings.NewReader(encoded))
-	if err != nil {
-		return nil, fmt.Errorf("build device code request: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	resp, err := m.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request github device code: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("github device code endpoint returned HTTP %d", resp.StatusCode)
-	}
-	var dc deviceCodeResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&dc); err != nil {
-		return nil, fmt.Errorf("decode github device code response: %w", err)
-	}
-	if dc.Error != "" {
-		return nil, fmt.Errorf("github device code error: %s", dc.Error)
-	}
-	if dc.DeviceCode == "" || dc.UserCode == "" || dc.VerificationURI == "" {
-		return nil, errors.New("github device code response missing required fields")
-	}
-	return &dc, nil
 }
 
 func (m *Manager) pollLoop(ctx context.Context, sid uint64, sandboxID, owner, deviceCode string, interval time.Duration, done chan<- FlowStatus) {
