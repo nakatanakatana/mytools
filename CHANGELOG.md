@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.21.8](https://github.com/nakatanakatana/mytools/compare/v0.21.7...v0.21.8) - 2026-12-29
+
+### Maintenance & Others
+- fix(pi-durable-runner): set Bifrost compat flags and record reply/error details by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/605
+
 ## [v0.21.7](https://github.com/nakatanakatana/mytools/compare/v0.21.6...v0.21.7) - 2026-12-29
 
 ### Maintenance & Others
