@@ -151,6 +151,22 @@ func (e *Engine) GetRule(name string) (TriggerRule, bool) {
 	return r, ok
 }
 
+// Rules returns a snapshot of all registered trigger rules.
+func (e *Engine) Rules() []TriggerRule {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]TriggerRule, 0, len(e.rules))
+	for _, r := range e.rules {
+		out = append(out, r)
+	}
+	return out
+}
+
+// LatestRunByDedupeKey returns the most recent run for a rule and dedupe key.
+func (e *Engine) LatestRunByDedupeKey(ctx context.Context, ruleName, dedupeKey string) (*Run, error) {
+	return e.store.LatestRunByDedupeKey(ctx, ruleName, dedupeKey)
+}
+
 func (e *Engine) isDurableRule(rule TriggerRule) bool {
 	return rule.IsDurableRunner() && e.durable != nil
 }

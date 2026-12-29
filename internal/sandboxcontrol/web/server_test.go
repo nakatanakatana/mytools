@@ -804,3 +804,102 @@ rules:
 	srv.ServeHTTP(rec, tlReq)
 	assert.Equal(t, 286, rec.Code)
 }
+
+func TestInternalRuleEventsForCronJobs(t *testing.T) {
+	store, err := automation.OpenStore(t.Context(), ":memory:")
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	engine, err := automation.NewEngine(automation.EngineOptions{
+		Store: store,
+		Rules: []automation.TriggerRule{{
+			Name:  "daily-check",
+			Match: automation.MatchSpec{Source: "cron", EventType: "schedule.tick"},
+		}},
+		SyncDispatch: true,
+	})
+	require.NoError(t, err)
+
+	fakeSvc := &fakeService{cfg: config.Default()}
+	fakeSvc.cfg.RunnerAuthToken = "cron-secret-token"
+	srv, err := NewServer(fakeSvc, &fakeGHAuth{}, nil)
+	require.NoError(t, err)
+	srv.SetAutomation(engine)
+
+	payload := `{"source":"cron","event_type":"schedule.tick","dedupe_key":"cron:daily:2026-12-29","title":"Daily Health Check"}`
+
+	// Missing X-Runner-Token -> 401.
+	req := httptest.NewRequest(http.MethodPost, "/internal/rules/daily-check/events?skip_if_seen=true", strings.NewReader(payload))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// Valid X-Runner-Token -> 202 Accepted.
+	req = httptest.NewRequest(http.MethodPost, "/internal/rules/daily-check/events?skip_if_seen=true", strings.NewReader(payload))
+	req.Header.Set("X-Runner-Token", "cron-secret-token")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusAccepted, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"status":"accepted"`)
+
+	// Second call with same dedupe_key and skip_if_seen=true -> 200 already_seen.
+	req = httptest.NewRequest(http.MethodPost, "/internal/rules/daily-check/events?skip_if_seen=true", strings.NewReader(payload))
+	req.Header.Set("X-Runner-Token", "cron-secret-token")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"status":"already_seen"`)
+}
+
+type fakeCronJobs struct {
+	list      []k8s.CronJobInfo
+	triggered []string
+}
+
+func (f *fakeCronJobs) ListTriggerableCronJobs(_ context.Context, _ string) ([]k8s.CronJobInfo, error) {
+	return f.list, nil
+}
+
+func (f *fakeCronJobs) TriggerCronJob(_ context.Context, _, name string) (string, error) {
+	f.triggered = append(f.triggered, name)
+	return name + "-manual-abc", nil
+}
+
+func TestRunsPageAndManualCronJobTrigger(t *testing.T) {
+	fakeSvc := &fakeService{cfg: config.Default()}
+	srv, err := NewServer(fakeSvc, &fakeGHAuth{}, nil)
+	require.NoError(t, err)
+	cj := &fakeCronJobs{
+		list: []k8s.CronJobInfo{{
+			Name:     "renovate-review-poller",
+			Schedule: "*/15 * * * *",
+			TimeZone: "Asia/Tokyo",
+		}},
+	}
+	srv.SetCronJobManager(cj)
+
+	// GET /runs renders Scheduled Jobs section with Run Now button.
+	req := httptest.NewRequest(http.MethodGet, "/runs", nil)
+	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Scheduled Jobs")
+	assert.Contains(t, rec.Body.String(), "renovate-review-poller")
+	assert.Contains(t, rec.Body.String(), "/_control/cronjobs/renovate-review-poller/trigger")
+
+	// POST /_control/cronjobs/{name}/trigger without auth -> 401.
+	unauth := httptest.NewRequest(http.MethodPost, "/_control/cronjobs/renovate-review-poller/trigger", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, unauth)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// POST /_control/cronjobs/{name}/trigger with Tailscale auth -> 303 redirect to /runs?msg=...
+	trig := httptest.NewRequest(http.MethodPost, "/_control/cronjobs/renovate-review-poller/trigger", nil)
+	trig.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, trig)
+	assert.Equal(t, http.StatusSeeOther, rec.Code)
+	assert.Contains(t, rec.Header().Get("Location"), "/runs?msg=")
+	assert.Equal(t, []string{"renovate-review-poller"}, cj.triggered)
+}

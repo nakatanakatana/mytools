@@ -3,14 +3,19 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,6 +44,9 @@ func main() {
 }
 
 func run(args []string, logger *slog.Logger) error {
+	if len(args) > 0 && args[0] == "trigger" {
+		return runTrigger(args[1:], logger)
+	}
 	cfg, err := config.Parse(args)
 	if err != nil {
 		return fmt.Errorf("parse config: %w", err)
@@ -91,6 +99,7 @@ func run(args []string, logger *slog.Logger) error {
 		return fmt.Errorf("init web server: %w", err)
 	}
 	webHandler.SetStatusFetcher(statusCli)
+	webHandler.SetCronJobManager(kubeClient)
 
 	slackAuth := slackauth.NewManager(slackauth.Options{
 		ClientID:     cfg.SlackClientID,
@@ -233,4 +242,85 @@ func run(args []string, logger *slog.Logger) error {
 	})
 
 	return g.Wait()
+}
+
+// runTrigger sends one or more authenticated JSON POST requests to sandbox-control
+// (designed for Kubernetes CronJobs invoking /internal/rules/{rule}/events without
+// requiring curl or a shell image). When --events-file / TRIGGER_EVENTS_FILE is set,
+// each non-empty line is sent as a separate POST; an empty or missing file exits 0
+// without invoking sandbox-control (so no LLM run is triggered).
+func runTrigger(args []string, logger *slog.Logger) error {
+	fs := flag.NewFlagSet("sandbox-control trigger", flag.ContinueOnError)
+	targetURL := fs.String("url", strings.TrimSpace(os.Getenv("TRIGGER_URL")), "Target sandbox-control internal endpoint URL")
+	body := fs.String("body", os.Getenv("TRIGGER_PAYLOAD"), "Single JSON payload to POST")
+	eventsFile := fs.String("events-file", strings.TrimSpace(os.Getenv("TRIGGER_EVENTS_FILE")), "Optional path to newline-delimited JSON events file")
+	token := fs.String("token", strings.TrimSpace(os.Getenv("RUNNER_AUTH_TOKEN")), "Runner auth token (X-Runner-Token)")
+	timeout := fs.Duration("timeout", 2*time.Minute, "Per-request HTTP timeout")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*targetURL) == "" {
+		return errors.New("trigger requires --url or TRIGGER_URL")
+	}
+
+	var payloads []string
+	if strings.TrimSpace(*eventsFile) != "" {
+		f, err := os.Open(strings.TrimSpace(*eventsFile))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				logger.Info("events file not found; nothing to trigger", "events_file", *eventsFile)
+				return nil
+			}
+			return fmt.Errorf("open events file %q: %w", *eventsFile, err)
+		}
+		defer func() { _ = f.Close() }()
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 0, 64<<10), 2<<20)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line != "" {
+				payloads = append(payloads, line)
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			return fmt.Errorf("read events file %q: %w", *eventsFile, err)
+		}
+		if len(payloads) == 0 {
+			logger.Info("no events to trigger", "events_file", *eventsFile)
+			return nil
+		}
+	} else {
+		p := strings.TrimSpace(*body)
+		if p == "" {
+			p = "{}"
+		}
+		payloads = []string{p}
+	}
+
+	client := &http.Client{Timeout: *timeout}
+	for i, payload := range payloads {
+		ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSpace(*targetURL), bytes.NewBufferString(payload))
+		if err != nil {
+			cancel()
+			return fmt.Errorf("build trigger request %d: %w", i, err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if strings.TrimSpace(*token) != "" {
+			req.Header.Set("X-Runner-Token", strings.TrimSpace(*token))
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			return fmt.Errorf("execute trigger request %d: %w", i, err)
+		}
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		cancel()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("trigger %s returned HTTP %d: %s", *targetURL, resp.StatusCode, strings.TrimSpace(string(respBody)))
+		}
+		logger.Info("trigger completed", "index", i, "url", *targetURL, "status", resp.StatusCode, "response", strings.TrimSpace(string(respBody)))
+	}
+	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/automation"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/k8s"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
 )
@@ -169,12 +170,70 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var cronJobs []k8s.CronJobInfo
+	if s.cronJobs != nil {
+		if list, err := s.cronJobs.ListTriggerableCronJobs(r.Context(), s.svc.Config().CronJobNamespace); err == nil {
+			cronJobs = list
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = s.runsTmpl.Execute(w, map[string]any{
 		"Runs":         runs,
+		"CronJobs":     cronJobs,
 		"UserLogin":    requester,
 		"OpenCodePort": s.svc.Config().OpenCodePort,
+		"Message":      r.URL.Query().Get("msg"),
+		"Error":        r.URL.Query().Get("err"),
 	})
+}
+
+func (s *Server) handleListCronJobsAPI(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.cronJobs == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"cronjobs":[]}`))
+		return
+	}
+	list, err := s.cronJobs.ListTriggerableCronJobs(r.Context(), s.svc.Config().CronJobNamespace)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if list == nil {
+		list = []k8s.CronJobInfo{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"cronjobs": list})
+}
+
+func (s *Server) handleTriggerCronJob(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.cronJobs == nil {
+		http.Error(w, "cronjob manager is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	jobName, err := s.cronJobs.TriggerCronJob(r.Context(), s.svc.Config().CronJobNamespace, name)
+	if err != nil {
+		if wantsJSON(r) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		http.Redirect(w, r, "/runs?err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	if wantsJSON(r) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]string{"cronjob": name, "job_name": jobName})
+		return
+	}
+	msg := fmt.Sprintf("Triggered CronJob %s (Job %s)", name, jobName)
+	http.Redirect(w, r, "/runs?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 func (s *Server) handleRunDetailPage(w http.ResponseWriter, r *http.Request) {
@@ -329,16 +388,23 @@ func (s *Server) handleSteerRunAPI(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/runs/"+url.PathEscape(runID), http.StatusSeeOther)
 }
 
+func (s *Server) requireRunnerToken(w http.ResponseWriter, r *http.Request) bool {
+	expectedToken := strings.TrimSpace(s.svc.Config().RunnerAuthToken)
+	if expectedToken == "" {
+		http.Error(w, "runner authentication not configured", http.StatusServiceUnavailable)
+		return false
+	}
+	gotToken := strings.TrimSpace(r.Header.Get("X-Runner-Token"))
+	if subtle.ConstantTimeCompare([]byte(gotToken), []byte(expectedToken)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleInternalSandboxProxy(targetPath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		expectedToken := strings.TrimSpace(s.svc.Config().RunnerAuthToken)
-		if expectedToken == "" {
-			http.Error(w, "runner delegation not configured", http.StatusServiceUnavailable)
-			return
-		}
-		gotToken := strings.TrimSpace(r.Header.Get("X-Runner-Token"))
-		if subtle.ConstantTimeCompare([]byte(gotToken), []byte(expectedToken)) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		if !s.requireRunnerToken(w, r) {
 			return
 		}
 		if s.automation == nil || s.sandboxProxy == nil {
@@ -365,6 +431,40 @@ func (s *Server) handleInternalSandboxProxy(targetPath string) http.HandlerFunc 
 		w.WriteHeader(statusCode)
 		_, _ = w.Write(respBody)
 	}
+}
+
+func (s *Server) handleInternalRuleEvent(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRunnerToken(w, r) {
+		return
+	}
+	if s.automation == nil {
+		http.Error(w, "automation is not enabled", http.StatusServiceUnavailable)
+		return
+	}
+	ruleName := strings.TrimSpace(r.PathValue("rule"))
+	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		http.Error(w, "failed to read request body", http.StatusBadRequest)
+		return
+	}
+	ev, err := automation.NormalizeEvent("", body)
+	if err != nil {
+		http.Error(w, "invalid event payload: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	skipIfSeen := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("skip_if_seen")), "true") || r.URL.Query().Get("skip_if_seen") == "1"
+	res, statusCode, err := s.automation.ProcessRuleEvent(r.Context(), ruleName, ev, skipIfSeen)
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), statusCode)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(res)
 }
 
 func (s *Server) handleListRunsAPI(w http.ResponseWriter, r *http.Request) {

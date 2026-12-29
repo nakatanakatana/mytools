@@ -36,6 +36,7 @@ const (
 	DefaultPushPollInterval         = 10 * time.Second
 	DefaultVAPIDSubject             = "mailto:sandbox-control@example.com"
 	DefaultAutomationOwner          = "automation"
+	DefaultCronJobNamespace         = "agent-sandbox-system"
 )
 
 var (
@@ -92,6 +93,7 @@ type Config struct {
 	AlertmanagerHookToken           string
 	AutomationDBPath                string
 	AutomationOwner                 string
+	CronJobNamespace                string
 	PiDurableRunnerURL              string
 	RunnerAuthToken                 string
 	Kubeconfig                      string
@@ -146,6 +148,7 @@ func Default() Config {
 		AlertmanagerHookToken:           os.Getenv("ALERTMANAGER_HOOK_TOKEN"),
 		AutomationDBPath:                os.Getenv("AUTOMATION_DB_PATH"),
 		AutomationOwner:                 envOrDefault("AUTOMATION_OWNER", DefaultAutomationOwner),
+		CronJobNamespace:                envOrDefault("CRONJOB_NAMESPACE", DefaultCronJobNamespace),
 		PiDurableRunnerURL:              strings.TrimSpace(os.Getenv("PI_DURABLE_RUNNER_URL")),
 		RunnerAuthToken:                 strings.TrimSpace(os.Getenv("RUNNER_AUTH_TOKEN")),
 		Kubeconfig:                      os.Getenv("KUBECONFIG"),
