@@ -98,11 +98,14 @@ test("AgentGatewayMCPClient connects via official SDK and passes runner headers"
   }
 });
 
-test("buildBifrostModels registers bifrost provider and default model", () => {
+test("buildBifrostModels registers bifrost provider and default model with compat flags", () => {
   const models = buildBifrostModels("http://bifrost.proxy.svc.cluster.local:8080/v1", "", "deepseek-v4.1-flash");
   const model = models.getModel("bifrost", "deepseek-v4.1-flash");
   assert.ok(model);
   assert.equal(model.api, "openai-completions");
+  const compat = model.compat as { supportsDeveloperRole?: boolean; supportsStore?: boolean } | undefined;
+  assert.equal(compat?.supportsDeveloperRole, false);
+  assert.equal(compat?.supportsStore, false);
 });
 
 test("DurableRunner opens in memory and tracks events cleanly", async () => {
