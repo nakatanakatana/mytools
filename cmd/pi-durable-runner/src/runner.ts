@@ -10,6 +10,7 @@ import {
   defineTool,
   section,
   type ConversationId,
+  type EntryId,
   type Extension,
   type Storage,
 } from "@earendil-works/pi-durable";
@@ -356,7 +357,7 @@ export class DurableRunner {
       { type: "input", content: promptText, whenBusy: "followUp" },
       BACKGROUND_CONTEXT,
     );
-    this.trackSubmission(req.run_id, sub);
+    this.trackSubmission(req.run_id, conv.id, sub);
 
     return { run_id: req.run_id, conversation_id: convId };
   }
@@ -378,7 +379,7 @@ export class DurableRunner {
       { type: "input", content: req.content, whenBusy: mode },
       BACKGROUND_CONTEXT,
     );
-    this.trackSubmission(runId, sub);
+    this.trackSubmission(runId, convId, sub);
     return { status: "accepted" };
   }
 
@@ -426,14 +427,69 @@ export class DurableRunner {
     this.metaDB.close();
   }
 
-  private trackSubmission(runId: string, sub: { wait: (ctx: typeof BACKGROUND_CONTEXT) => Promise<{ status: string }> }): void {
+  private trackSubmission(
+    runId: string,
+    convId: ConversationId,
+    sub: {
+      wait: (ctx: typeof BACKGROUND_CONTEXT) => Promise<{
+        readonly status: string;
+        readonly answer?: EntryId;
+        readonly reason?: string;
+        readonly detail?: unknown;
+      }>;
+    },
+  ): void {
     void sub
       .wait(BACKGROUND_CONTEXT)
-      .then((settled) => {
+      .then(async (settled) => {
+        if (settled.status === "unanswered") {
+          const detailParts = [`reason=${settled.reason ?? "unknown"}`];
+          if (settled.detail !== undefined) {
+            detailParts.push(
+              typeof settled.detail === "string" ? settled.detail : JSON.stringify(settled.detail),
+            );
+          }
+          const detail = detailParts.join(" — ").slice(0, 4000);
+          console.error(`[pi-durable-runner] turn_unanswered run=${runId}: ${detail}`);
+          this.recordEvent(runId, "error", "turn_unanswered", detail);
+          return;
+        }
+        if (settled.answer !== undefined) {
+          try {
+            const conv = await this.harness.conversation(convId, BACKGROUND_CONTEXT);
+            if (conv) {
+              const page = await conv.entries(
+                { minEntryId: settled.answer, maxEntryId: settled.answer },
+                1,
+                undefined,
+                BACKGROUND_CONTEXT,
+              );
+              const texts: string[] = [];
+              for (const entry of page.items) {
+                for (const msg of entry.model ?? []) {
+                  if (msg.role === "assistant" && Array.isArray(msg.content)) {
+                    for (const part of msg.content) {
+                      if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
+                        texts.push(part.text.trim());
+                      }
+                    }
+                  }
+                }
+              }
+              if (texts.length > 0) {
+                this.recordEvent(runId, "assistant", "assistant_reply", texts.join("\n\n").slice(0, 8000));
+              }
+            }
+          } catch (err) {
+            console.error(`[pi-durable-runner] failed to read answer entry run=${runId}:`, err);
+          }
+        }
         this.recordEvent(runId, "status", "turn_settled", `status=${settled.status}`);
       })
       .catch((err) => {
-        this.recordEvent(runId, "error", "turn_failed", err instanceof Error ? err.message : String(err));
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[pi-durable-runner] turn_failed run=${runId}: ${msg}`);
+        this.recordEvent(runId, "error", "turn_failed", msg);
       });
   }
 
@@ -492,6 +548,10 @@ export function buildBifrostModels(bifrostUrl: string, apiKey: string, defaultMo
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: 128_000,
           maxTokens: 16_384,
+          compat: {
+            supportsDeveloperRole: false,
+            supportsStore: false,
+          },
         },
       ],
       api: {
