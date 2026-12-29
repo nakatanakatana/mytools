@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Run {{.Run.ID}} — sandbox-control</title>
+  <script src="/_control/static/htmx.min.js" defer></script>
   <style>
     :root {
       color-scheme: light dark;
@@ -115,7 +116,11 @@
   {{if .HasDurableRunner}}
   <section class="card">
     <h2>Operator Steering (pi-durable)</h2>
-    <form method="POST" action="/_control/api/runs/{{.Run.ID}}/steer" class="reject-row" style="margin-top:0;">
+    <form method="POST" action="/_control/api/runs/{{.Run.ID}}/steer"
+          hx-post="/_control/api/runs/{{.Run.ID}}/steer"
+          hx-swap="none"
+          hx-on::after-request="if(event.detail.successful) this.reset()"
+          class="reject-row" style="margin-top:0;">
       <input type="text" name="content" placeholder="Send mid-flight steering or follow-up instruction to durable runner..." required>
       <select name="when_busy" class="btn">
         <option value="steer">Steer (mid-flight)</option>
@@ -127,74 +132,13 @@
 
   <section class="card">
     <h2>Execution Timeline</h2>
-    <ul id="durable-timeline" class="timeline">
-      {{range .DurableEvents}}
-      <li class="timeline-item" data-id="{{.ID}}">
-        <div class="timeline-head">
-          <div><span class="badge">{{.Kind}}</span> <strong>{{.Title}}</strong></div>
-          <span class="muted">{{.Timestamp}}</span>
-        </div>
-        {{if .Detail}}<div class="timeline-detail">{{.Detail}}</div>{{end}}
-      </li>
-      {{else}}
-      <li class="muted" id="timeline-empty">No durable events recorded yet.</li>
-      {{end}}
+    <ul id="durable-timeline" class="timeline"
+        hx-get="/_control/runs/{{.Run.ID}}/timeline"
+        hx-trigger="{{if .IsRunActive}}every 3s, {{end}}refreshTimeline from:body"
+        hx-swap="innerHTML">
+      {{template "timeline_items" .DurableEvents}}
     </ul>
   </section>
-  <script>
-  (function() {
-    const list = document.getElementById('durable-timeline');
-    if (!list) return;
-    let lastId = 0;
-    list.querySelectorAll('[data-id]').forEach(el => {
-      const id = Number(el.getAttribute('data-id')) || 0;
-      if (id > lastId) lastId = id;
-    });
-    const runStatus = {{.Run.Status}};
-    if (runStatus !== 'running' && runStatus !== 'waiting_approval' && runStatus !== 'queued') return;
-    setInterval(async () => {
-      try {
-        const res = await fetch('/_control/api/runs/{{.Run.ID}}/events?after=' + lastId);
-        if (!res.ok) return;
-        const data = await res.json();
-        const events = data.events || [];
-        if (!events.length) return;
-        const empty = document.getElementById('timeline-empty');
-        if (empty) empty.remove();
-        for (const ev of events) {
-          if (ev.id <= lastId) continue;
-          lastId = ev.id;
-          const li = document.createElement('li');
-          li.className = 'timeline-item';
-          li.setAttribute('data-id', String(ev.id));
-          const head = document.createElement('div');
-          head.className = 'timeline-head';
-          const left = document.createElement('div');
-          const badge = document.createElement('span');
-          badge.className = 'badge';
-          badge.textContent = ev.kind || 'status';
-          const title = document.createElement('strong');
-          title.textContent = ' ' + (ev.title || '');
-          left.appendChild(badge);
-          left.appendChild(title);
-          const ts = document.createElement('span');
-          ts.className = 'muted';
-          ts.textContent = ev.timestamp || '';
-          head.appendChild(left);
-          head.appendChild(ts);
-          li.appendChild(head);
-          if (ev.detail) {
-            const d = document.createElement('div');
-            d.className = 'timeline-detail';
-            d.textContent = ev.detail;
-            li.appendChild(d);
-          }
-          list.appendChild(li);
-        }
-      } catch (_) {}
-    }, 3000);
-  })();
-  </script>
   {{end}}
 
   {{if .Approvals}}
@@ -281,3 +225,16 @@
 </main>
 </body>
 </html>
+{{- define "timeline_items" -}}
+{{range .}}
+<li class="timeline-item" data-id="{{.ID}}">
+  <div class="timeline-head">
+    <div><span class="badge">{{.Kind}}</span> <strong>{{.Title}}</strong></div>
+    <span class="muted">{{.Timestamp}}</span>
+  </div>
+  {{if .Detail}}<div class="timeline-detail">{{.Detail}}</div>{{end}}
+</li>
+{{else}}
+<li class="muted" id="timeline-empty">No durable events recorded yet.</li>
+{{end}}
+{{- end -}}

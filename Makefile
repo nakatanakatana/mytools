@@ -37,13 +37,13 @@ gen-sqlc:
 	sqlc generate
 
 check-sqlc: gen-sqlc
-	@untracked="$$(git ls-files --others --exclude-standard -- cmd/nostr-bridge/store/sqlc cmd/nostr-relay/store/sqlc)"; \
+	@untracked="$$(git ls-files --others --exclude-standard -- cmd/nostr-bridge/store/sqlc cmd/nostr-relay/store/sqlc internal/sandboxcontrol/automation/sqlc)"; \
 	if [ -n "$$untracked" ]; then \
 		echo "Untracked sqlc generated files:" >&2; \
 		printf '%s\n' "$$untracked" >&2; \
 		exit 1; \
 	fi
-	git diff --exit-code -- cmd/nostr-bridge/store/sqlc cmd/nostr-relay/store/sqlc
+	git diff --exit-code -- cmd/nostr-bridge/store/sqlc cmd/nostr-relay/store/sqlc internal/sandboxcontrol/automation/sqlc
 
 gen-sqletch:
 	$(SQLETCH) generate

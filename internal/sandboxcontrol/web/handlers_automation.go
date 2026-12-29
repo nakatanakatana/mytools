@@ -1,0 +1,506 @@
+package web
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/automation"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/owner"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
+)
+
+func (s *Server) handleDynamicHook(w http.ResponseWriter, r *http.Request) {
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	hookID := r.PathValue("hook_id")
+	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		http.Error(w, "failed to read request body", http.StatusBadRequest)
+		return
+	}
+	sigHeader := r.Header.Get("X-Webhook-Signature-256")
+	if sigHeader == "" {
+		sigHeader = r.Header.Get("X-Hub-Signature-256")
+	}
+	res, statusCode, err := s.automation.HandleWebhook(r.Context(), hookID, r.Header.Get("Authorization"), sigHeader, body)
+	if err != nil {
+		if statusCode == http.StatusNotFound {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(statusCode)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(res)
+}
+
+func (s *Server) handleMCPApproval(w http.ResponseWriter, r *http.Request) {
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.automation.ServeMCPApproval(w, r)
+}
+
+func (s *Server) handleApproveAPI(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	approvalID := r.PathValue("id")
+	var selectedGrants map[string][]string
+	isForm := !strings.Contains(r.Header.Get("Content-Type"), "application/json")
+	if !isForm {
+		var body struct {
+			ApprovedGrants map[string][]string `json:"approved_grants"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "invalid approve body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		selectedGrants = body.ApprovedGrants
+	} else {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "invalid form body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if vals := r.Form["grant"]; len(vals) > 0 {
+			selectedGrants = map[string][]string{}
+			for _, item := range vals {
+				prov, tool, ok := strings.Cut(item, ":")
+				if ok && strings.TrimSpace(prov) != "" && strings.TrimSpace(tool) != "" {
+					selectedGrants[strings.TrimSpace(prov)] = append(selectedGrants[strings.TrimSpace(prov)], strings.TrimSpace(tool))
+				}
+			}
+		}
+	}
+
+	approval, err := s.automation.Approve(r.Context(), approvalID, requester, selectedGrants)
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if isForm && !wantsJSON(r) {
+		http.Redirect(w, r, "/runs/"+url.PathEscape(approval.RunID), http.StatusSeeOther)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(approval)
+}
+
+func (s *Server) handleRejectAPI(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	approvalID := r.PathValue("id")
+	var feedback string
+	isForm := !strings.Contains(r.Header.Get("Content-Type"), "application/json")
+	if !isForm {
+		var body struct {
+			Feedback string `json:"feedback"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "invalid reject body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		feedback = body.Feedback
+	} else {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "invalid form body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		feedback = r.FormValue("feedback")
+	}
+
+	approval, err := s.automation.Reject(r.Context(), approvalID, requester, feedback)
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if isForm && !wantsJSON(r) {
+		http.Redirect(w, r, "/runs/"+url.PathEscape(approval.RunID), http.StatusSeeOther)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(approval)
+}
+
+func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	var runs []automation.Run
+	if s.automation != nil {
+		var err error
+		runs, err = s.automation.ListRuns(r.Context(), 100)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("failed to list runs: %v", err), http.StatusInternalServerError)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = s.runsTmpl.Execute(w, map[string]any{
+		"Runs":         runs,
+		"UserLogin":    requester,
+		"OpenCodePort": s.svc.Config().OpenCodePort,
+	})
+}
+
+func (s *Server) handleRunDetailPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	run, err := s.automation.GetRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, fmt.Sprintf("failed to get run: %v", err), http.StatusInternalServerError)
+		return
+	}
+	approvals, err := s.automation.ListApprovalsByRun(r.Context(), run.ID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to list approvals: %v", err), http.StatusInternalServerError)
+		return
+	}
+	var durableEvents []automation.DurableEvent
+	if s.automation.HasDurableRunner() {
+		durableEvents, _ = s.automation.ListRunEvents(r.Context(), run.ID, 0)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = s.runDetailTmpl.Execute(w, map[string]any{
+		"Run":              run,
+		"Approvals":        approvals,
+		"TargetNamespace":  run.Scope["namespace"],
+		"ScopeJSON":        automation.MarshalScopeJSON(run.Scope),
+		"OpenCodePort":     s.svc.Config().OpenCodePort,
+		"HasDurableRunner": s.automation.HasDurableRunner(),
+		"DurableEvents":    durableEvents,
+		"IsRunActive":      isRunActiveStatus(run.Status),
+	})
+}
+
+func isRunActiveStatus(status string) bool {
+	return status == automation.RunStatusQueued ||
+		status == automation.RunStatusRunning ||
+		status == automation.RunStatusWaitingApproval
+}
+
+func (s *Server) handleHTMXScript(w http.ResponseWriter, _ *http.Request) {
+	data, err := templateFS.ReadFile("templates/htmx.min.js")
+	if err != nil {
+		http.NotFound(w, nil)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleRunTimelinePartial(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	run, err := s.automation.GetRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var durableEvents []automation.DurableEvent
+	if s.automation.HasDurableRunner() {
+		durableEvents, _ = s.automation.ListRunEvents(r.Context(), run.ID, 0)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if !isRunActiveStatus(run.Status) {
+		// HTTP 286 instructs htmx to stop polling once the run reaches a terminal state.
+		w.WriteHeader(286)
+	}
+	_ = s.runDetailTmpl.ExecuteTemplate(w, "timeline_items", durableEvents)
+}
+
+func (s *Server) handleRunEventsAPI(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"events":[]}`))
+		return
+	}
+	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	events, err := s.automation.ListRunEvents(r.Context(), r.PathValue("id"), afterID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	if events == nil {
+		events = []automation.DurableEvent{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"events": events})
+}
+
+func (s *Server) handleSteerRunAPI(w http.ResponseWriter, r *http.Request) {
+	actor, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	runID := r.PathValue("id")
+	var content, whenBusy string
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if strings.Contains(ct, "application/json") {
+		var body struct {
+			Content  string `json:"content"`
+			WhenBusy string `json:"when_busy"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		content = body.Content
+		whenBusy = body.WhenBusy
+	} else {
+		_ = r.ParseForm()
+		content = r.FormValue("content")
+		whenBusy = r.FormValue("when_busy")
+	}
+	if err := s.automation.SteerRun(r.Context(), runID, actor, content, whenBusy); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.Contains(ct, "application/json") {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"accepted"}`))
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Trigger", "refreshTimeline")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	http.Redirect(w, r, "/runs/"+url.PathEscape(runID), http.StatusSeeOther)
+}
+
+func (s *Server) handleInternalSandboxProxy(targetPath string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		expectedToken := strings.TrimSpace(s.svc.Config().RunnerAuthToken)
+		if expectedToken == "" {
+			http.Error(w, "runner delegation not configured", http.StatusServiceUnavailable)
+			return
+		}
+		gotToken := strings.TrimSpace(r.Header.Get("X-Runner-Token"))
+		if subtle.ConstantTimeCompare([]byte(gotToken), []byte(expectedToken)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if s.automation == nil || s.sandboxProxy == nil {
+			http.Error(w, "sandbox proxy unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		runID := r.PathValue("id")
+		sb, err := s.automation.EnsureRunSandbox(r.Context(), runID)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("ensure sandbox for run %q: %v", runID, err), http.StatusBadGateway)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			http.Error(w, "read body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		statusCode, respBody, err := s.sandboxProxy.ProxyJSON(r.Context(), sb.Name, sb.UID, targetPath, body)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("proxy sandbox %q %s: %v", sb.Name, targetPath, err), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(statusCode)
+		_, _ = w.Write(respBody)
+	}
+}
+
+func (s *Server) handleListRunsAPI(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"runs":[]}`))
+		return
+	}
+	runs, err := s.automation.ListRuns(r.Context(), 100)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"runs": runs})
+}
+
+func (s *Server) handleGetRunAPI(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	run, err := s.automation.GetRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(run)
+}
+
+func (s *Server) handleListHooksAPI(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"hooks":[]}`))
+		return
+	}
+	hooks, err := s.automation.ListHooks(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"hooks": hooks})
+}
+
+func (s *Server) handleCreateHookAPI(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.Error(w, "automation is not enabled", http.StatusServiceUnavailable)
+		return
+	}
+	var req automation.CreateHookRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		http.Error(w, "invalid hook request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.TargetType) == automation.TargetTypeSandbox {
+		sb, err := s.svc.VerifySandboxAccess(r.Context(), requester, strings.TrimSpace(req.TargetName))
+		if err != nil {
+			if owner.IsForbidden(err) {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if sb != nil && sb.UID != "" {
+			if req.SandboxUID != "" && req.SandboxUID != sb.UID {
+				http.Error(w, "sandbox_uid does not match target sandbox", http.StatusBadRequest)
+				return
+			}
+			req.SandboxUID = sb.UID
+		}
+	}
+	resp, err := s.automation.CreateHook(r.Context(), req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handleDeleteHookAPI(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.PathValue("id")
+	h, err := s.automation.GetHook(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if h.TargetType == automation.TargetTypeSandbox {
+		if _, err := s.svc.VerifySandboxAccess(r.Context(), requester, h.TargetName); err != nil {
+			if owner.IsForbidden(err) {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			// Allow deleting orphaned hooks whose target sandbox no longer exists.
+			if !errors.Is(err, service.ErrSandboxNotFound) {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+		}
+	}
+	if err := s.automation.DeleteHook(r.Context(), id); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
