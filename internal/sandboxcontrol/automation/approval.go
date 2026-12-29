@@ -9,16 +9,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/pushnotify"
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
 )
 
 const (
-	defaultApprovalGrantTTL     = 10 * time.Minute
-	defaultApprovalWaitTTL      = 72 * time.Hour
-	defaultActiveSandboxTTL     = 30 * time.Minute
-	approvalSuspendGracePeriod  = 3 * time.Second
+	defaultApprovalGrantTTL    = 10 * time.Minute
+	defaultApprovalWaitTTL     = 72 * time.Hour
+	defaultActiveSandboxTTL    = 30 * time.Minute
+	approvalSuspendGracePeriod = 3 * time.Second
 )
 
 // RequestApprovalInput is the payload passed by an agent via sandbox_request_approval.
@@ -109,7 +108,8 @@ func (e *Engine) GetApproval(ctx context.Context, id string) (*Approval, error) 
 }
 
 // RequestApproval creates a pending Approval for the Run bound to sandboxID,
-// transitions the Run to waiting_approval, and dispatches a Web Push notification.
+// transitions the Run to waiting_approval, extends TTL / suspends sandbox runs,
+// and dispatches a Web Push notification.
 func (e *Engine) RequestApproval(ctx context.Context, sandboxID string, in RequestApprovalInput) (*Approval, error) {
 	sandboxID = strings.TrimSpace(sandboxID)
 	if sandboxID == "" {
@@ -131,7 +131,8 @@ func (e *Engine) RequestApproval(ctx context.Context, sandboxID string, in Reque
 		return nil, fmt.Errorf("resolve run for sandbox %q: %w", sandboxID, err)
 	}
 
-	if rule, hasRule := e.GetRule(run.RuleName); hasRule {
+	rule, hasRule := e.GetRule(run.RuleName)
+	if hasRule {
 		if err := validateEscalationGrants(rule.ApprovalPolicy.AllowedEscalation, rule.InitialGrants, cleanedGrants); err != nil {
 			return nil, err
 		}
@@ -179,12 +180,9 @@ func (e *Engine) RequestApproval(ctx context.Context, sandboxID string, in Reque
 		})
 	}
 
-	rule, hasRule := e.GetRule(run.RuleName)
-	isDurable := hasRule && rule.IsDurableRunner() && e.durable != nil
-
+	isDurable := hasRule && e.isDurableRule(rule)
 	if !isDurable && e.sandboxes != nil && run.SandboxName != "" {
-		waitTTL := e.approvalWaitTTL(run.RuleName)
-		waitDeadline := now.Add(waitTTL)
+		waitDeadline := now.Add(e.approvalWaitTTL(run.RuleName))
 		if err := e.sandboxes.SetShutdownTime(ctx, e.owner, run.SandboxName, &waitDeadline); err != nil {
 			e.logger.Warn("failed to extend sandbox TTL for approval wait", "approval_id", approval.ID, "sandbox", run.SandboxName, "error", err)
 		}
@@ -225,7 +223,7 @@ func (e *Engine) scheduleSuspendForApproval(ctx context.Context, approvalID, san
 
 // Approve validates selectedGrants against the TriggerRule's allowed_escalation policy,
 // temporarily escalates grants in credential-broker with TTL + namespace scope,
-// resumes the agent via POST /prompt, and returns the updated Approval.
+// resumes the agent, and returns the updated Approval.
 func (e *Engine) Approve(ctx context.Context, approvalID, approvedBy string, selectedGrants map[string][]string) (*Approval, error) {
 	approvedBy = strings.TrimSpace(approvedBy)
 	if approvedBy == "" {
@@ -271,70 +269,21 @@ func (e *Engine) Approve(ctx context.Context, approvalID, approvedBy string, sel
 	}
 	now := e.now().UTC()
 	expiresAt := now.Add(ttl)
-	isDurable := hasRule && rule.IsDurableRunner() && e.durable != nil
+	isDurable := hasRule && e.isDurableRule(rule)
 
 	if isDurable {
-		for providerName, escalatedTools := range grantsToApply {
-			policy := rule.InitialGrants[providerName]
-			mergedTools := mergeUnique(policy.AllowedTools, escalatedTools)
-			var allowedNS []string
-			if providerName == "k8s" {
-				allowedNS = mergeUnique(policy.AllowedNamespaces, nil)
-				if ns := strings.TrimSpace(run.Scope["namespace"]); ns != "" {
-					allowedNS = mergeUnique(allowedNS, []string{ns})
-				}
-			}
-			perms := policy.Permissions
-			if hasEscalatedTool(escalatedTools, rule.ApprovalPolicy.AllowedEscalation[providerName]) {
-				perms = mergePermissions(policy.Permissions, rule.ApprovalPolicy.EscalatedPermissions[providerName])
-			}
-			grantReq := brokerclient.GrantRequest{
-				Owner:             e.owner,
-				Profile:           policy.Profile,
-				Repositories:      policy.Repositories,
-				Permissions:       perms,
-				AllowedTools:      mergedTools,
-				AllowedNamespaces: allowedNS,
-				TTLSeconds:        int64(ttl.Seconds()),
-			}
-			if err := e.putGrant(ctx, true, run.ID, providerName, grantReq); err != nil {
-				return nil, fmt.Errorf("escalate %s grant for durable run %s: %w", providerName, run.ID, err)
-			}
+		if err := e.applyEscalatedGrants(ctx, true, run.ID, *run, rule, grantsToApply, ttl); err != nil {
+			return nil, err
 		}
 	} else if e.sandboxes != nil && run.SandboxName != "" {
 		if err := e.resumeOrRecreateSandbox(ctx, run, rule, hasRule, activeTTL); err != nil {
 			return nil, fmt.Errorf("resume sandbox %q: %w", run.SandboxName, err)
 		}
-		// Re-apply initial_grants for providers not in grantsToApply, since Suspend revokes all grants.
 		if hasRule {
-			e.reapplyInitialGrants(ctx, *run, rule, grantsToApply, activeTTL)
+			e.applyInitialGrants(ctx, false, run.SandboxName, *run, rule, grantsToApply, activeTTL)
 		}
-		for providerName, escalatedTools := range grantsToApply {
-			policy := rule.InitialGrants[providerName]
-			mergedTools := mergeUnique(policy.AllowedTools, escalatedTools)
-			var allowedNS []string
-			if providerName == "k8s" {
-				allowedNS = mergeUnique(policy.AllowedNamespaces, nil)
-				if ns := strings.TrimSpace(run.Scope["namespace"]); ns != "" {
-					allowedNS = mergeUnique(allowedNS, []string{ns})
-				}
-			}
-			perms := policy.Permissions
-			if hasEscalatedTool(escalatedTools, rule.ApprovalPolicy.AllowedEscalation[providerName]) {
-				perms = mergePermissions(policy.Permissions, rule.ApprovalPolicy.EscalatedPermissions[providerName])
-			}
-			grantReq := brokerclient.GrantRequest{
-				Owner:             e.owner,
-				Profile:           policy.Profile,
-				Repositories:      policy.Repositories,
-				Permissions:       perms,
-				AllowedTools:      mergedTools,
-				AllowedNamespaces: allowedNS,
-				TTLSeconds:        int64(ttl.Seconds()),
-			}
-			if _, err := e.sandboxes.PutGrant(ctx, e.owner, run.SandboxName, providerName, grantReq); err != nil {
-				return nil, fmt.Errorf("escalate %s grant for %s: %w", providerName, run.SandboxName, err)
-			}
+		if err := e.applyEscalatedGrants(ctx, false, run.SandboxName, *run, rule, grantsToApply, ttl); err != nil {
+			return nil, err
 		}
 		e.sandboxes.SyncSandboxMCP(ctx, run.SandboxName)
 	}
@@ -362,13 +311,12 @@ func (e *Engine) Approve(ctx context.Context, approvalID, approvedBy string, sel
 		"grant_expires_at", expiresAt.Format(time.RFC3339),
 	)
 
+	resumePrompt := buildApprovalResumePrompt(*run, *approval, approvedBy, ttl, expiresAt, grantsToApply)
 	if isDurable {
-		resumePrompt := buildApprovalResumePrompt(*run, *approval, approvedBy, ttl, expiresAt, grantsToApply)
 		if err := e.durable.SubmitInput(ctx, run.ID, resumePrompt, "followUp", approvedBy); err != nil {
 			e.logger.Warn("failed to deliver approval resume to pi-durable-runner", "approval_id", approval.ID, "run_id", run.ID, "error", err)
 		}
 	} else if e.prompts != nil && run.SandboxName != "" {
-		resumePrompt := buildApprovalResumePrompt(*run, *approval, approvedBy, ttl, expiresAt, grantsToApply)
 		if err := e.prompts.SendPrompt(ctx, run.SandboxName, run.SandboxUID, resumePrompt); err != nil {
 			e.logger.Warn("failed to send approval resume prompt", "approval_id", approval.ID, "sandbox", run.SandboxName, "error", err)
 		}
@@ -376,98 +324,8 @@ func (e *Engine) Approve(ctx context.Context, approvalID, approvedBy string, sel
 	return approval, nil
 }
 
-func (e *Engine) resumeOrRecreateSandbox(ctx context.Context, run *Run, rule TriggerRule, hasRule bool, activeTTL time.Duration) error {
-	sb, err := e.sandboxes.EnsureRunningAndReady(ctx, e.owner, run.SandboxName)
-	if err != nil {
-		if !hasRule || (!errors.Is(err, service.ErrSandboxNotFound) && !errors.Is(err, ErrNotFound)) {
-			return err
-		}
-		// Sandbox disappeared while waiting for approval: create a fresh replacement.
-		newName := fmt.Sprintf("run-%s-%s", e.now().UTC().Format("20060102-150405"), randomHex4())
-		createReq := service.CreateRequest{
-			Name:     newName,
-			Template: rule.Sandbox.Template,
-			Owner:    e.owner,
-			TTL:      activeTTL,
-			PiPreset: rule.Sandbox.Preset,
-			PiSkills: rule.Sandbox.Skills,
-		}
-		created, createErr := e.sandboxes.Create(ctx, createReq)
-		if createErr != nil {
-			return fmt.Errorf("recreate sandbox after missing %q: %w", run.SandboxName, createErr)
-		}
-		targetName := created.Name
-		if targetName == "" {
-			targetName = newName
-		}
-		sb, err = e.sandboxes.EnsureRunningAndReady(ctx, e.owner, targetName)
-		if err != nil {
-			return fmt.Errorf("wait for recreated sandbox %q: %w", targetName, err)
-		}
-		run.SandboxName = sb.Name
-		run.SandboxUID = sb.UID
-		return nil
-	}
-	run.SandboxName = sb.Name
-	if sb.UID != "" {
-		run.SandboxUID = sb.UID
-	}
-	deadline := e.now().UTC().Add(activeTTL)
-	if err := e.sandboxes.SetShutdownTime(ctx, e.owner, run.SandboxName, &deadline); err != nil {
-		e.logger.Warn("failed to reset sandbox TTL after resume", "run_id", run.ID, "sandbox", run.SandboxName, "error", err)
-	}
-	return nil
-}
-
-func (e *Engine) reapplyInitialGrants(ctx context.Context, run Run, rule TriggerRule, skipProviders map[string][]string, activeTTL time.Duration) {
-	for providerName, policy := range rule.InitialGrants {
-		if _, skipped := skipProviders[providerName]; skipped {
-			continue
-		}
-		var allowedNS []string
-		if providerName == "k8s" {
-			allowedNS = mergeUnique(policy.AllowedNamespaces, nil)
-			if ns := strings.TrimSpace(run.Scope["namespace"]); ns != "" {
-				allowedNS = mergeUnique(allowedNS, []string{ns})
-			}
-		}
-		grantReq := brokerclient.GrantRequest{
-			Owner:             e.owner,
-			Profile:           policy.Profile,
-			Repositories:      policy.Repositories,
-			Permissions:       policy.Permissions,
-			AllowedTools:      policy.AllowedTools,
-			AllowedNamespaces: allowedNS,
-			TTLSeconds:        int64(activeTTL.Seconds()),
-		}
-		if _, err := e.sandboxes.PutGrant(ctx, e.owner, run.SandboxName, providerName, grantReq); err != nil {
-			e.logger.Warn("failed to reapply initial grant after resume", "run_id", run.ID, "sandbox", run.SandboxName, "provider", providerName, "error", err)
-		}
-	}
-}
-
-func buildApprovalResumePrompt(run Run, approval Approval, approvedBy string, ttl time.Duration, expiresAt time.Time, grants map[string][]string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Approval %s GRANTED by %s (TTL: %s, expires: %s).\n", approval.ID, approvedBy, ttl, expiresAt.Format(time.RFC3339))
-	fmt.Fprintf(&b, "Approved tools: %v\n\n", grants)
-	fmt.Fprintf(&b, "## Context\n- Run: %s (%s)\n- Severity: %s\n- Scope: %v\n\n", run.ID, run.Title, run.Severity, run.Scope)
-	fmt.Fprintf(&b, "## Approved Root Cause\n%s\n\n", approval.RootCauseMD)
-	fmt.Fprintf(&b, "## Approved Remediation Plan\n%s\n", approval.PlanMD)
-	if approval.RollbackMD != "" {
-		fmt.Fprintf(&b, "\n## Rollback Plan\n%s\n", approval.RollbackMD)
-	}
-	b.WriteString("\nProceed with executing the approved plan, verify recovery, and submit the final report via `sandbox_submit_report`.")
-	return b.String()
-}
-
-func randomHex4() string {
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
-}
-
-// Reject marks a pending Approval as rejected and sends the operator's feedback
-// back to the sandbox via POST /prompt.
+// Reject marks a pending Approval as rejected. With empty feedback it cancels the
+// run and cleans up the suspended sandbox; with feedback it resumes/steers the agent.
 func (e *Engine) Reject(ctx context.Context, approvalID, decidedBy, feedback string) (*Approval, error) {
 	decidedBy = strings.TrimSpace(decidedBy)
 	if decidedBy == "" {
@@ -495,9 +353,8 @@ func (e *Engine) Reject(ctx context.Context, approvalID, decidedBy, feedback str
 	}
 
 	rule, hasRule := e.GetRule(run.RuleName)
-	isDurable := hasRule && rule.IsDurableRunner() && e.durable != nil
+	isDurable := hasRule && e.isDurableRule(rule)
 
-	// Plain rejection with no feedback: close the run and clean up the suspended sandbox.
 	if approval.Feedback == "" {
 		run.Status = RunStatusCancelled
 		if run.SummaryMD == "" {
@@ -523,7 +380,6 @@ func (e *Engine) Reject(ctx context.Context, approvalID, decidedBy, feedback str
 		return approval, nil
 	}
 
-	// Rejection with feedback: resume sandbox (or steer durable run) and pass feedback to agent.
 	activeTTL := defaultActiveSandboxTTL
 	if hasRule && rule.Sandbox.TTL.Duration() > 0 {
 		activeTTL = rule.Sandbox.TTL.Duration()
@@ -532,7 +388,7 @@ func (e *Engine) Reject(ctx context.Context, approvalID, decidedBy, feedback str
 		if err := e.resumeOrRecreateSandbox(ctx, run, rule, hasRule, activeTTL); err != nil {
 			e.logger.Warn("failed to resume sandbox on rejection with feedback", "approval_id", approval.ID, "sandbox", run.SandboxName, "error", err)
 		} else if hasRule {
-			e.reapplyInitialGrants(ctx, *run, rule, nil, activeTTL)
+			e.applyInitialGrants(ctx, false, run.SandboxName, *run, rule, nil, activeTTL)
 			e.sandboxes.SyncSandboxMCP(ctx, run.SandboxName)
 		}
 	}
@@ -565,59 +421,15 @@ func (e *Engine) Reject(ctx context.Context, approvalID, decidedBy, feedback str
 	return approval, nil
 }
 
-// RevokeEscalatedGrants restores initial_grants (or revokes grants not in initial_grants)
-// for every provider escalated by approval.
-func (e *Engine) RevokeEscalatedGrants(ctx context.Context, run Run, approval Approval) {
-	rule, hasRule := e.GetRule(run.RuleName)
-	isDurable := hasRule && rule.IsDurableRunner() && e.durable != nil
-	targetID := run.SandboxName
-	if isDurable {
-		targetID = run.ID
-	}
-	if targetID == "" || (!isDurable && e.sandboxes == nil) {
-		return
-	}
-	for providerName := range approval.ApprovedGrants {
-		if hasRule {
-			if initPolicy, ok := rule.InitialGrants[providerName]; ok {
-				grantReq := brokerclient.GrantRequest{
-					Owner:             e.owner,
-					Profile:           initPolicy.Profile,
-					Repositories:      initPolicy.Repositories,
-					Permissions:       initPolicy.Permissions,
-					AllowedTools:      initPolicy.AllowedTools,
-					AllowedNamespaces: initPolicy.AllowedNamespaces,
-				}
-				if rule.Sandbox.TTL.Duration() > 0 {
-					grantReq.TTLSeconds = int64(rule.Sandbox.TTL.Duration().Seconds())
-				}
-				if err := e.putGrant(ctx, isDurable, targetID, providerName, grantReq); err != nil {
-					e.logger.Warn("restore initial grant failed", "run_id", run.ID, "sandbox", targetID, "provider", providerName, "error", err)
-				}
-				continue
-			}
-		}
-		if err := e.deleteGrant(ctx, isDurable, targetID, providerName); err != nil {
-			e.logger.Warn("revoke escalated grant failed", "run_id", run.ID, "sandbox", targetID, "provider", providerName, "error", err)
-		}
-	}
-	if !isDurable && e.sandboxes != nil {
-		e.sandboxes.SyncSandboxMCP(ctx, targetID)
-	}
-	e.logger.Info("revoked escalated grants", "approval_id", approval.ID, "run_id", run.ID, "sandbox", targetID)
-}
-
 func (e *Engine) sweepExpiredApprovals(ctx context.Context) {
 	now := e.now().UTC()
 
-	active, err := e.store.ListActiveApprovedApprovals(ctx)
-	if err == nil {
+	if active, err := e.store.ListActiveApprovedApprovals(ctx); err == nil {
 		for _, a := range active {
 			if a.GrantExpiresAt == nil || a.GrantExpiresAt.After(now) {
 				continue
 			}
-			run, err := e.store.GetRun(ctx, a.RunID)
-			if err == nil && run != nil {
+			if run, err := e.store.GetRun(ctx, a.RunID); err == nil && run != nil {
 				e.RevokeEscalatedGrants(ctx, *run, a)
 			}
 			a.Status = ApprovalStatusExpired
@@ -626,8 +438,7 @@ func (e *Engine) sweepExpiredApprovals(ctx context.Context) {
 		}
 	}
 
-	pending, err := e.store.ListPendingApprovals(ctx)
-	if err == nil {
+	if pending, err := e.store.ListPendingApprovals(ctx); err == nil {
 		for _, a := range pending {
 			run, err := e.store.GetRun(ctx, a.RunID)
 			if err != nil || run == nil {
@@ -688,96 +499,18 @@ func transitionedAfterApproval(statusUpdatedAt time.Time, approvals []Approval) 
 	return false
 }
 
-func validateEscalationGrants(allowed map[string][]string, initialGrants map[string]GrantPolicy, requested map[string][]string) error {
-	for providerName, tools := range requested {
-		escalationPatterns := allowed[providerName]
-		initialPatterns := initialGrants[providerName].AllowedTools
-		if len(escalationPatterns) == 0 && len(initialPatterns) == 0 {
-			return fmt.Errorf("provider %q is not permitted for approval escalation", providerName)
-		}
-		for _, tool := range tools {
-			if !matchesAnyToolPattern(tool, escalationPatterns) && !matchesAnyToolPattern(tool, initialPatterns) {
-				return fmt.Errorf("tool %q for provider %q is not permitted by approval_policy.allowed_escalation", tool, providerName)
-			}
-		}
+func buildApprovalResumePrompt(run Run, approval Approval, approvedBy string, ttl time.Duration, expiresAt time.Time, grants map[string][]string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Approval %s GRANTED by %s (TTL: %s, expires: %s).\n", approval.ID, approvedBy, ttl, expiresAt.Format(time.RFC3339))
+	fmt.Fprintf(&b, "Approved tools: %v\n\n", grants)
+	fmt.Fprintf(&b, "## Context\n- Run: %s (%s)\n- Severity: %s\n- Scope: %v\n\n", run.ID, run.Title, run.Severity, run.Scope)
+	fmt.Fprintf(&b, "## Approved Root Cause\n%s\n\n", approval.RootCauseMD)
+	fmt.Fprintf(&b, "## Approved Remediation Plan\n%s\n", approval.PlanMD)
+	if approval.RollbackMD != "" {
+		fmt.Fprintf(&b, "\n## Rollback Plan\n%s\n", approval.RollbackMD)
 	}
-	return nil
-}
-
-func hasEscalatedTool(tools []string, escalationPatterns []string) bool {
-	if len(escalationPatterns) == 0 {
-		return false
-	}
-	for _, tool := range tools {
-		if matchesAnyToolPattern(tool, escalationPatterns) {
-			return true
-		}
-	}
-	return false
-}
-
-func matchesAnyToolPattern(tool string, patterns []string) bool {
-	for _, p := range patterns {
-		if p == "*" || p == tool {
-			return true
-		}
-		if strings.HasSuffix(p, "*") && strings.HasPrefix(tool, strings.TrimSuffix(p, "*")) {
-			return true
-		}
-	}
-	return false
-}
-
-func cleanGrantsMap(in map[string][]string) map[string][]string {
-	out := make(map[string][]string, len(in))
-	for prov, tools := range in {
-		prov = strings.TrimSpace(prov)
-		if prov == "" {
-			continue
-		}
-		cleaned := mergeUnique(nil, tools)
-		if len(cleaned) > 0 {
-			out[prov] = cleaned
-		}
-	}
-	return out
-}
-
-func mergePermissions(base, escalated map[string]string) map[string]string {
-	if len(base) == 0 && len(escalated) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(base)+len(escalated))
-	for k, v := range base {
-		if key, val := strings.TrimSpace(k), strings.TrimSpace(v); key != "" && val != "" {
-			out[key] = val
-		}
-	}
-	for k, v := range escalated {
-		if key, val := strings.TrimSpace(k), strings.TrimSpace(v); key != "" && val != "" {
-			out[key] = val
-		}
-	}
-	return out
-}
-
-func mergeUnique(a, b []string) []string {
-	seen := make(map[string]struct{}, len(a)+len(b))
-	out := make([]string, 0, len(a)+len(b))
-	for _, list := range [][]string{a, b} {
-		for _, item := range list {
-			item = strings.TrimSpace(item)
-			if item == "" {
-				continue
-			}
-			if _, ok := seen[item]; ok {
-				continue
-			}
-			seen[item] = struct{}{}
-			out = append(out, item)
-		}
-	}
-	return out
+	b.WriteString("\nProceed with executing the approved plan, verify recovery, and submit the final report via `sandbox_submit_report`.")
+	return b.String()
 }
 
 func newApprovalID(now time.Time) (string, error) {
@@ -788,10 +521,16 @@ func newApprovalID(now time.Time) (string, error) {
 	return fmt.Sprintf("apr-%s-%s", now.Format("20060102-150405"), hex.EncodeToString(buf)), nil
 }
 
+func randomHex4() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
 func truncateSummary(s string, maxLen int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= maxLen {
-		return s
+	runes := []rune(strings.TrimSpace(s))
+	if len(runes) <= maxLen {
+		return string(runes)
 	}
-	return s[:maxLen-3] + "..."
+	return string(runes[:maxLen-1]) + "…"
 }
