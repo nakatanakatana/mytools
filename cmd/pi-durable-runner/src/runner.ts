@@ -70,6 +70,7 @@ export class DurableRunner {
   private readonly subscribers = new Map<string, Set<(ev: RunnerEvent) => void>>();
   private readonly convToRun = new Map<number, string>();
   private readonly runToConv = new Map<string, ConversationId>();
+  private readonly pendingTracking = new Set<Promise<void>>();
 
   private constructor(
     cfg: DurableRunnerConfig,
@@ -420,6 +421,7 @@ export class DurableRunner {
 
   async waitForIdle(): Promise<void> {
     await this.harness.waitForIdle(BACKGROUND_CONTEXT);
+    await Promise.allSettled([...this.pendingTracking]);
   }
 
   async close(): Promise<void> {
@@ -439,7 +441,7 @@ export class DurableRunner {
       }>;
     },
   ): void {
-    void sub
+    const p = sub
       .wait(BACKGROUND_CONTEXT)
       .then(async (settled) => {
         if (settled.status === "unanswered") {
@@ -490,7 +492,11 @@ export class DurableRunner {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`[pi-durable-runner] turn_failed run=${runId}: ${msg}`);
         this.recordEvent(runId, "error", "turn_failed", msg);
+      })
+      .finally(() => {
+        this.pendingTracking.delete(p);
       });
+    this.pendingTracking.add(p);
   }
 
   private recordEvent(runId: string, kind: RunnerEvent["kind"], title: string, detail: string): void {
@@ -522,6 +528,18 @@ export class DurableRunner {
 export function buildBifrostModels(bifrostUrl: string, apiKey: string, defaultModel: string): MutableModels {
   const models = createModels();
   const baseUrl = bifrostUrl.replace(/\/+$/, "");
+  const withSessionHeaders = <T extends { sessionId?: string; headers?: Record<string, string | null> }>(options?: T): T => {
+    const sessionId = options?.sessionId?.trim() || "pi-durable-runner";
+    return {
+      ...options,
+      headers: {
+        "x-opencode-session": sessionId,
+        "x-bf-lh-sandbox-id": sessionId,
+        "x-bf-lh-sandbox-template": "pi-durable",
+        ...options?.headers,
+      },
+    } as unknown as T;
+  };
   models.setProvider(
     createProvider({
       id: "bifrost",
@@ -548,6 +566,10 @@ export function buildBifrostModels(bifrostUrl: string, apiKey: string, defaultMo
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: 128_000,
           maxTokens: 16_384,
+          headers: {
+            "x-opencode-session": "pi-durable-runner",
+            "x-bf-lh-sandbox-template": "pi-durable",
+          },
           compat: {
             supportsDeveloperRole: false,
             supportsStore: false,
@@ -555,8 +577,18 @@ export function buildBifrostModels(bifrostUrl: string, apiKey: string, defaultMo
         },
       ],
       api: {
-        stream: openaiCompletions.stream,
-        streamSimple: openaiCompletions.streamSimple,
+        stream: (model, context, options) =>
+          openaiCompletions.stream(
+            model as Parameters<typeof openaiCompletions.stream>[0],
+            context,
+            withSessionHeaders(options),
+          ),
+        streamSimple: (model, context, options) =>
+          openaiCompletions.streamSimple(
+            model as Parameters<typeof openaiCompletions.streamSimple>[0],
+            context,
+            withSessionHeaders(options),
+          ),
       },
     }),
   );
