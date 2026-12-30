@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.21.9](https://github.com/nakatanakatana/mytools/compare/v0.21.8...v0.21.9) - 2026-12-30
+
+### Maintenance & Others
+- fix(sandbox-control): preserve text selection during timeline and device-flow polling by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/607
+- feat(credential-broker,pi-durable-runner): inject LLM session headers at proxy and load shared models.json by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/610
+
 ## [v0.21.8](https://github.com/nakatanakatana/mytools/compare/v0.21.7...v0.21.8) - 2026-12-29
 
 ### Maintenance & Others
