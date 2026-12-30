@@ -1028,6 +1028,7 @@ func TestRunDetailCollapsesOlderTimelineEvents(t *testing.T) {
 
 	// Initial HTML renders immediately with async HTMX load trigger (no synchronous runner call).
 	assert.Contains(t, body, `id="timeline-loading"`)
+	assert.Contains(t, body, `hx-vals="js:{...timelineQueryParams()}"`)
 	assert.Contains(t, body, `hx-trigger="load, every 3s, refreshTimeline from:body"`)
 
 	// Async initial tail=5 request returns only the latest 5 events (3..7) and older count header (2).
