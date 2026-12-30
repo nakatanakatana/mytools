@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.21.10](https://github.com/nakatanakatana/mytools/compare/v0.21.9...v0.21.10) - 2026-12-30
+
+### Maintenance & Others
+- feat(sandbox-control): collapse older execution timeline events beyond latest 5 by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/611
+- feat(pi-durable-runner,sandbox-control): add 30-day TTL pruning for SQLite sessions and runs by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/612
+- fix(sandbox-control): resolve durable runs by ID on report/approval and format UI timestamps in local timezone by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/613
+
 ## [v0.21.9](https://github.com/nakatanakatana/mytools/compare/v0.21.8...v0.21.9) - 2026-12-30
 
 ### Maintenance & Others
