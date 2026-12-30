@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Automation Runs — sandbox-control</title>
+  <script src="/_control/static/time.js" defer></script>
   <style>
     :root {
       color-scheme: light dark;
@@ -95,7 +96,7 @@
           {{else if gt .ActiveCount 0}}<span class="badge running">running ({{.ActiveCount}})</span>
           {{else}}<span class="badge completed">active</span>{{end}}
         </td>
-        <td class="muted">{{if .LastScheduleTime}}{{.LastScheduleTime.Format "2006-01-02 15:04:05 UTC"}}{{else}}-{{end}}</td>
+        <td class="muted">{{if .LastScheduleTime}}<time datetime="{{.LastScheduleTime.UTC.Format "2006-01-02T15:04:05Z"}}">{{.LastScheduleTime.Format "2006-01-02 15:04:05 UTC"}}</time>{{else}}-{{end}}</td>
         <td>
           <form method="POST" action="/_control/cronjobs/{{.Name}}/trigger" style="margin:0;">
             <button type="submit" class="btn primary">Run Now</button>
@@ -135,7 +136,7 @@
           <span class="muted">-</span>
           {{end}}
         </td>
-        <td class="muted">{{.CreatedAt.Format "2006-01-02 15:04:05 UTC"}}</td>
+        <td class="muted"><time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.CreatedAt.Format "2006-01-02 15:04:05 UTC"}}</time></td>
       </tr>
       {{else}}
       <tr><td colspan="7" class="muted">No automation runs recorded yet.</td></tr>

@@ -945,6 +945,17 @@ rules:
 	require.Len(t, env.created, 1)
 	assert.Equal(t, "pi-ephemeral", env.created[0].Template)
 
+	// After lazy sandbox creation overwrites run.SandboxName, durable runner
+	// can still call SubmitReport (and RequestApproval) using run.ID as callerID.
+	reported, err := engine.SubmitReport(t.Context(), res.RunID, SubmitReportInput{
+		Summary: "Verified pod recovery after restart.",
+		Status:  RunStatusCompleted,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, res.RunID, reported.ID)
+	assert.Equal(t, RunStatusCompleted, reported.Status)
+	assert.Equal(t, "Verified pod recovery after restart.", reported.SummaryMD)
+
 	// Events list delegates to pi-durable-runner.
 	events, err := engine.ListRunEvents(t.Context(), res.RunID, 0)
 	require.NoError(t, err)

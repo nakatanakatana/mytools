@@ -56,9 +56,9 @@ func (e *Engine) SubmitReport(ctx context.Context, sandboxID string, in SubmitRe
 		return nil, fmt.Errorf("invalid status %q: must be %q or %q", finalStatus, RunStatusCompleted, RunStatusFailed)
 	}
 
-	run, err := e.store.FindLatestRunBySandbox(ctx, sandboxID)
+	run, err := e.resolveRunByCallerID(ctx, sandboxID)
 	if err != nil {
-		return nil, fmt.Errorf("resolve run for sandbox %q: %w", sandboxID, err)
+		return nil, err
 	}
 
 	activeApprovals := e.activeApprovedForRun(ctx, run.ID)
@@ -97,6 +97,23 @@ func (e *Engine) SubmitReport(ctx context.Context, sandboxID string, in SubmitRe
 	return run, nil
 }
 
+// resolveRunByCallerID resolves the Run associated with an MCP caller ID.
+// For pi-ephemeral/pi-persistent sandboxes, callerID is the Sandbox name;
+// for pi-durable-runner, callerID is the Run ID (even after a lazy sandbox
+// has overwritten run.SandboxName).
+func (e *Engine) resolveRunByCallerID(ctx context.Context, callerID string) (*Run, error) {
+	run, err := e.store.FindLatestRunBySandbox(ctx, callerID)
+	if err == nil {
+		return run, nil
+	}
+	if errors.Is(err, ErrNotFound) {
+		if byID, idErr := e.store.GetRun(ctx, callerID); idErr == nil {
+			return byID, nil
+		}
+	}
+	return nil, fmt.Errorf("resolve run for sandbox %q: %w", callerID, err)
+}
+
 // ListApprovalsByRun returns all approval requests associated with runID.
 func (e *Engine) ListApprovalsByRun(ctx context.Context, runID string) ([]Approval, error) {
 	return e.store.ListApprovalsByRun(ctx, runID)
@@ -126,9 +143,9 @@ func (e *Engine) RequestApproval(ctx context.Context, sandboxID string, in Reque
 		return nil, errors.New("requested_grants must include at least one provider and tool")
 	}
 
-	run, err := e.store.FindLatestRunBySandbox(ctx, sandboxID)
+	run, err := e.resolveRunByCallerID(ctx, sandboxID)
 	if err != nil {
-		return nil, fmt.Errorf("resolve run for sandbox %q: %w", sandboxID, err)
+		return nil, err
 	}
 
 	rule, hasRule := e.GetRule(run.RuleName)

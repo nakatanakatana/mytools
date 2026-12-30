@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="manifest" href="/manifest.json">
   <title>sandbox-control</title>
+  <script src="/_control/static/time.js" defer></script>
   <style>
     :root {
       color-scheme: light dark;
@@ -197,7 +198,7 @@
           <td><span class="badge {{.Status}}">{{.Status}}</span></td>
           <td><a href="/runs/{{.ID}}">{{.Title}}</a></td>
           <td><code>{{.Source}}</code> <span class="muted">/ {{.RuleName}}</span></td>
-          <td class="muted">{{.CreatedAt.Format "2006-01-02 15:04 UTC"}}</td>
+          <td class="muted"><time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z"}}" data-fmt="short">{{.CreatedAt.Format "2006-01-02 15:04 UTC"}}</time></td>
         </tr>
         {{else}}
         <tr><td colspan="5" class="muted">No durable sessions or automation runs yet.</td></tr>
@@ -227,7 +228,7 @@
             {{else if gt .ActiveCount 0}}<span class="badge running">running ({{.ActiveCount}})</span>
             {{else}}<span class="badge completed">active</span>{{end}}
           </td>
-          <td class="muted">{{if .LastScheduleTime}}{{.LastScheduleTime.Format "2006-01-02 15:04 UTC"}}{{else}}-{{end}}</td>
+          <td class="muted">{{if .LastScheduleTime}}<time datetime="{{.LastScheduleTime.UTC.Format "2006-01-02T15:04:05Z"}}" data-fmt="short">{{.LastScheduleTime.Format "2006-01-02 15:04 UTC"}}</time>{{else}}-{{end}}</td>
           <td>
             <form method="post" action="/_control/cronjobs/{{.Name}}/trigger" style="margin:0;">
               <button type="submit" class="primary">Run Now</button>
@@ -298,7 +299,7 @@
         <tr>
           <td>
             <strong><code>{{.Name}}</code></strong>
-            {{if .ShutdownTime}}<div class="muted">TTL until: {{.ShutdownTime.Format "2006-01-02 15:04 UTC"}}</div>{{end}}
+            {{if .ShutdownTime}}<div class="muted">TTL until: <time datetime="{{.ShutdownTime.UTC.Format "2006-01-02T15:04:05Z"}}" data-fmt="short">{{.ShutdownTime.Format "2006-01-02 15:04 UTC"}}</time></div>{{end}}
             {{if $.SandboxGrants}}{{with index $.SandboxGrants .Name}}
             <div class="actions" style="margin-top:0.35rem;">
               {{range .}}
@@ -441,7 +442,7 @@
           <td>
             <strong><code>{{.Name}}</code></strong>
             {{if .ClaimName}}<div class="muted">Claim: <code>{{.ClaimName}}</code></div>{{end}}
-            {{if .ShutdownTime}}<div class="muted">TTL until: {{.ShutdownTime.Format "2006-01-02 15:04 UTC"}}</div>{{end}}
+            {{if .ShutdownTime}}<div class="muted">TTL until: <time datetime="{{.ShutdownTime.UTC.Format "2006-01-02T15:04:05Z"}}" data-fmt="short">{{.ShutdownTime.Format "2006-01-02 15:04 UTC"}}</time></div>{{end}}
             {{if $.SandboxGrants}}{{with index $.SandboxGrants .Name}}
             <div class="actions" style="margin-top:0.35rem;">
               {{range .}}
