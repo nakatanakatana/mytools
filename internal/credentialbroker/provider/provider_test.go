@@ -149,6 +149,10 @@ func TestGitHubAppInstallationTokenAndBasicAuth(t *testing.T) {
 	if gotBody["repositories"] == nil || gotBody["permissions"] == nil {
 		t.Fatalf("installation request body = %v", gotBody)
 	}
+	repos, ok := gotBody["repositories"].([]any)
+	if !ok || len(repos) != 1 || repos[0] != "mytools" {
+		t.Fatalf("installation request repositories = %#v, want [\"mytools\"] (owner prefix stripped)", gotBody["repositories"])
+	}
 	if result.Metadata["github_allowed_tools"] == nil {
 		t.Fatalf("metadata = %v", result.Metadata)
 	}
