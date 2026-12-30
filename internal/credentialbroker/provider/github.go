@@ -232,8 +232,8 @@ func (g *GitHub) requestInstallationToken(ctx context.Context, grant *store.Gran
 		return tokencache.Token{}, err
 	}
 	body := map[string]any{}
-	if len(grant.Repositories) > 0 {
-		body["repositories"] = grant.Repositories
+	if repos := normalizeInstallationRepositories(grant.Repositories); len(repos) > 0 {
+		body["repositories"] = repos
 	}
 	if len(grant.Permissions) > 0 {
 		body["permissions"] = grant.Permissions
@@ -258,6 +258,9 @@ func (g *GitHub) requestInstallationToken(ctx context.Context, grant *store.Gran
 	defer func() { _ = resp.Body.Close() }()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if msg := extractGitHubErrorMessage(respBody); msg != "" {
+			return tokencache.Token{}, fmt.Errorf("%w: GitHub installation token returned %s: %s", ErrDenied, resp.Status, msg)
+		}
 		return tokencache.Token{}, fmt.Errorf("%w: GitHub installation token returned %s", ErrDenied, resp.Status)
 	}
 	var payload struct {
@@ -277,6 +280,48 @@ func (g *GitHub) requestInstallationToken(ctx context.Context, grant *store.Gran
 		}
 	}
 	return tokencache.Token{Value: payload.Token, ExpiresAt: expires}, nil
+}
+
+// normalizeInstallationRepositories converts "owner/repo" entries into the bare
+// repository names required by GitHub's POST /app/installations/{id}/access_tokens API.
+func normalizeInstallationRepositories(repos []string) []string {
+	if len(repos) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(repos))
+	seen := make(map[string]struct{}, len(repos))
+	for _, r := range repos {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		if _, after, ok := strings.Cut(r, "/"); ok {
+			r = strings.TrimSpace(after)
+		}
+		if r == "" {
+			continue
+		}
+		if _, dup := seen[r]; dup {
+			continue
+		}
+		seen[r] = struct{}{}
+		out = append(out, r)
+	}
+	return out
+}
+
+func extractGitHubErrorMessage(body []byte) string {
+	var errResp struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &errResp); err != nil {
+		return ""
+	}
+	msg := strings.TrimSpace(errResp.Message)
+	if len(msg) > 256 {
+		return msg[:256] + "..."
+	}
+	return msg
 }
 
 func (g *GitHub) appJWT() (string, error) {
