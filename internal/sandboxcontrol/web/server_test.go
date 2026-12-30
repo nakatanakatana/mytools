@@ -1053,4 +1053,27 @@ func TestRunDetailCollapsesOlderTimelineEvents(t *testing.T) {
 	assert.Contains(t, beforeBody, `event-1`)
 	assert.Contains(t, beforeBody, `event-2`)
 	assert.NotContains(t, beforeBody, `event-3`)
+
+	// Steering a failed run via HTMX resumes it to running and returns HX-Redirect.
+	require.NoError(t, store.CreateRun(t.Context(), automation.Run{
+		ID:        "run-failed-1",
+		RuleName:  "manual-chat",
+		Source:    "manual",
+		DedupeKey: "manual:failed-1",
+		Title:     "Failed Run",
+		Status:    automation.RunStatusFailed,
+		Severity:  "warning",
+	}))
+	steerForm := url.Values{"content": {"Please retry"}, "when_busy": {"followUp"}}
+	steerReq := httptest.NewRequest(http.MethodPost, "/_control/api/runs/run-failed-1/steer", strings.NewReader(steerForm.Encode()))
+	steerReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	steerReq.Header.Set("HX-Request", "true")
+	steerReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	steerRec := httptest.NewRecorder()
+	srv.ServeHTTP(steerRec, steerReq)
+	require.Equal(t, http.StatusNoContent, steerRec.Code)
+	assert.Equal(t, "/runs/run-failed-1", steerRec.Header().Get("HX-Redirect"))
+	resumed, err := store.GetRun(t.Context(), "run-failed-1")
+	require.NoError(t, err)
+	assert.Equal(t, automation.RunStatusRunning, resumed.Status)
 }

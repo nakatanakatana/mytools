@@ -949,12 +949,20 @@ rules:
 	// can still call SubmitReport (and RequestApproval) using run.ID as callerID.
 	reported, err := engine.SubmitReport(t.Context(), res.RunID, SubmitReportInput{
 		Summary: "Verified pod recovery after restart.",
-		Status:  RunStatusCompleted,
+		Status:  RunStatusFailed,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, res.RunID, reported.ID)
-	assert.Equal(t, RunStatusCompleted, reported.Status)
+	assert.Equal(t, RunStatusFailed, reported.Status)
 	assert.Equal(t, "Verified pod recovery after restart.", reported.SummaryMD)
+
+	// Sending a follow-up to a failed run resumes it to running and re-applies initial grants.
+	delete(broker.grants, res.RunID+"/k8s")
+	require.NoError(t, engine.SteerRun(t.Context(), res.RunID, "alice@example.com", "retry now", "followUp"))
+	resumed, err := engine.GetRun(t.Context(), res.RunID)
+	require.NoError(t, err)
+	assert.Equal(t, RunStatusRunning, resumed.Status)
+	assert.Contains(t, broker.grants, res.RunID+"/k8s")
 
 	// Events list delegates to pi-durable-runner.
 	events, err := engine.ListRunEvents(t.Context(), res.RunID, 0)
