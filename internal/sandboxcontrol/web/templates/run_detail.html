@@ -152,7 +152,7 @@
     <ul id="durable-timeline" class="timeline"
         data-run-id="{{.Run.ID}}"
         hx-get="/_control/runs/{{.Run.ID}}/timeline"
-        hx-vals="js:timelineQueryParams()"
+        hx-vals="js:{...timelineQueryParams()}"
         hx-trigger="load, {{if .IsRunActive}}every 3s, {{end}}refreshTimeline from:body"
         hx-swap="beforeend"
         hx-on::after-swap="handleTimelineSwap(event);">
