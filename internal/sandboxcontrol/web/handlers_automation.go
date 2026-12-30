@@ -304,6 +304,17 @@ func (s *Server) handleHTMXScript(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(data)
 }
 
+func (s *Server) handleTimeScript(w http.ResponseWriter, _ *http.Request) {
+	data, err := templateFS.ReadFile("templates/time.js")
+	if err != nil {
+		http.NotFound(w, nil)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(data)
+}
+
 func (s *Server) handleRunTimelinePartial(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireOwner(w, r); !ok {
 		return

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Run {{.Run.ID}} — sandbox-control</title>
   <script src="/_control/static/htmx.min.js" defer></script>
+  <script src="/_control/static/time.js" defer></script>
   <style>
     :root {
       color-scheme: light dark;
@@ -106,11 +107,11 @@
     </div>
     <div>
       <div class="muted">Created</div>
-      <div>{{.Run.CreatedAt.Format "2006-01-02 15:04:05 UTC"}}</div>
+      <div><time datetime="{{.Run.CreatedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Run.CreatedAt.Format "2006-01-02 15:04:05 UTC"}}</time></div>
     </div>
     <div>
       <div class="muted">Updated</div>
-      <div>{{.Run.UpdatedAt.Format "2006-01-02 15:04:05 UTC"}}</div>
+      <div><time datetime="{{.Run.UpdatedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Run.UpdatedAt.Format "2006-01-02 15:04:05 UTC"}}</time></div>
     </div>
   </section>
 
@@ -169,9 +170,9 @@
       <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
         <div><strong><code>{{.ID}}</code></strong> <span class="badge {{.Status}}">{{.Status}}</span></div>
         <div class="muted">
-          Created: {{.CreatedAt.Format "2006-01-02 15:04:05 UTC"}}
+          Created: <time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.CreatedAt.Format "2006-01-02 15:04:05 UTC"}}</time>
           {{if .ApprovedBy}} · Decided by: <code>{{.ApprovedBy}}</code>{{end}}
-          {{if .GrantExpiresAt}} · Grant expires: {{.GrantExpiresAt.Format "2006-01-02 15:04:05 UTC"}}{{end}}
+          {{if .GrantExpiresAt}} · Grant expires: <time datetime="{{.GrantExpiresAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.GrantExpiresAt.Format "2006-01-02 15:04:05 UTC"}}</time>{{end}}
         </div>
       </div>
 
@@ -281,7 +282,7 @@
 <li class="timeline-item" data-id="{{.ID}}">
   <div class="timeline-head">
     <div><span class="badge">{{.Kind}}</span> <strong>{{.Title}}</strong></div>
-    <span class="muted">{{.Timestamp}}</span>
+    <span class="muted"><time datetime="{{.Timestamp}}">{{.Timestamp}}</time></span>
   </div>
   {{if .Detail}}<div class="timeline-detail">{{.Detail}}</div>{{end}}
 </li>
@@ -292,7 +293,7 @@
 <li class="timeline-item" data-id="{{.ID}}">
   <div class="timeline-head">
     <div><span class="badge">{{.Kind}}</span> <strong>{{.Title}}</strong></div>
-    <span class="muted">{{.Timestamp}}</span>
+    <span class="muted"><time datetime="{{.Timestamp}}">{{.Timestamp}}</time></span>
   </div>
   {{if .Detail}}<div class="timeline-detail">{{.Detail}}</div>{{end}}
 </li>

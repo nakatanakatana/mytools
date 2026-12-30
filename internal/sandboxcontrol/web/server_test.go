@@ -972,6 +972,14 @@ func TestTabbedDashboardAndManualDurableSession(t *testing.T) {
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.Contains(t, rec.Header().Get("Location"), "/runs/run-")
 	require.Len(t, durable.started, 1)
+
+	// Static time.js helper is served and referenced by the dashboard.
+	assert.Contains(t, body, `/_control/static/time.js`)
+	timeReq := httptest.NewRequest(http.MethodGet, "/_control/static/time.js", nil)
+	timeRec := httptest.NewRecorder()
+	srv.ServeHTTP(timeRec, timeReq)
+	require.Equal(t, http.StatusOK, timeRec.Code)
+	assert.Contains(t, timeRec.Body.String(), "Intl.DateTimeFormat")
 }
 
 func TestRunDetailCollapsesOlderTimelineEvents(t *testing.T) {
