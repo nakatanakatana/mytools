@@ -455,3 +455,97 @@ func TestCheckRunnerTokenAuth(t *testing.T) {
 		t.Fatalf("bad runner token status = %v, want PermissionDenied", badResp.GetStatus())
 	}
 }
+
+func TestCheckLLMRouteInjectsSessionHeadersAndFailsClosed(t *testing.T) {
+	// 1. Sandbox Pod IP caller succeeds without any provider grant and gets session headers injected.
+	srv, err := New(Options{
+		Resolver:  fakeResolver{id: &caller.Identity{SandboxID: "pi-ephemeral-abc", Owner: "alice@example.com"}},
+		Grants:    fakeGrantStore{err: store.ErrNotFound},
+		Providers: provider.NewRegistry(provider.NewK8s()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Check(t.Context(), checkRequest("10.0.0.5", "POST", "/llm/v1/chat/completions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.GetStatus().GetCode() != int32(codes.OK) {
+		t.Fatalf("sandbox LLM route status = %v, want OK", resp.GetStatus())
+	}
+	okResp := resp.GetOkResponse()
+	if okResp == nil {
+		t.Fatalf("expected OkResponse, got %+v", resp)
+	}
+	headers := map[string]string{}
+	for _, h := range okResp.GetHeaders() {
+		headers[h.GetHeader().GetKey()] = h.GetHeader().GetValue()
+	}
+	if headers["x-opencode-session"] != "pi-ephemeral-abc" {
+		t.Fatalf("x-opencode-session = %q, want pi-ephemeral-abc", headers["x-opencode-session"])
+	}
+	if headers["x-bf-lh-sandbox-id"] != "pi-ephemeral-abc" {
+		t.Fatalf("x-bf-lh-sandbox-id = %q, want pi-ephemeral-abc", headers["x-bf-lh-sandbox-id"])
+	}
+	if len(okResp.GetHeadersToRemove()) != 1 || okResp.GetHeadersToRemove()[0] != "authorization" {
+		t.Fatalf("headers_to_remove = %v, want [authorization]", okResp.GetHeadersToRemove())
+	}
+	if resp.GetDynamicMetadata().GetFields()["provider"].GetStringValue() != "llm" {
+		t.Fatalf("metadata provider = %v, want llm", resp.GetDynamicMetadata().GetFields()["provider"])
+	}
+
+	// 2. Runner token caller succeeds, gets session headers injected, and runner headers stripped.
+	runnerSrv, err := New(Options{
+		Resolver:        fakeResolver{err: caller.ErrNotFound},
+		Grants:          fakeGrantStore{err: store.ErrNotFound},
+		Providers:       provider.NewRegistry(provider.NewK8s()),
+		RunnerAuthToken: "secret-runner-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runnerReq := checkRequest("10.42.1.50", "POST", "/llm/v1/chat/completions")
+	runnerReq.Attributes.Request.Http.Headers = map[string]string{
+		"x-runner-token":      "secret-runner-token",
+		"x-runner-sandbox-id": "run-durable-99",
+	}
+	runnerResp, err := runnerSrv.Check(t.Context(), runnerReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runnerResp.GetStatus().GetCode() != int32(codes.OK) {
+		t.Fatalf("runner LLM route status = %v, want OK", runnerResp.GetStatus())
+	}
+	runnerOK := runnerResp.GetOkResponse()
+	runnerHeaders := map[string]string{}
+	for _, h := range runnerOK.GetHeaders() {
+		runnerHeaders[h.GetHeader().GetKey()] = h.GetHeader().GetValue()
+	}
+	if runnerHeaders["x-opencode-session"] != "run-durable-99" || runnerHeaders["x-bf-lh-sandbox-id"] != "run-durable-99" {
+		t.Fatalf("runner injected headers = %+v", runnerHeaders)
+	}
+	removed := map[string]bool{}
+	for _, h := range runnerOK.GetHeadersToRemove() {
+		removed[h] = true
+	}
+	if !removed["authorization"] || !removed["x-runner-token"] || !removed["x-runner-sandbox-id"] {
+		t.Fatalf("expected authorization and runner headers removed, got %v", runnerOK.GetHeadersToRemove())
+	}
+
+	// 3. Unknown caller fails closed with 403.
+	denyResp, err := runnerSrv.Check(t.Context(), checkRequest("10.9.9.9", "POST", "/llm/v1/chat/completions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if denyResp.GetStatus().GetCode() != int32(codes.PermissionDenied) {
+		t.Fatalf("unknown caller LLM status = %v, want PermissionDenied", denyResp.GetStatus())
+	}
+
+	// 4. Path boundary: /llm-evil is not an LLM path.
+	if isLLMPath("/llm-evil") {
+		t.Fatal("isLLMPath(/llm-evil) = true, want false")
+	}
+	if !isLLMPath("/llm/v1/models?foo=bar") {
+		t.Fatal("isLLMPath(/llm/v1/models?foo=bar) = false, want true")
+	}
+}

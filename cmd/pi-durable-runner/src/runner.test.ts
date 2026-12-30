@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { AgentGatewayMCPClient } from "./mcp.js";
-import { DurableRunner, buildBifrostModels } from "./runner.js";
+import { DurableRunner, buildBifrostModels, loadModelsFromFile } from "./runner.js";
 
 test("AgentGatewayMCPClient connects via official SDK and passes runner headers", async () => {
   const seenHeaders: Array<{ token?: string; sandboxId?: string }> = [];
@@ -123,5 +126,108 @@ test("DurableRunner opens in memory and tracks events cleanly", async () => {
     assert.equal(abortRes.status, "not_found");
   } finally {
     await runner.close();
+  }
+});
+
+test("loadModelsFromFile loads shared models.json and injects runner auth headers on LLM calls", async () => {
+  let seenHeaders: http.IncomingHttpHeaders | undefined;
+  const server = http.createServer((req, res) => {
+    seenHeaders = req.headers;
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const chunk = {
+        id: "chatcmpl-test",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "deepseek-v4.1-flash",
+        choices: [{ index: 0, delta: { role: "assistant", content: "pong" }, finish_reason: null }],
+      };
+      const done = {
+        id: "chatcmpl-test",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "deepseek-v4.1-flash",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      };
+      res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      res.write(`data: ${JSON.stringify(done)}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-durable-models-"));
+  const modelsPath = path.join(tmpDir, "models.json");
+  fs.writeFileSync(
+    modelsPath,
+    JSON.stringify({
+      providers: {
+        bifrost: {
+          baseUrl: `http://127.0.0.1:${addr.port}/llm/v1`,
+          api: "openai-completions",
+          apiKey: "unused-proxied-by-bifrost",
+          compat: {
+            supportsDeveloperRole: false,
+            supportsStore: false,
+          },
+          models: [
+            { id: "deepseek-v4.1-flash", name: "deepseek-v4.1-flash" },
+            { id: "glm-5.3-flash", name: "glm-5.3-flash" },
+          ],
+        },
+      },
+    }),
+  );
+
+  try {
+    const models = loadModelsFromFile(modelsPath, { runnerToken: "runner-secret-xyz" });
+    const m1 = models.getModel("bifrost", "deepseek-v4.1-flash");
+    const m2 = models.getModel("bifrost", "glm-5.3-flash");
+    assert.ok(m1);
+    assert.ok(m2);
+    const compat = m1.compat as { supportsDeveloperRole?: boolean; supportsStore?: boolean } | undefined;
+    assert.equal(compat?.supportsDeveloperRole, false);
+    assert.equal(compat?.supportsStore, false);
+
+    const runner = await DurableRunner.open({
+      dbPath: ":memory:",
+      bifrostUrl: `http://127.0.0.1:${addr.port}/llm/v1`,
+      defaultModel: "deepseek-v4.1-flash",
+      modelsConfigPath: modelsPath,
+      agentgatewayUrl: "http://127.0.0.1:1",
+      sandboxControlUrl: "http://127.0.0.1:1",
+      runnerToken: "runner-secret-xyz",
+    });
+    try {
+      const settledPromise = new Promise<void>((resolve) => {
+        const unsub = runner.subscribe("run-llm-header-test", (ev) => {
+          if (ev.title === "turn_settled" || ev.title === "turn_unanswered" || ev.title === "turn_failed") {
+            unsub();
+            resolve();
+          }
+        });
+      });
+      await runner.startRun({ run_id: "run-llm-header-test", prompt: "ping" });
+      await runner.waitForIdle();
+      await settledPromise;
+      assert.ok(seenHeaders, "expected LLM proxy to receive a request");
+      assert.equal(seenHeaders["x-runner-token"], "runner-secret-xyz");
+      assert.ok(
+        typeof seenHeaders["x-runner-sandbox-id"] === "string" && seenHeaders["x-runner-sandbox-id"].length > 0,
+        `expected non-empty x-runner-sandbox-id, got ${String(seenHeaders["x-runner-sandbox-id"])}`,
+      );
+      const events = runner.listEvents("run-llm-header-test");
+      assert.ok(events.some((e) => e.kind === "assistant" && e.detail.includes("pong")));
+    } finally {
+      await runner.close();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   }
 });
