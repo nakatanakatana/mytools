@@ -961,6 +961,7 @@ func TestTabbedDashboardAndManualDurableSession(t *testing.T) {
 	assert.Contains(t, body, `data-tab-btn="ephemeral"`)
 	assert.Contains(t, body, `data-tab-btn="settings"`)
 	assert.Contains(t, body, `/_control/durable/sessions`)
+	assert.Contains(t, body, `id="hide-completed-runs"`)
 
 	// POST /_control/durable/sessions starts a manual durable session and redirects to /runs/{id}.
 	form := url.Values{"title": {"Check Ceph"}, "prompt": {"Inspect Ceph health"}, "preset": {"infra-readonly"}}

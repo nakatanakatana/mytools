@@ -180,6 +180,10 @@
       <button type="button" class="btn filter-btn" data-run-filter="manual" onclick="filterRuns('manual')">Manual Chat</button>
       <button type="button" class="btn filter-btn" data-run-filter="alertmanager" onclick="filterRuns('alertmanager')">Alerts</button>
       <button type="button" class="btn filter-btn" data-run-filter="github" onclick="filterRuns('github')">GitHub / Renovate</button>
+      <label style="display:inline-flex;align-items:center;gap:0.35rem;margin-left:auto;font-size:0.85rem;color:var(--muted);cursor:pointer;user-select:none;">
+        <input type="checkbox" id="hide-completed-runs" onchange="toggleHideCompletedRuns(this.checked)">
+        Hide completed
+      </label>
     </div>
     <table>
       <thead>
@@ -193,7 +197,7 @@
       </thead>
       <tbody id="durable-runs-body">
         {{range .Runs}}
-        <tr data-run-source="{{.Source}}">
+        <tr data-run-source="{{.Source}}" data-run-status="{{.Status}}">
           <td><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
           <td><span class="badge {{.Status}}">{{.Status}}</span></td>
           <td><a href="/runs/{{.ID}}">{{.Title}}</a></td>
@@ -638,14 +642,44 @@
     url.searchParams.set("tab", tab);
     window.history.replaceState({}, "", url.toString());
   }
-  function filterRuns(source) {
+  const HIDE_COMPLETED_RUNS_KEY = "sandbox_control_hide_completed_runs";
+  const COMPLETED_RUN_STATUSES = new Set(["completed", "resolved", "cancelled"]);
+  let activeRunSource = "all";
+  let hideCompletedRuns = (() => {
+    try {
+      return window.localStorage.getItem(HIDE_COMPLETED_RUNS_KEY) === "1";
+    } catch {
+      return false;
+    }
+  })();
+
+  function applyRunFilters() {
     document.querySelectorAll("[data-run-filter]").forEach((btn) => {
-      btn.classList.toggle("active", btn.getAttribute("data-run-filter") === source);
+      btn.classList.toggle("active", btn.getAttribute("data-run-filter") === activeRunSource);
     });
+    const cb = document.getElementById("hide-completed-runs");
+    if (cb) cb.checked = hideCompletedRuns;
     document.querySelectorAll("#durable-runs-body tr[data-run-source]").forEach((row) => {
-      row.style.display = (source === "all" || row.getAttribute("data-run-source") === source) ? "" : "none";
+      const sourceOK = activeRunSource === "all" || row.getAttribute("data-run-source") === activeRunSource;
+      const status = (row.getAttribute("data-run-status") || "").toLowerCase();
+      const statusOK = !hideCompletedRuns || !COMPLETED_RUN_STATUSES.has(status);
+      row.style.display = (sourceOK && statusOK) ? "" : "none";
     });
   }
+  function filterRuns(source) {
+    activeRunSource = source;
+    applyRunFilters();
+  }
+  function toggleHideCompletedRuns(hide) {
+    hideCompletedRuns = Boolean(hide);
+    try {
+      window.localStorage.setItem(HIDE_COMPLETED_RUNS_KEY, hideCompletedRuns ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+    applyRunFilters();
+  }
+  applyRunFilters();
   function openPreview(name) {
     const input = document.getElementById(`port-${name}`);
     const port = input ? input.value : "3000";
