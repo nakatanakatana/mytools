@@ -309,6 +309,46 @@ func (e *Engine) ListRunEvents(ctx context.Context, runID string, afterID int64)
 	return e.durable.ListEvents(ctx, runID, afterID)
 }
 
+// QueryRunEvents fetches paginated durable timeline events (tail, before, or after).
+func (e *Engine) QueryRunEvents(ctx context.Context, runID string, q ListEventsQuery) (DurableEventPage, error) {
+	if e.durable == nil {
+		return DurableEventPage{}, nil
+	}
+	if querier, ok := e.durable.(DurableRunnerEventQuerier); ok {
+		return querier.QueryEvents(ctx, runID, q)
+	}
+	all, err := e.durable.ListEvents(ctx, runID, 0)
+	if err != nil {
+		return DurableEventPage{}, err
+	}
+	total := len(all)
+	if q.Tail > 0 {
+		if len(all) > q.Tail {
+			all = all[len(all)-q.Tail:]
+		}
+		return DurableEventPage{Events: all, Total: total}, nil
+	}
+	if q.BeforeID > 0 {
+		var out []DurableEvent
+		for _, ev := range all {
+			if ev.ID < q.BeforeID {
+				out = append(out, ev)
+			}
+		}
+		return DurableEventPage{Events: out, Total: total}, nil
+	}
+	if q.AfterID > 0 {
+		var out []DurableEvent
+		for _, ev := range all {
+			if ev.ID > q.AfterID {
+				out = append(out, ev)
+			}
+		}
+		return DurableEventPage{Events: out, Total: total}, nil
+	}
+	return DurableEventPage{Events: all, Total: total}, nil
+}
+
 // HasDurableRunner reports whether pi-durable-runner is configured.
 func (e *Engine) HasDurableRunner() bool {
 	return e.durable != nil

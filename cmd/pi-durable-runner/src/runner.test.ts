@@ -314,6 +314,18 @@ test("pruneExpiredSessions deletes sqlite sessions older than 30 days and keeps 
       assert.deepEqual(runner.listEvents("run-old"), []);
       assert.ok(runner.listEvents("run-fresh").length > 0);
 
+      // Verify queryEvents supports tail and before queries with total count.
+      const allFresh = runner.listEvents("run-fresh");
+      assert.ok(allFresh.length >= 2);
+      const tailed = runner.queryEvents("run-fresh", { tail: 1 });
+      assert.equal(tailed.total, allFresh.length);
+      assert.equal(tailed.events.length, 1);
+      assert.equal(tailed.events[0].id, allFresh[allFresh.length - 1].id);
+      const older = runner.queryEvents("run-fresh", { beforeId: tailed.events[0].id });
+      assert.equal(older.total, allFresh.length);
+      assert.equal(older.events.length, allFresh.length - 1);
+      assert.equal(older.events[0].id, allFresh[0].id);
+
       // Verify pi-durable tables were also purged for run-old and retained for run-fresh.
       const checkDB = new DatabaseSync(dbPath);
       try {

@@ -438,6 +438,38 @@ export class DurableRunner {
       .all(runId, afterId) as unknown as RunnerEvent[];
   }
 
+  queryEvents(
+    runId: string,
+    opts: { afterId?: number; beforeId?: number; tail?: number; limit?: number } = {},
+  ): { events: RunnerEvent[]; total: number } {
+    const countRow = this.metaDB
+      .prepare("SELECT COUNT(*) AS c FROM runner_events WHERE run_id = ?")
+      .get(runId) as { c: number } | undefined;
+    const total = Number(countRow?.c ?? 0);
+    const limit = Math.min(Math.max(Number(opts.limit ?? 500) || 500, 1), 500);
+
+    if (opts.tail && opts.tail > 0) {
+      const tailLimit = Math.min(opts.tail, 500);
+      const rows = this.metaDB
+        .prepare("SELECT id, run_id, timestamp, kind, title, detail FROM runner_events WHERE run_id = ? ORDER BY id DESC LIMIT ?")
+        .all(runId, tailLimit) as unknown as RunnerEvent[];
+      rows.reverse();
+      return { events: rows, total };
+    }
+    if (opts.beforeId && opts.beforeId > 0) {
+      const rows = this.metaDB
+        .prepare("SELECT id, run_id, timestamp, kind, title, detail FROM runner_events WHERE run_id = ? AND id < ? ORDER BY id DESC LIMIT ?")
+        .all(runId, opts.beforeId, limit) as unknown as RunnerEvent[];
+      rows.reverse();
+      return { events: rows, total };
+    }
+    const afterId = opts.afterId && opts.afterId > 0 ? opts.afterId : 0;
+    const rows = this.metaDB
+      .prepare("SELECT id, run_id, timestamp, kind, title, detail FROM runner_events WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ?")
+      .all(runId, afterId, limit) as unknown as RunnerEvent[];
+    return { events: rows, total };
+  }
+
   subscribe(runId: string, listener: (ev: RunnerEvent) => void): () => void {
     let set = this.subscribers.get(runId);
     if (!set) {

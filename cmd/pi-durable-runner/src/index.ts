@@ -98,6 +98,9 @@ export function createHTTPServer(runner: DurableRunner): http.Server {
       if (method === "GET" && eventsMatch) {
         const runId = decodeURIComponent(eventsMatch[1]);
         const afterId = Number(url.searchParams.get("after") ?? "0") || 0;
+        const beforeId = Number(url.searchParams.get("before") ?? "0") || 0;
+        const tail = Number(url.searchParams.get("tail") ?? "0") || 0;
+        const limit = Number(url.searchParams.get("limit") ?? "0") || 0;
         const accept = String(req.headers.accept ?? "");
         if (accept.includes("text/event-stream")) {
           res.writeHead(200, {
@@ -120,7 +123,7 @@ export function createHTTPServer(runner: DurableRunner): http.Server {
           });
           return;
         }
-        sendJSON(res, 200, { events: runner.listEvents(runId, afterId) });
+        sendJSON(res, 200, runner.queryEvents(runId, { afterId, beforeId, tail, limit }));
         return;
       }
 

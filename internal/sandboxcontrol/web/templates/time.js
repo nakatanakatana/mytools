@@ -1,18 +1,26 @@
 (() => {
+  const fullFormatter = new Intl.DateTimeFormat(undefined, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    timeZoneName: "short",
+  });
+  const shortFormatter = new Intl.DateTimeFormat(undefined, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZoneName: "short",
+  });
+
   function formatLocalDate(date, shortFmt) {
-    const opts = {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-      timeZoneName: "short",
-    };
-    if (!shortFmt) {
-      opts.second = "2-digit";
-    }
-    const parts = new Intl.DateTimeFormat(undefined, opts).formatToParts(date);
+    const parts = (shortFmt ? shortFormatter : fullFormatter).formatToParts(date);
     const get = (type) => parts.find((p) => p.type === type)?.value ?? "";
     const y = get("year");
     const mo = get("month");

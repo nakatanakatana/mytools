@@ -92,6 +92,7 @@ type AutomationService interface {
 	StartManualDurableRun(ctx context.Context, req automation.ManualDurableRunRequest) (*automation.Run, error)
 	SteerRun(ctx context.Context, runID, actor, content, whenBusy string) error
 	ListRunEvents(ctx context.Context, runID string, afterID int64) ([]automation.DurableEvent, error)
+	QueryRunEvents(ctx context.Context, runID string, q automation.ListEventsQuery) (automation.DurableEventPage, error)
 	HasDurableRunner() bool
 	EnsureRunSandbox(ctx context.Context, runID string) (*k8s.SandboxInfo, error)
 }
