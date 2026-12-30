@@ -262,17 +262,29 @@ func (s *Server) handleRunDetailPage(w http.ResponseWriter, r *http.Request) {
 	if s.automation.HasDurableRunner() {
 		durableEvents, _ = s.automation.ListRunEvents(r.Context(), run.ID, 0)
 	}
+	olderEvents, recentEvents := splitRecentDurableEvents(durableEvents, recentTimelineLimit)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = s.runDetailTmpl.Execute(w, map[string]any{
-		"Run":              run,
-		"Approvals":        approvals,
-		"TargetNamespace":  run.Scope["namespace"],
-		"ScopeJSON":        automation.MarshalScopeJSON(run.Scope),
-		"OpenCodePort":     s.svc.Config().OpenCodePort,
-		"HasDurableRunner": s.automation.HasDurableRunner(),
-		"DurableEvents":    durableEvents,
-		"IsRunActive":      isRunActiveStatus(run.Status),
+		"Run":                 run,
+		"Approvals":           approvals,
+		"TargetNamespace":     run.Scope["namespace"],
+		"ScopeJSON":           automation.MarshalScopeJSON(run.Scope),
+		"OpenCodePort":        s.svc.Config().OpenCodePort,
+		"HasDurableRunner":    s.automation.HasDurableRunner(),
+		"OlderDurableEvents":  olderEvents,
+		"RecentDurableEvents": recentEvents,
+		"IsRunActive":         isRunActiveStatus(run.Status),
 	})
+}
+
+const recentTimelineLimit = 5
+
+func splitRecentDurableEvents(events []automation.DurableEvent, recentLimit int) (older, recent []automation.DurableEvent) {
+	if recentLimit <= 0 || len(events) <= recentLimit {
+		return nil, events
+	}
+	cut := len(events) - recentLimit
+	return events[:cut], events[cut:]
 }
 
 func isRunActiveStatus(status string) bool {

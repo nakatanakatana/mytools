@@ -913,6 +913,7 @@ func TestRunsPageAndManualCronJobTrigger(t *testing.T) {
 
 type fakeWebDurableClient struct {
 	started []string
+	events  []automation.DurableEvent
 }
 
 func (f *fakeWebDurableClient) StartRun(_ context.Context, runID, _, _, _ string) error {
@@ -920,8 +921,14 @@ func (f *fakeWebDurableClient) StartRun(_ context.Context, runID, _, _, _ string
 	return nil
 }
 func (f *fakeWebDurableClient) SubmitInput(_ context.Context, _, _, _, _ string) error { return nil }
-func (f *fakeWebDurableClient) ListEvents(_ context.Context, _ string, _ int64) ([]automation.DurableEvent, error) {
-	return nil, nil
+func (f *fakeWebDurableClient) ListEvents(_ context.Context, _ string, afterID int64) ([]automation.DurableEvent, error) {
+	var out []automation.DurableEvent
+	for _, ev := range f.events {
+		if ev.ID > afterID {
+			out = append(out, ev)
+		}
+	}
+	return out, nil
 }
 func (f *fakeWebDurableClient) AbortRun(_ context.Context, _ string) error { return nil }
 
@@ -965,4 +972,66 @@ func TestTabbedDashboardAndManualDurableSession(t *testing.T) {
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.Contains(t, rec.Header().Get("Location"), "/runs/run-")
 	require.Len(t, durable.started, 1)
+}
+
+func TestRunDetailCollapsesOlderTimelineEvents(t *testing.T) {
+	store, err := automation.OpenStore(t.Context(), ":memory:")
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	durable := &fakeWebDurableClient{}
+	for i := int64(1); i <= 7; i++ {
+		durable.events = append(durable.events, automation.DurableEvent{
+			ID:        i,
+			RunID:     "run-collapse-1",
+			Timestamp: "2026-12-30T01:00:00Z",
+			Kind:      "status",
+			Title:     fmt.Sprintf("event-%d", i),
+			Detail:    fmt.Sprintf("detail-%d", i),
+		})
+	}
+	engine, err := automation.NewEngine(automation.EngineOptions{
+		Store:   store,
+		Durable: durable,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.CreateRun(t.Context(), automation.Run{
+		ID:        "run-collapse-1",
+		RuleName:  "manual-chat",
+		Source:    "manual",
+		DedupeKey: "manual:collapse-1",
+		Title:     "Collapse Test",
+		Status:    automation.RunStatusRunning,
+		Severity:  "info",
+	}))
+
+	fakeSvc := &fakeService{cfg: config.Default()}
+	srv, err := NewServer(fakeSvc, &fakeGHAuth{}, nil)
+	require.NoError(t, err)
+	srv.SetAutomation(engine)
+
+	req := httptest.NewRequest(http.MethodGet, "/runs/run-collapse-1", nil)
+	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+
+	// Older container is visible (no hidden attr) and summarizes 2 older events.
+	assert.Contains(t, body, `<details id="durable-timeline-older" class="timeline-older">`)
+	assert.Contains(t, body, `Show 2 older events`)
+
+	olderIdx := strings.Index(body, `id="durable-timeline-older-list"`)
+	recentIdx := strings.Index(body, `id="durable-timeline"`)
+	require.Greater(t, recentIdx, olderIdx)
+	olderSection := body[olderIdx:recentIdx]
+	recentSection := body[recentIdx:]
+
+	// Events 1..2 are in older collapsed list; events 3..7 are in recent visible list.
+	assert.Contains(t, olderSection, `event-1`)
+	assert.Contains(t, olderSection, `event-2`)
+	assert.NotContains(t, olderSection, `event-3`)
+	assert.Contains(t, recentSection, `event-3`)
+	assert.Contains(t, recentSection, `event-7`)
+	assert.NotContains(t, recentSection, `event-2`)
 }
