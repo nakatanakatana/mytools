@@ -52,6 +52,12 @@
     .approval-box h3 { margin: 0.9rem 0 0.35rem; font-size: 0.95rem; }
     .approval-text { margin: 0; white-space: pre-wrap; word-break: break-word; line-height: 1.6; font-size: 0.95rem; }
     .timeline { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+    .timeline-older { margin-bottom: 0.5rem; }
+    .timeline-older summary { cursor: pointer; color: var(--muted); font-size: 0.88rem; padding: 0.4rem 0.65rem; border: 1px dashed var(--border); border-radius: 6px; user-select: none; list-style: none; }
+    .timeline-older summary::-webkit-details-marker { display: none; }
+    .timeline-older summary::before { content: "▸ "; }
+    .timeline-older[open] summary::before { content: "▾ "; }
+    .timeline-older[open] summary { margin-bottom: 0.5rem; }
     .timeline-item { border: 1px solid var(--border); border-radius: 6px; padding: 0.55rem 0.75rem; background: var(--bg); font-size: 0.88rem; }
     .timeline-head { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.25rem; }
     .timeline-detail { margin: 0; white-space: pre-wrap; word-break: break-word; color: var(--muted); font-size: 0.85rem; }
@@ -138,13 +144,19 @@
 
   <section class="card">
     <h2>Execution Timeline</h2>
+    <details id="durable-timeline-older" class="timeline-older"{{if not .OlderDurableEvents}} hidden{{end}}>
+      <summary id="durable-timeline-older-summary">Show {{len .OlderDurableEvents}} older {{if eq (len .OlderDurableEvents) 1}}event{{else}}events{{end}}</summary>
+      <ul id="durable-timeline-older-list" class="timeline">
+        {{template "timeline_items_append" .OlderDurableEvents}}
+      </ul>
+    </details>
     <ul id="durable-timeline" class="timeline"
         hx-get="/_control/runs/{{.Run.ID}}/timeline"
-        hx-vals="js:{after: Array.from(document.querySelectorAll('#durable-timeline [data-id]')).reduce((m, el) => Math.max(m, Number(el.dataset.id) || 0), 0)}"
+        hx-vals="js:{after: Array.from(document.querySelectorAll('#durable-timeline-older-list [data-id], #durable-timeline [data-id]')).reduce((m, el) => Math.max(m, Number(el.dataset.id) || 0), 0)}"
         hx-trigger="{{if .IsRunActive}}every 3s, {{end}}refreshTimeline from:body"
         hx-swap="beforeend"
-        hx-on::after-swap="const e = document.getElementById('timeline-empty'); if (e && this.querySelector('[data-id]')) e.remove();">
-      {{template "timeline_items" .DurableEvents}}
+        hx-on::after-swap="syncTimelineCollapse();">
+      {{template "timeline_items" .RecentDurableEvents}}
     </ul>
   </section>
   {{end}}
@@ -231,6 +243,37 @@
     <pre>{{.Run.PayloadJSON}}</pre>
   </section>
 </main>
+<script>
+  function syncTimelineCollapse() {
+    const recentList = document.getElementById('durable-timeline');
+    const olderDetails = document.getElementById('durable-timeline-older');
+    const olderList = document.getElementById('durable-timeline-older-list');
+    const olderSummary = document.getElementById('durable-timeline-older-summary');
+    if (!recentList || !olderDetails || !olderList || !olderSummary) return;
+
+    const emptyEl = document.getElementById('timeline-empty');
+    if (emptyEl && (recentList.querySelector('[data-id]') || olderList.querySelector('[data-id]'))) {
+      emptyEl.remove();
+    }
+
+    const maxRecent = 5;
+    const recentItems = Array.from(recentList.querySelectorAll(':scope > li[data-id]'));
+    while (recentItems.length > maxRecent) {
+      const oldest = recentItems.shift();
+      if (oldest) olderList.appendChild(oldest);
+    }
+
+    const olderCount = olderList.querySelectorAll(':scope > li[data-id]').length;
+    if (olderCount > 0) {
+      olderDetails.hidden = false;
+      olderSummary.textContent = olderCount === 1
+        ? 'Show 1 older event'
+        : `Show ${olderCount} older events`;
+    } else {
+      olderDetails.hidden = true;
+    }
+  }
+</script>
 </body>
 </html>
 {{- define "timeline_items_append" -}}
