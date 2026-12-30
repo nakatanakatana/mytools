@@ -6,9 +6,11 @@ import { DurableRunner, type InputRunRequest, type StartRunRequest } from "./run
 const PORT = Number(process.env.PORT ?? "8085");
 const DATA_DIR = process.env.DATA_DIR ?? "/var/lib/pi-durable";
 const DB_PATH = process.env.PI_DURABLE_DB_PATH ?? path.join(DATA_DIR, "sessions.db");
-const BIFROST_URL = process.env.BIFROST_URL ?? "http://bifrost.proxy.svc.cluster.local:8080/v1";
+const BIFROST_URL_OVERRIDE = (process.env.BIFROST_URL ?? "").trim();
+const BIFROST_URL = BIFROST_URL_OVERRIDE || "http://agentgateway.proxy.svc.cluster.local:3000/llm/v1";
 const BIFROST_API_KEY = process.env.BIFROST_API_KEY ?? "";
 const DEFAULT_MODEL = process.env.BIFROST_MODEL ?? "deepseek-v4.1-flash";
+const MODELS_CONFIG_PATH = (process.env.MODELS_CONFIG_PATH ?? "").trim();
 const AGENTGATEWAY_URL = process.env.AGENTGATEWAY_URL ?? "http://agentgateway.proxy.svc.cluster.local:3000";
 const SANDBOX_CONTROL_URL = process.env.SANDBOX_CONTROL_URL ?? "http://sandbox-control.agent-sandbox-system.svc.cluster.local:8080";
 const RUNNER_AUTH_TOKEN = (process.env.RUNNER_AUTH_TOKEN ?? "").trim();
@@ -133,8 +135,10 @@ async function main(): Promise<void> {
   const runner = await DurableRunner.open({
     dbPath: DB_PATH,
     bifrostUrl: BIFROST_URL,
+    bifrostUrlOverride: BIFROST_URL_OVERRIDE || undefined,
     bifrostApiKey: BIFROST_API_KEY,
     defaultModel: DEFAULT_MODEL,
+    modelsConfigPath: MODELS_CONFIG_PATH || undefined,
     agentgatewayUrl: AGENTGATEWAY_URL,
     sandboxControlUrl: SANDBOX_CONTROL_URL,
     runnerToken: RUNNER_AUTH_TOKEN,
@@ -142,7 +146,9 @@ async function main(): Promise<void> {
 
   const server = createHTTPServer(runner);
   server.listen(PORT, () => {
-    console.log(`[pi-durable-runner] listening on :${PORT} db=${DB_PATH} model=${DEFAULT_MODEL}`);
+    console.log(
+      `[pi-durable-runner] listening on :${PORT} db=${DB_PATH} model=${DEFAULT_MODEL} modelsConfig=${MODELS_CONFIG_PATH || "inline"}`,
+    );
   });
 
   const shutdown = async () => {

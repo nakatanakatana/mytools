@@ -139,6 +139,42 @@ func (s *Server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 		}, nil
 	}
 
+	if isLLMPath(httpReq.GetPath()) {
+		metadataStruct, err := toStruct(map[string]any{
+			"sandbox_id": identity.SandboxID,
+			"owner":      identity.Owner,
+			"provider":   "llm",
+		})
+		if err != nil {
+			s.log.Warn("llm metadata encode failed", append(logArgs, "error", err)...)
+			return s.deny("metadata encode failed", logArgs...), nil
+		}
+		s.log.Info("ext_authz decision", append(logArgs, "provider", "llm", "decision", "allow")...)
+		removeHeaders := []string{"authorization"}
+		if usedRunnerAuth {
+			removeHeaders = append(removeHeaders, "x-runner-token", "x-runner-sandbox-id")
+		}
+		return &authv3.CheckResponse{
+			Status:          &status.Status{Code: int32(codes.OK)},
+			DynamicMetadata: metadataStruct,
+			HttpResponse: &authv3.CheckResponse_OkResponse{
+				OkResponse: &authv3.OkHttpResponse{
+					Headers: []*corev3.HeaderValueOption{
+						{
+							Header:       &corev3.HeaderValue{Key: "x-opencode-session", Value: identity.SandboxID},
+							AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+						},
+						{
+							Header:       &corev3.HeaderValue{Key: "x-bf-lh-sandbox-id", Value: identity.SandboxID},
+							AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+						},
+					},
+					HeadersToRemove: removeHeaders,
+				},
+			},
+		}, nil
+	}
+
 	providerName, ok := providerForPath(httpReq.GetPath())
 	if !ok {
 		return s.deny("unknown credential target", logArgs...), nil
@@ -244,6 +280,13 @@ func isApprovalPath(path string) bool {
 		path = path[:i]
 	}
 	return pathMatches(strings.ToLower(path), "/mcp/approval")
+}
+
+func isLLMPath(path string) bool {
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	return pathMatches(strings.ToLower(path), "/llm")
 }
 
 func (s *Server) resolveRunnerIdentity(headers map[string]string) *caller.Identity {

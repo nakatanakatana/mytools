@@ -1,6 +1,8 @@
+import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, createProvider, type MutableModels } from "@earendil-works/pi-ai/models";
+import type { OpenAICompletionsCompat } from "@earendil-works/pi-ai";
 import * as openaiCompletions from "@earendil-works/pi-ai/api/openai-completions";
 import {
   Harness,
@@ -43,8 +45,10 @@ export interface InputRunRequest {
 export interface DurableRunnerConfig {
   dbPath?: string; // Empty or ":memory:" uses MemoryStorage + in-memory sqlite index
   bifrostUrl: string;
+  bifrostUrlOverride?: string;
   bifrostApiKey?: string;
   defaultModel: string;
+  modelsConfigPath?: string;
   agentgatewayUrl: string;
   sandboxControlUrl: string;
   runnerToken: string;
@@ -302,7 +306,15 @@ export class DurableRunner {
     const registry = createRegistry();
     registry.install(opsExtension);
 
-    const models = cfg.models ?? buildBifrostModels(cfg.bifrostUrl, cfg.bifrostApiKey ?? "", cfg.defaultModel);
+    const models =
+      cfg.models ??
+      (cfg.modelsConfigPath
+        ? loadModelsFromFile(cfg.modelsConfigPath, {
+            overrideBaseUrl: cfg.bifrostUrlOverride,
+            apiKey: cfg.bifrostApiKey,
+            runnerToken: cfg.runnerToken,
+          })
+        : buildBifrostModels(cfg.bifrostUrl, cfg.bifrostApiKey ?? "", cfg.defaultModel, cfg.runnerToken));
 
     const harness = await Harness.open(
       storage,
@@ -519,7 +531,125 @@ export class DurableRunner {
   }
 }
 
-export function buildBifrostModels(bifrostUrl: string, apiKey: string, defaultModel: string): MutableModels {
+interface ModelsFileModelEntry {
+  id: string;
+  name?: string;
+  reasoning?: boolean;
+  input?: Array<"text" | "image">;
+  cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  contextWindow?: number;
+  maxTokens?: number;
+  compat?: OpenAICompletionsCompat;
+}
+
+interface ModelsFileProviderEntry {
+  baseUrl?: string;
+  api?: string;
+  apiKey?: string;
+  headers?: Record<string, string>;
+  compat?: OpenAICompletionsCompat;
+  models?: ModelsFileModelEntry[];
+}
+
+interface ModelsFile {
+  providers?: Record<string, ModelsFileProviderEntry>;
+}
+
+export interface LoadModelsOptions {
+  overrideBaseUrl?: string;
+  apiKey?: string;
+  runnerToken?: string;
+}
+
+function buildWrappedOpenAIAPI(runnerToken: string, staticHeaders?: Record<string, string>) {
+  const token = runnerToken.trim();
+  const baseHeaders: Record<string, string> = {};
+  if (staticHeaders) {
+    for (const [k, v] of Object.entries(staticHeaders)) {
+      if (typeof v === "string" && !v.includes("$")) {
+        baseHeaders[k] = v;
+      }
+    }
+  }
+  const mergeHeaders = (sessionId?: string, incoming?: Record<string, string | null>) => {
+    const out: Record<string, string | null> = { ...baseHeaders };
+    if (token) {
+      out["x-runner-token"] = token;
+      out["x-runner-sandbox-id"] = sessionId?.trim() || "pi-durable-runner";
+    }
+    if (incoming) {
+      Object.assign(out, incoming);
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+  return {
+    stream: ((model, context, options) => {
+      const headers = mergeHeaders(options?.sessionId, options?.headers);
+      return openaiCompletions.stream(model, context, headers ? { ...options, headers } : options);
+    }) as typeof openaiCompletions.stream,
+    streamSimple: ((model, context, options) => {
+      const headers = mergeHeaders(options?.sessionId, options?.headers);
+      return openaiCompletions.streamSimple(model, context, headers ? { ...options, headers } : options);
+    }) as typeof openaiCompletions.streamSimple,
+  };
+}
+
+export function loadModelsFromFile(filePath: string, opts: LoadModelsOptions = {}): MutableModels {
+  const raw = fs.readFileSync(filePath, "utf8");
+  const parsed = JSON.parse(raw) as ModelsFile;
+  const providers = parsed.providers ?? {};
+  const models = createModels();
+
+  for (const [providerId, cfg] of Object.entries(providers)) {
+    const baseUrl = (opts.overrideBaseUrl?.trim() || cfg.baseUrl || "").replace(/\/+$/, "");
+    if (!baseUrl) {
+      throw new Error(`models.json provider ${providerId} is missing baseUrl`);
+    }
+    const apiKey = opts.apiKey?.trim() || cfg.apiKey || "bifrost-internal";
+    const entries = cfg.models ?? [];
+    models.setProvider(
+      createProvider({
+        id: providerId,
+        name: providerId,
+        baseUrl,
+        auth: {
+          apiKey: {
+            name: `${providerId} API Key`,
+            resolve: async () => ({
+              auth: { apiKey },
+              source: "models.json",
+            }),
+          },
+        },
+        models: entries.map((m) => ({
+          id: m.id,
+          name: m.name ?? m.id,
+          api: "openai-completions" as const,
+          provider: providerId,
+          baseUrl,
+          reasoning: m.reasoning ?? false,
+          input: m.input ?? ["text"],
+          cost: m.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: m.contextWindow ?? 128_000,
+          maxTokens: m.maxTokens ?? 16_384,
+          compat: {
+            ...cfg.compat,
+            ...m.compat,
+          },
+        })),
+        api: buildWrappedOpenAIAPI(opts.runnerToken ?? "", cfg.headers),
+      }),
+    );
+  }
+  return models;
+}
+
+export function buildBifrostModels(
+  bifrostUrl: string,
+  apiKey: string,
+  defaultModel: string,
+  runnerToken = "",
+): MutableModels {
   const models = createModels();
   const baseUrl = bifrostUrl.replace(/\/+$/, "");
   models.setProvider(
@@ -554,10 +684,7 @@ export function buildBifrostModels(bifrostUrl: string, apiKey: string, defaultMo
           },
         },
       ],
-      api: {
-        stream: openaiCompletions.stream,
-        streamSimple: openaiCompletions.streamSimple,
-      },
+      api: buildWrappedOpenAIAPI(runnerToken),
     }),
   );
   return models;
