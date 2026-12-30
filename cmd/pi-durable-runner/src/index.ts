@@ -14,6 +14,7 @@ const MODELS_CONFIG_PATH = (process.env.MODELS_CONFIG_PATH ?? "").trim();
 const AGENTGATEWAY_URL = process.env.AGENTGATEWAY_URL ?? "http://agentgateway.proxy.svc.cluster.local:3000";
 const SANDBOX_CONTROL_URL = process.env.SANDBOX_CONTROL_URL ?? "http://sandbox-control.agent-sandbox-system.svc.cluster.local:8080";
 const RUNNER_AUTH_TOKEN = (process.env.RUNNER_AUTH_TOKEN ?? "").trim();
+const SESSION_RETENTION_DAYS = Number(process.env.SESSION_RETENTION_DAYS ?? "30");
 
 function authorize(req: http.IncomingMessage): boolean {
   if (!RUNNER_AUTH_TOKEN) {
@@ -142,12 +143,13 @@ async function main(): Promise<void> {
     agentgatewayUrl: AGENTGATEWAY_URL,
     sandboxControlUrl: SANDBOX_CONTROL_URL,
     runnerToken: RUNNER_AUTH_TOKEN,
+    retentionDays: Number.isFinite(SESSION_RETENTION_DAYS) ? SESSION_RETENTION_DAYS : 30,
   });
 
   const server = createHTTPServer(runner);
   server.listen(PORT, () => {
     console.log(
-      `[pi-durable-runner] listening on :${PORT} db=${DB_PATH} model=${DEFAULT_MODEL} modelsConfig=${MODELS_CONFIG_PATH || "inline"}`,
+      `[pi-durable-runner] listening on :${PORT} db=${DB_PATH} model=${DEFAULT_MODEL} modelsConfig=${MODELS_CONFIG_PATH || "inline"} retentionDays=${Number.isFinite(SESSION_RETENTION_DAYS) ? SESSION_RETENTION_DAYS : 30}`,
     );
   });
 
