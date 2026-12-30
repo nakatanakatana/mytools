@@ -1011,3 +1011,51 @@ func TestStartManualDurableRunAndApprovalEscalation(t *testing.T) {
 	assert.NotContains(t, broker.grants, chatOnly.ID+"/k8s")
 	assert.NotContains(t, broker.grants, chatOnly.ID+"/github")
 }
+
+func TestSweepPrunesExpiredTerminalRuns(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	store, err := OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	// Seed runs at T-31d and T-5d.
+	store.now = func() time.Time { return now.Add(-31 * 24 * time.Hour) }
+	require.NoError(t, store.CreateRun(t.Context(), Run{
+		ID: "run-old-done", Source: "manual", RuleName: ManualChatRuleName, DedupeKey: "k1",
+		Title: "Old completed", Status: RunStatusCompleted,
+	}))
+	require.NoError(t, store.CreateApproval(t.Context(), Approval{
+		ID: "apr-old-done", RunID: "run-old-done", Status: ApprovalStatusApproved,
+		RootCauseMD: "rc", PlanMD: "plan",
+	}))
+	require.NoError(t, store.CreateRun(t.Context(), Run{
+		ID: "run-old-active", Source: "manual", RuleName: ManualChatRuleName, DedupeKey: "k2",
+		Title: "Old still running", Status: RunStatusRunning,
+	}))
+
+	store.now = func() time.Time { return now.Add(-5 * 24 * time.Hour) }
+	require.NoError(t, store.CreateRun(t.Context(), Run{
+		ID: "run-recent-done", Source: "manual", RuleName: ManualChatRuleName, DedupeKey: "k3",
+		Title: "Recent completed", Status: RunStatusCompleted,
+	}))
+
+	engine, err := NewEngine(EngineOptions{
+		Store: store,
+		Now:   func() time.Time { return now },
+	})
+	require.NoError(t, err)
+
+	engine.Sweep(t.Context())
+
+	// Terminal run older than 30d (and its cascaded approval) is deleted.
+	_, err = store.GetRun(t.Context(), "run-old-done")
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = store.GetApproval(t.Context(), "apr-old-done")
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	// Active run older than 30d and recent completed run are preserved.
+	_, err = store.GetRun(t.Context(), "run-old-active")
+	assert.NoError(t, err)
+	_, err = store.GetRun(t.Context(), "run-recent-done")
+	assert.NoError(t, err)
+}

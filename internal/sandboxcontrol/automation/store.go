@@ -240,6 +240,17 @@ func (s *Store) DeleteExpiredHooks(ctx context.Context) (int64, error) {
 	return s.q.DeleteExpiredHooks(ctx, s.now().UTC().Unix())
 }
 
+// DeleteExpiredTerminalRuns deletes non-active runs (and cascading approvals)
+// whose updated_at is older than cutoff.
+func (s *Store) DeleteExpiredTerminalRuns(ctx context.Context, cutoff time.Time) (int64, error) {
+	return s.q.DeleteExpiredTerminalRuns(ctx, automationsqlc.DeleteExpiredTerminalRunsParams{
+		Cutoff:  cutoff.UTC().Unix(),
+		Active1: RunStatusQueued,
+		Active2: RunStatusRunning,
+		Active3: RunStatusWaitingApproval,
+	})
+}
+
 // CreateRun inserts a new Run record.
 func (s *Store) CreateRun(ctx context.Context, r Run) error {
 	now := s.now().UTC()

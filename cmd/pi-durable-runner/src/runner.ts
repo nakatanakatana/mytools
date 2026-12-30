@@ -52,8 +52,13 @@ export interface DurableRunnerConfig {
   agentgatewayUrl: string;
   sandboxControlUrl: string;
   runnerToken: string;
+  retentionDays?: number; // Default 30; <= 0 disables automatic pruning
+  pruneIntervalMs?: number; // Default 1 hour; <= 0 disables background timer
   models?: MutableModels; // Optional override for unit tests
 }
+
+const DEFAULT_RETENTION_DAYS = 30;
+const DEFAULT_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
 const DEFAULT_SYSTEM_PROMPT = [
   "You are a durable infrastructure operations and software engineering agent.",
@@ -74,6 +79,8 @@ export class DurableRunner {
   private readonly subscribers = new Map<string, Set<(ev: RunnerEvent) => void>>();
   private readonly convToRun = new Map<number, string>();
   private readonly runToConv = new Map<string, ConversationId>();
+  private readonly retentionDays: number;
+  private pruneTimer?: ReturnType<typeof setInterval>;
 
   private constructor(
     cfg: DurableRunnerConfig,
@@ -89,6 +96,7 @@ export class DurableRunner {
     this.metaDB = metaDB;
     this.mcp = mcp;
     this.sandboxExec = sandboxExec;
+    this.retentionDays = cfg.retentionDays ?? DEFAULT_RETENTION_DAYS;
 
     // Load persisted run_id <-> conversation_id mappings on startup.
     const rows = this.metaDB.prepare("SELECT run_id, conversation_id FROM runner_sessions").all() as Array<{
@@ -99,6 +107,21 @@ export class DurableRunner {
       const convId = Number(row.conversation_id) as ConversationId;
       this.runToConv.set(row.run_id, convId);
       this.convToRun.set(Number(convId), row.run_id);
+    }
+
+    if (this.retentionDays > 0) {
+      this.pruneExpiredSessions();
+      const intervalMs = cfg.pruneIntervalMs ?? DEFAULT_PRUNE_INTERVAL_MS;
+      if (intervalMs > 0) {
+        this.pruneTimer = setInterval(() => {
+          try {
+            this.pruneExpiredSessions();
+          } catch (err) {
+            console.error("[pi-durable-runner] pruneExpiredSessions failed:", err);
+          }
+        }, intervalMs);
+        this.pruneTimer.unref();
+      }
     }
   }
 
@@ -430,11 +453,102 @@ export class DurableRunner {
     };
   }
 
+  pruneExpiredSessions(now: Date = new Date()): number {
+    if (this.retentionDays <= 0) {
+      return 0;
+    }
+    const cutoffISO = new Date(now.getTime() - this.retentionDays * 86_400_000).toISOString();
+    const expired = this.metaDB
+      .prepare(`
+        SELECT s.run_id, s.conversation_id
+        FROM runner_sessions s
+        WHERE COALESCE(
+          (SELECT MAX(e.timestamp) FROM runner_events e WHERE e.run_id = s.run_id),
+          s.created_at
+        ) < ?
+      `)
+      .all(cutoffISO) as Array<{ run_id: string; conversation_id: string }>;
+
+    if (expired.length === 0) {
+      return 0;
+    }
+
+    const hasDurableTables = Boolean(
+      this.metaDB
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conversations'")
+        .get(),
+    );
+
+    let pruned = 0;
+    for (const row of expired) {
+      const convNum = Number(row.conversation_id);
+      if (hasDurableTables && Number.isFinite(convNum)) {
+        const activeTask = this.metaDB
+          .prepare("SELECT 1 FROM tasks WHERE conversation_id = ? AND status != 'terminal' LIMIT 1")
+          .get(convNum);
+        if (activeTask) {
+          continue;
+        }
+      }
+
+      this.metaDB.exec("BEGIN IMMEDIATE");
+      try {
+        this.metaDB.prepare("DELETE FROM runner_events WHERE run_id = ?").run(row.run_id);
+        this.metaDB.prepare("DELETE FROM runner_sessions WHERE run_id = ?").run(row.run_id);
+        if (hasDurableTables && Number.isFinite(convNum)) {
+          this.metaDB
+            .prepare(`
+              DELETE FROM document_revisions
+              WHERE document_id IN (
+                SELECT id FROM documents WHERE scope_kind = 'conversation' AND owner_id = ?
+                UNION
+                SELECT id FROM documents WHERE scope_kind = 'task' AND owner_id IN (
+                  SELECT id FROM tasks WHERE conversation_id = ?
+                )
+              )
+            `)
+            .run(convNum, convNum);
+          this.metaDB
+            .prepare(`
+              DELETE FROM documents
+              WHERE (scope_kind = 'conversation' AND owner_id = ?)
+                 OR (scope_kind = 'task' AND owner_id IN (SELECT id FROM tasks WHERE conversation_id = ?))
+            `)
+            .run(convNum, convNum);
+          this.metaDB.prepare("DELETE FROM entries WHERE conversation_id = ?").run(convNum);
+          this.metaDB.prepare("DELETE FROM submissions WHERE conversation_id = ?").run(convNum);
+          this.metaDB.prepare("DELETE FROM tasks WHERE conversation_id = ?").run(convNum);
+          this.metaDB.prepare("DELETE FROM conversations WHERE id = ?").run(convNum);
+        }
+        this.metaDB.exec("COMMIT");
+      } catch (err) {
+        this.metaDB.exec("ROLLBACK");
+        throw err;
+      }
+
+      this.runToConv.delete(row.run_id);
+      if (Number.isFinite(convNum)) {
+        this.convToRun.delete(convNum);
+      }
+      this.subscribers.delete(row.run_id);
+      pruned++;
+    }
+
+    if (pruned > 0) {
+      console.log(`[pi-durable-runner] pruned ${pruned} expired session(s) (retention=${this.retentionDays}d)`);
+    }
+    return pruned;
+  }
+
   async waitForIdle(): Promise<void> {
     await this.harness.waitForIdle(BACKGROUND_CONTEXT);
   }
 
   async close(): Promise<void> {
+    if (this.pruneTimer) {
+      clearInterval(this.pruneTimer);
+      this.pruneTimer = undefined;
+    }
     await this.harness.close(BACKGROUND_CONTEXT);
     this.metaDB.close();
   }

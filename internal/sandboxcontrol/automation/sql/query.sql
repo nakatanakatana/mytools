@@ -37,6 +37,11 @@ UPDATE runs
 SET sandbox_name = ?, sandbox_uid = ?, status = ?, summary_md = ?, updated_at = ?
 WHERE id = ?;
 
+-- name: DeleteExpiredTerminalRuns :execrows
+DELETE FROM runs
+WHERE updated_at < sqlc.arg(cutoff)
+  AND status NOT IN (sqlc.arg(active1), sqlc.arg(active2), sqlc.arg(active3));
+
 -- name: GetRun :one
 SELECT id, source, rule_name, dedupe_key, title, severity, scope_json, payload_json, sandbox_name, sandbox_uid, status, summary_md, created_at, updated_at
 FROM runs

@@ -51,6 +51,9 @@ type BrokerGrantClient interface {
 	DeleteGrant(ctx context.Context, sandboxID, provider string) error
 }
 
+// DefaultRunRetention is the default TTL for completed/terminal runs in automation.db.
+const DefaultRunRetention = 30 * 24 * time.Hour
+
 // EngineOptions configures the automation engine.
 type EngineOptions struct {
 	Store        *Store
@@ -64,7 +67,8 @@ type EngineOptions struct {
 	Owner        string
 	ReadyTimeout time.Duration
 	PollInterval time.Duration
-	SyncDispatch bool // When true, executeRun runs synchronously (useful in unit tests).
+	RunRetention time.Duration // Default 30d; negative disables automatic pruning.
+	SyncDispatch bool          // When true, executeRun runs synchronously (useful in unit tests).
 	Logger       *slog.Logger
 	Now          func() time.Time
 }
@@ -81,6 +85,7 @@ type Engine struct {
 	owner        string
 	readyTimeout time.Duration
 	pollInterval time.Duration
+	runRetention time.Duration
 	syncDispatch bool
 	logger       *slog.Logger
 	now          func() time.Time
@@ -106,6 +111,10 @@ func NewEngine(opts EngineOptions) (*Engine, error) {
 	if opts.PollInterval <= 0 {
 		opts.PollInterval = time.Second
 	}
+	runRetention := opts.RunRetention
+	if runRetention == 0 {
+		runRetention = DefaultRunRetention
+	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
@@ -123,6 +132,7 @@ func NewEngine(opts EngineOptions) (*Engine, error) {
 		owner:        opts.Owner,
 		readyTimeout: opts.ReadyTimeout,
 		pollInterval: opts.PollInterval,
+		runRetention: runRetention,
 		syncDispatch: opts.SyncDispatch,
 		logger:       opts.Logger,
 		now:          opts.Now,
@@ -206,9 +216,25 @@ func (e *Engine) RunMonitor(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// Sweep executes one maintenance pass: prune expired/orphaned hooks, expire approvals, and update active runs.
+// Sweep executes one maintenance pass: prune expired/orphaned hooks, expire approvals, prune old terminal runs, and update active runs.
 func (e *Engine) Sweep(ctx context.Context) {
 	e.pruneOrphanedHooks(ctx)
 	e.sweepExpiredApprovals(ctx)
+	e.pruneExpiredRuns(ctx)
 	e.pollRunningRuns(ctx)
+}
+
+func (e *Engine) pruneExpiredRuns(ctx context.Context) {
+	if e.runRetention <= 0 {
+		return
+	}
+	cutoff := e.now().UTC().Add(-e.runRetention)
+	n, err := e.store.DeleteExpiredTerminalRuns(ctx, cutoff)
+	if err != nil {
+		e.logger.Warn("prune expired automation runs failed", "error", err)
+		return
+	}
+	if n > 0 {
+		e.logger.Info("pruned expired automation runs", "count", n, "retention", e.runRetention.String())
+	}
 }

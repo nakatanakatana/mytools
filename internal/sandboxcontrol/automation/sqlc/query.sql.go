@@ -162,6 +162,32 @@ func (q *Queries) DeleteExpiredHooks(ctx context.Context, expiresAt int64) (int6
 	return result.RowsAffected()
 }
 
+const deleteExpiredTerminalRuns = `-- name: DeleteExpiredTerminalRuns :execrows
+DELETE FROM runs
+WHERE updated_at < ?1
+  AND status NOT IN (?2, ?3, ?4)
+`
+
+type DeleteExpiredTerminalRunsParams struct {
+	Cutoff  int64
+	Active1 string
+	Active2 string
+	Active3 string
+}
+
+func (q *Queries) DeleteExpiredTerminalRuns(ctx context.Context, arg DeleteExpiredTerminalRunsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteExpiredTerminalRuns,
+		arg.Cutoff,
+		arg.Active1,
+		arg.Active2,
+		arg.Active3,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteHook = `-- name: DeleteHook :exec
 DELETE FROM hooks WHERE id = ?
 `

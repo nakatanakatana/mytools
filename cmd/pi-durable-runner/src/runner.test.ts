@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { AgentGatewayMCPClient } from "./mcp.js";
 import { DurableRunner, buildBifrostModels, loadModelsFromFile } from "./runner.js";
 
@@ -223,6 +224,110 @@ test("loadModelsFromFile loads shared models.json and injects runner auth header
       );
       const events = runner.listEvents("run-llm-header-test");
       assert.ok(events.some((e) => e.kind === "assistant" && e.detail.includes("pong")));
+    } finally {
+      await runner.close();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});
+
+test("pruneExpiredSessions deletes sqlite sessions older than 30 days and keeps recent ones", async () => {
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const chunk = {
+        id: "chatcmpl-ttl",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "deepseek-v4.1-flash",
+        choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }],
+      };
+      const done = {
+        id: "chatcmpl-ttl",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "deepseek-v4.1-flash",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      };
+      res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      res.write(`data: ${JSON.stringify(done)}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-durable-ttl-"));
+  const dbPath = path.join(tmpDir, "sessions.db");
+
+  try {
+    const runner = await DurableRunner.open({
+      dbPath,
+      bifrostUrl: `http://127.0.0.1:${addr.port}/v1`,
+      defaultModel: "deepseek-v4.1-flash",
+      agentgatewayUrl: "http://127.0.0.1:1",
+      sandboxControlUrl: "http://127.0.0.1:1",
+      runnerToken: "test-token",
+      retentionDays: 30,
+      pruneIntervalMs: 0,
+    });
+
+    try {
+      const waitSettled = (runId: string) =>
+        new Promise<void>((resolve) => {
+          const unsub = runner.subscribe(runId, (ev) => {
+            if (ev.title === "turn_settled" || ev.title === "turn_unanswered" || ev.title === "turn_failed") {
+              unsub();
+              resolve();
+            }
+          });
+        });
+
+      const oldSettled = waitSettled("run-old");
+      const oldStarted = await runner.startRun({ run_id: "run-old", prompt: "old run" });
+      await runner.waitForIdle();
+      await oldSettled;
+
+      const freshSettled = waitSettled("run-fresh");
+      const freshStarted = await runner.startRun({ run_id: "run-fresh", prompt: "fresh run" });
+      await runner.waitForIdle();
+      await freshSettled;
+
+      // Backdate run-old by 31 days directly in SQLite.
+      const oldISO = new Date(Date.now() - 31 * 86_400_000).toISOString();
+      const db = new DatabaseSync(dbPath);
+      try {
+        db.prepare("UPDATE runner_sessions SET created_at = ? WHERE run_id = ?").run(oldISO, "run-old");
+        db.prepare("UPDATE runner_events SET timestamp = ? WHERE run_id = ?").run(oldISO, "run-old");
+      } finally {
+        db.close();
+      }
+
+      const pruned = runner.pruneExpiredSessions();
+      assert.equal(pruned, 1);
+      assert.deepEqual(runner.listEvents("run-old"), []);
+      assert.ok(runner.listEvents("run-fresh").length > 0);
+
+      // Verify pi-durable tables were also purged for run-old and retained for run-fresh.
+      const checkDB = new DatabaseSync(dbPath);
+      try {
+        const oldConv = checkDB.prepare("SELECT id FROM conversations WHERE id = ?").get(Number(oldStarted.conversation_id));
+        const freshConv = checkDB.prepare("SELECT id FROM conversations WHERE id = ?").get(Number(freshStarted.conversation_id));
+        const oldEntries = checkDB.prepare("SELECT COUNT(*) as c FROM entries WHERE conversation_id = ?").get(Number(oldStarted.conversation_id)) as { c: number };
+        const freshEntries = checkDB.prepare("SELECT COUNT(*) as c FROM entries WHERE conversation_id = ?").get(Number(freshStarted.conversation_id)) as { c: number };
+        assert.equal(oldConv, undefined);
+        assert.ok(freshConv);
+        assert.equal(oldEntries.c, 0);
+        assert.ok(freshEntries.c > 0);
+      } finally {
+        checkDB.close();
+      }
     } finally {
       await runner.close();
     }
