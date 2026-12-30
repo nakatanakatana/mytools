@@ -140,8 +140,10 @@
     <h2>Execution Timeline</h2>
     <ul id="durable-timeline" class="timeline"
         hx-get="/_control/runs/{{.Run.ID}}/timeline"
+        hx-vals="js:{after: Array.from(document.querySelectorAll('#durable-timeline [data-id]')).reduce((m, el) => Math.max(m, Number(el.dataset.id) || 0), 0)}"
         hx-trigger="{{if .IsRunActive}}every 3s, {{end}}refreshTimeline from:body"
-        hx-swap="innerHTML">
+        hx-swap="beforeend"
+        hx-on::after-swap="const e = document.getElementById('timeline-empty'); if (e && this.querySelector('[data-id]')) e.remove();">
       {{template "timeline_items" .DurableEvents}}
     </ul>
   </section>
@@ -231,6 +233,17 @@
 </main>
 </body>
 </html>
+{{- define "timeline_items_append" -}}
+{{range .}}
+<li class="timeline-item" data-id="{{.ID}}">
+  <div class="timeline-head">
+    <div><span class="badge">{{.Kind}}</span> <strong>{{.Title}}</strong></div>
+    <span class="muted">{{.Timestamp}}</span>
+  </div>
+  {{if .Detail}}<div class="timeline-detail">{{.Detail}}</div>{{end}}
+</li>
+{{end}}
+{{- end -}}
 {{- define "timeline_items" -}}
 {{range .}}
 <li class="timeline-item" data-id="{{.ID}}">

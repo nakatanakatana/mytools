@@ -309,16 +309,33 @@ func (s *Server) handleRunTimelinePartial(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	incremental := r.URL.Query().Has("after")
+	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	var durableEvents []automation.DurableEvent
 	if s.automation.HasDurableRunner() {
-		durableEvents, _ = s.automation.ListRunEvents(r.Context(), run.ID, 0)
+		durableEvents, _ = s.automation.ListRunEvents(r.Context(), run.ID, afterID)
+	}
+	active := isRunActiveStatus(run.Status)
+	if incremental && len(durableEvents) == 0 {
+		if !active {
+			// HTTP 286 instructs htmx to stop polling without modifying existing DOM.
+			w.WriteHeader(286)
+			return
+		}
+		// HTTP 204 tells htmx to skip swapping so user text selection is never cleared.
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if !isRunActiveStatus(run.Status) {
+	if !active {
 		// HTTP 286 instructs htmx to stop polling once the run reaches a terminal state.
 		w.WriteHeader(286)
 	}
-	_ = s.runDetailTmpl.ExecuteTemplate(w, "timeline_items", durableEvents)
+	tmplName := "timeline_items"
+	if incremental {
+		tmplName = "timeline_items_append"
+	}
+	_ = s.runDetailTmpl.ExecuteTemplate(w, tmplName, durableEvents)
 }
 
 func (s *Server) handleRunEventsAPI(w http.ResponseWriter, r *http.Request) {
