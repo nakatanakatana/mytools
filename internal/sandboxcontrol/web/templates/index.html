@@ -657,8 +657,12 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   let ghPollTimer = null;
+  let lastDeviceFlowKey = "";
   function renderDeviceFlowStatus(box, flow) {
     if (!box || !flow) return;
+    const key = JSON.stringify([flow.state || "", flow.sandbox_id || "", flow.user_code || "", flow.verification_uri || "", flow.error || ""]);
+    if (key === lastDeviceFlowKey) return;
+    lastDeviceFlowKey = key;
     box.replaceChildren();
     if (flow.state === "pending") {
       box.append("Code: ");

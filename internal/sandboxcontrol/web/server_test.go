@@ -755,6 +755,13 @@ rules:
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "timeline-empty")
 
+	// Incremental timeline partial (?after=0) with 0 new events returns 204 No Content so text selection is preserved.
+	tlIncReq := httptest.NewRequest(http.MethodGet, "/_control/runs/run-test-1/timeline?after=0", nil)
+	tlIncReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, tlIncReq)
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+
 	// Approve without Tailscale header -> 401.
 	unauthReq := httptest.NewRequest(http.MethodPost, "/_control/api/approvals/"+aprID+"/approve", strings.NewReader(`{}`))
 	unauthReq.Header.Set("Content-Type", "application/json")
