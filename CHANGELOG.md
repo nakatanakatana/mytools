@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.21.12](https://github.com/nakatanakatana/mytools/compare/v0.21.11...v0.21.12) - 2026-12-30
+
+### Maintenance & Others
+- perf(sandbox-control,pi-durable-runner): load run timeline asynchronously with tail=5 and on-demand older events by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/618
+- fix(sandbox-control): resume terminal durable runs and re-apply initial grants on steer/follow-up by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/620
+
 ## [v0.21.11](https://github.com/nakatanakatana/mytools/compare/v0.21.10...v0.21.11) - 2026-12-30
 
 ### Maintenance & Others
