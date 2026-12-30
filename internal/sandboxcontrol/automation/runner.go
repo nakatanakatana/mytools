@@ -284,6 +284,8 @@ func (e *Engine) manualChatRuleLocked(preset string) TriggerRule {
 }
 
 // SteerRun injects mid-flight steering or follow-up input into a pi-durable run.
+// If the run is currently in a terminal state (e.g. failed or completed), it is
+// resumed back to running and its rule's initial MCP grants are re-applied.
 func (e *Engine) SteerRun(ctx context.Context, runID, actor, content, whenBusy string) error {
 	if e.durable == nil {
 		return errors.New("pi-durable-runner is not configured")
@@ -295,8 +297,31 @@ func (e *Engine) SteerRun(ctx context.Context, runID, actor, content, whenBusy s
 	if whenBusy != "followUp" {
 		whenBusy = "steer"
 	}
-	if _, err := e.store.GetRun(ctx, runID); err != nil {
+	run, err := e.store.GetRun(ctx, runID)
+	if err != nil {
 		return err
+	}
+	isTerminal := run.Status != RunStatusQueued &&
+		run.Status != RunStatusRunning &&
+		run.Status != RunStatusWaitingApproval
+	if isTerminal {
+		var (
+			rule    TriggerRule
+			hasRule bool
+		)
+		if run.RuleName == ManualChatRuleName {
+			rule = e.manualChatRule(run.Scope["preset"])
+			hasRule = true
+		} else {
+			rule, hasRule = e.GetRule(run.RuleName)
+		}
+		if hasRule {
+			e.applyInitialGrants(ctx, true, run.ID, *run, rule, nil, e.approvalWaitTTL(rule.Name))
+		}
+		run.Status = RunStatusRunning
+		if err := e.store.UpdateRun(ctx, *run); err != nil {
+			return fmt.Errorf("resume run status: %w", err)
+		}
 	}
 	return e.durable.SubmitInput(ctx, runID, content, whenBusy, actor)
 }

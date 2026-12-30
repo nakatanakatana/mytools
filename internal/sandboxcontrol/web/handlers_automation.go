@@ -425,6 +425,10 @@ func (s *Server) handleSteerRunAPI(w http.ResponseWriter, r *http.Request) {
 		content = r.FormValue("content")
 		whenBusy = r.FormValue("when_busy")
 	}
+	wasActive := true
+	if existing, err := s.automation.GetRun(r.Context(), runID); err == nil && existing != nil {
+		wasActive = isRunActiveStatus(existing.Status)
+	}
 	if err := s.automation.SteerRun(r.Context(), runID, actor, content, whenBusy); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -435,7 +439,13 @@ func (s *Server) handleSteerRunAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Trigger", "refreshTimeline")
+		if !wasActive {
+			// Resuming a terminal run (failed/completed) needs a full page refresh so
+			// the status badge updates to running and 3s timeline polling restarts.
+			w.Header().Set("HX-Redirect", "/runs/"+url.PathEscape(runID))
+		} else {
+			w.Header().Set("HX-Trigger", "refreshTimeline")
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
