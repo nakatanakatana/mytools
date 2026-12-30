@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.21.11](https://github.com/nakatanakatana/mytools/compare/v0.21.10...v0.21.11) - 2026-12-30
+
+### Maintenance & Others
+- fix(credential-broker): strip owner prefix from GitHub installation token repositories and log API error message by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/616
+- feat(sandbox-control): add Hide completed toggle to Durable Sessions & Automation Runs list by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/615
+
 ## [v0.21.10](https://github.com/nakatanakatana/mytools/compare/v0.21.9...v0.21.10) - 2026-12-30
 
 ### Maintenance & Others
