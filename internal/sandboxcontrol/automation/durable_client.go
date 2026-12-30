@@ -22,6 +22,20 @@ type DurableEvent struct {
 	Detail    string `json:"detail"`
 }
 
+// DurableEventPage is a paginated slice of timeline events with total count.
+type DurableEventPage struct {
+	Events []DurableEvent `json:"events"`
+	Total  int            `json:"total"`
+}
+
+// ListEventsQuery specifies how to query events from pi-durable-runner.
+type ListEventsQuery struct {
+	AfterID  int64
+	BeforeID int64
+	Tail     int
+	Limit    int
+}
+
 // DurableRunnerClient communicates with the central pi-durable-runner service.
 type DurableRunnerClient interface {
 	StartRun(ctx context.Context, runID, prompt, systemPrompt, model string) error
@@ -29,6 +43,14 @@ type DurableRunnerClient interface {
 	AbortRun(ctx context.Context, runID string) error
 	ListEvents(ctx context.Context, runID string, afterID int64) ([]DurableEvent, error)
 }
+
+// DurableRunnerEventQuerier is an optional extension implemented by clients that
+// support server-side tail/before pagination.
+type DurableRunnerEventQuerier interface {
+	QueryEvents(ctx context.Context, runID string, q ListEventsQuery) (DurableEventPage, error)
+}
+
+const listEventsTimeout = 5 * time.Second
 
 // HTTPDurableRunnerClient implements DurableRunnerClient over HTTP.
 type HTTPDurableRunnerClient struct {
@@ -70,14 +92,36 @@ func (c *HTTPDurableRunnerClient) AbortRun(ctx context.Context, runID string) er
 }
 
 func (c *HTTPDurableRunnerClient) ListEvents(ctx context.Context, runID string, afterID int64) ([]DurableEvent, error) {
-	path := fmt.Sprintf("/v1/runs/%s/events?after=%d", url.PathEscape(runID), afterID)
-	var resp struct {
-		Events []DurableEvent `json:"events"`
-	}
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
+	page, err := c.QueryEvents(ctx, runID, ListEventsQuery{AfterID: afterID})
+	if err != nil {
 		return nil, err
 	}
-	return resp.Events, nil
+	return page.Events, nil
+}
+
+func (c *HTTPDurableRunnerClient) QueryEvents(ctx context.Context, runID string, q ListEventsQuery) (DurableEventPage, error) {
+	qctx, cancel := context.WithTimeout(ctx, listEventsTimeout)
+	defer cancel()
+	params := url.Values{}
+	if q.Tail > 0 {
+		params.Set("tail", fmt.Sprintf("%d", q.Tail))
+	} else if q.BeforeID > 0 {
+		params.Set("before", fmt.Sprintf("%d", q.BeforeID))
+	} else {
+		params.Set("after", fmt.Sprintf("%d", q.AfterID))
+	}
+	if q.Limit > 0 {
+		params.Set("limit", fmt.Sprintf("%d", q.Limit))
+	}
+	path := fmt.Sprintf("/v1/runs/%s/events?%s", url.PathEscape(runID), params.Encode())
+	var resp DurableEventPage
+	if err := c.doJSON(qctx, http.MethodGet, path, nil, &resp); err != nil {
+		return DurableEventPage{}, err
+	}
+	if resp.Total < len(resp.Events) {
+		resp.Total = len(resp.Events)
+	}
+	return resp, nil
 }
 
 func (c *HTTPDurableRunnerClient) doJSON(ctx context.Context, method, path string, body any, out any) error {

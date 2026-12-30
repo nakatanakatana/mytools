@@ -1026,21 +1026,31 @@ func TestRunDetailCollapsesOlderTimelineEvents(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := rec.Body.String()
 
-	// Older container is visible (no hidden attr) and summarizes 2 older events.
-	assert.Contains(t, body, `<details id="durable-timeline-older" class="timeline-older">`)
-	assert.Contains(t, body, `Show 2 older events`)
+	// Initial HTML renders immediately with async HTMX load trigger (no synchronous runner call).
+	assert.Contains(t, body, `id="timeline-loading"`)
+	assert.Contains(t, body, `hx-trigger="load, every 3s, refreshTimeline from:body"`)
 
-	olderIdx := strings.Index(body, `id="durable-timeline-older-list"`)
-	recentIdx := strings.Index(body, `id="durable-timeline"`)
-	require.Greater(t, recentIdx, olderIdx)
-	olderSection := body[olderIdx:recentIdx]
-	recentSection := body[recentIdx:]
+	// Async initial tail=5 request returns only the latest 5 events (3..7) and older count header (2).
+	tailReq := httptest.NewRequest(http.MethodGet, "/_control/runs/run-collapse-1/timeline?tail=5", nil)
+	tailReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	tailRec := httptest.NewRecorder()
+	srv.ServeHTTP(tailRec, tailReq)
+	require.Equal(t, http.StatusOK, tailRec.Code)
+	assert.Equal(t, "7", tailRec.Header().Get("X-Timeline-Total"))
+	assert.Equal(t, "2", tailRec.Header().Get("X-Timeline-Older-Count"))
+	tailBody := tailRec.Body.String()
+	assert.Contains(t, tailBody, `event-3`)
+	assert.Contains(t, tailBody, `event-7`)
+	assert.NotContains(t, tailBody, `event-2`)
 
-	// Events 1..2 are in older collapsed list; events 3..7 are in recent visible list.
-	assert.Contains(t, olderSection, `event-1`)
-	assert.Contains(t, olderSection, `event-2`)
-	assert.NotContains(t, olderSection, `event-3`)
-	assert.Contains(t, recentSection, `event-3`)
-	assert.Contains(t, recentSection, `event-7`)
-	assert.NotContains(t, recentSection, `event-2`)
+	// On-demand before=3 request returns the 2 older events (1..2).
+	beforeReq := httptest.NewRequest(http.MethodGet, "/_control/runs/run-collapse-1/timeline?before=3", nil)
+	beforeReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	beforeRec := httptest.NewRecorder()
+	srv.ServeHTTP(beforeRec, beforeReq)
+	require.Equal(t, http.StatusOK, beforeRec.Code)
+	beforeBody := beforeRec.Body.String()
+	assert.Contains(t, beforeBody, `event-1`)
+	assert.Contains(t, beforeBody, `event-2`)
+	assert.NotContains(t, beforeBody, `event-3`)
 }

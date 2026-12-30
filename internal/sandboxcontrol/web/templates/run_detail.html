@@ -145,19 +145,18 @@
 
   <section class="card">
     <h2>Execution Timeline</h2>
-    <details id="durable-timeline-older" class="timeline-older"{{if not .OlderDurableEvents}} hidden{{end}}>
-      <summary id="durable-timeline-older-summary">Show {{len .OlderDurableEvents}} older {{if eq (len .OlderDurableEvents) 1}}event{{else}}events{{end}}</summary>
-      <ul id="durable-timeline-older-list" class="timeline">
-        {{template "timeline_items_append" .OlderDurableEvents}}
-      </ul>
+    <details id="durable-timeline-older" class="timeline-older" hidden>
+      <summary id="durable-timeline-older-summary">Show older events</summary>
+      <ul id="durable-timeline-older-list" class="timeline"></ul>
     </details>
     <ul id="durable-timeline" class="timeline"
+        data-run-id="{{.Run.ID}}"
         hx-get="/_control/runs/{{.Run.ID}}/timeline"
-        hx-vals="js:{after: Array.from(document.querySelectorAll('#durable-timeline-older-list [data-id], #durable-timeline [data-id]')).reduce((m, el) => Math.max(m, Number(el.dataset.id) || 0), 0)}"
-        hx-trigger="{{if .IsRunActive}}every 3s, {{end}}refreshTimeline from:body"
+        hx-vals="js:timelineQueryParams()"
+        hx-trigger="load, {{if .IsRunActive}}every 3s, {{end}}refreshTimeline from:body"
         hx-swap="beforeend"
-        hx-on::after-swap="syncTimelineCollapse();">
-      {{template "timeline_items" .RecentDurableEvents}}
+        hx-on::after-swap="handleTimelineSwap(event);">
+      <li class="muted" id="timeline-loading">Loading recent events...</li>
     </ul>
   </section>
   {{end}}
@@ -245,6 +244,36 @@
   </section>
 </main>
 <script>
+  let timelineInitialized = false;
+  let unloadedOlderCount = 0;
+  let olderLoaded = false;
+  let olderLoading = false;
+
+  function timelineQueryParams() {
+    if (!timelineInitialized) {
+      return { tail: 5 };
+    }
+    const maxId = Array.from(
+      document.querySelectorAll('#durable-timeline-older-list [data-id], #durable-timeline [data-id]')
+    ).reduce((m, el) => Math.max(m, Number(el.dataset.id) || 0), 0);
+    return { after: maxId };
+  }
+
+  function handleTimelineSwap(ev) {
+    const loadingEl = document.getElementById('timeline-loading');
+    if (loadingEl) loadingEl.remove();
+    if (!timelineInitialized) {
+      timelineInitialized = true;
+      const xhr = ev && ev.detail && ev.detail.xhr;
+      const olderHdr = xhr ? xhr.getResponseHeader('X-Timeline-Older-Count') : null;
+      unloadedOlderCount = Math.max(0, Number(olderHdr) || 0);
+      if (unloadedOlderCount === 0) {
+        olderLoaded = true;
+      }
+    }
+    syncTimelineCollapse();
+  }
+
   function syncTimelineCollapse() {
     const recentList = document.getElementById('durable-timeline');
     const olderDetails = document.getElementById('durable-timeline-older');
@@ -264,15 +293,57 @@
       if (oldest) olderList.appendChild(oldest);
     }
 
-    const olderCount = olderList.querySelectorAll(':scope > li[data-id]').length;
-    if (olderCount > 0) {
+    const renderedOlder = olderList.querySelectorAll(':scope > li[data-id]').length;
+    const totalOlder = unloadedOlderCount + renderedOlder;
+    if (totalOlder > 0) {
       olderDetails.hidden = false;
-      olderSummary.textContent = olderCount === 1
+      olderSummary.textContent = totalOlder === 1
         ? 'Show 1 older event'
-        : `Show ${olderCount} older events`;
+        : `Show ${totalOlder} older events`;
     } else {
       olderDetails.hidden = true;
     }
+  }
+
+  const olderDetailsEl = document.getElementById('durable-timeline-older');
+  if (olderDetailsEl) {
+    olderDetailsEl.addEventListener('toggle', async () => {
+      if (!olderDetailsEl.open || olderLoaded || olderLoading || unloadedOlderCount <= 0) return;
+      const recentList = document.getElementById('durable-timeline');
+      const olderList = document.getElementById('durable-timeline-older-list');
+      if (!recentList || !olderList) return;
+      const runId = recentList.dataset.runId;
+      const ids = Array.from(
+        document.querySelectorAll('#durable-timeline-older-list [data-id], #durable-timeline [data-id]')
+      ).map((el) => Number(el.dataset.id) || 0).filter((n) => n > 0);
+      if (!runId || ids.length === 0) return;
+
+      const minId = Math.min(...ids);
+      olderLoading = true;
+      const statusLi = document.createElement('li');
+      statusLi.className = 'muted';
+      statusLi.textContent = 'Loading older events...';
+      olderList.prepend(statusLi);
+      try {
+        const resp = await fetch(`/_control/runs/${encodeURIComponent(runId)}/timeline?before=${minId}`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const html = await resp.text();
+        statusLi.remove();
+        if (html.trim()) {
+          olderList.insertAdjacentHTML('afterbegin', html);
+          if (typeof window.formatLocalTimes === 'function') {
+            window.formatLocalTimes(olderList);
+          }
+        }
+        unloadedOlderCount = 0;
+        olderLoaded = true;
+        syncTimelineCollapse();
+      } catch (err) {
+        statusLi.textContent = `Failed to load older events: ${err}`;
+      } finally {
+        olderLoading = false;
+      }
+    });
   }
 </script>
 </body>
