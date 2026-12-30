@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.21.13](https://github.com/nakatanakatana/mytools/compare/v0.21.12...v0.21.13) - 2026-12-30
+
+### Maintenance & Others
+- Update github.com/envoyproxy/go-control-plane/envoy digest to 371bba2 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/621
+- fix(sandbox-control): wrap htmx js hx-vals expression in object literal braces by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/623
+
 ## [v0.21.12](https://github.com/nakatanakatana/mytools/compare/v0.21.11...v0.21.12) - 2026-12-30
 
 ### Maintenance & Others
