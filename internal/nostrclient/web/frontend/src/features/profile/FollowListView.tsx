@@ -243,19 +243,19 @@ export function FollowListView(props: FollowListViewProps) {
                 position: 'relative',
               }}
             >
-              <For each={virtualizer.getVirtualItems()}>
+              <For each={virtualizer.getVirtualItems()} keyed={(vItem) => vItem.key}>
                 {(vItem) => {
-                  const pk = () => activeList()[vItem.index];
+                  const pk = () => activeList()[vItem().index];
                   return (
                     <div
-                      data-index={vItem.index}
+                      data-index={vItem().index}
                       ref={(el) => queueMicrotask(() => virtualizer.measureElement(el))}
                       style={{
                         position: 'absolute',
                         top: 0,
                         left: 0,
                         width: '100%',
-                        transform: `translateY(${vItem.start - virtualizer.getScrollMargin()}px)`,
+                        transform: `translateY(${vItem().start - virtualizer.getScrollMargin()}px)`,
                       }}
                     >
                       <Show when={pk()}>{(pubkey) => <FollowUserRow pubkey={pubkey()} />}</Show>
