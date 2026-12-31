@@ -81,10 +81,9 @@ func (e *Engine) SubmitReport(ctx context.Context, sandboxID string, in SubmitRe
 		if run.Status == RunStatusFailed {
 			prefix = "[Failed]"
 		}
-		body := summary
-		if runes := []rune(body); len(runes) > 200 {
-			body = string(runes[:200]) + "..."
-		}
+		// Push bodies are limited to 200 runes on rune boundaries so multibyte
+		// summaries never produce invalid UTF-8 payloads.
+		body := truncateSummary(summary, 200)
 		_ = e.push.NotifyAll(ctx, pushnotify.Notification{
 			Title:   fmt.Sprintf("%s %s", prefix, run.Title),
 			Body:    body,
@@ -544,7 +543,13 @@ func randomHex4() string {
 	return hex.EncodeToString(b[:])
 }
 
+// truncateSummary trims s and truncates it to at most maxLen runes, appending an
+// ellipsis when truncation is required. Truncation stays on rune boundaries so
+// multibyte text never yields invalid UTF-8.
 func truncateSummary(s string, maxLen int) string {
+	if maxLen <= 0 {
+		return ""
+	}
 	runes := []rune(strings.TrimSpace(s))
 	if len(runes) <= maxLen {
 		return string(runes)
