@@ -1138,7 +1138,7 @@ func TestDevSuperpowersApprovalUsesPresetGrantTTLAndWaitingInputLifecycle(t *tes
 	apr, err := engine.RequestApproval(t.Context(), run.ID, RequestApprovalInput{
 		RootCause:       "Ready to push tested changes",
 		Plan:            "Create branch, push files, open PR",
-		RequestedGrants: map[string][]string{"github": {"create_branch", "push_files", "create_pull_request"}},
+		RequestedGrants: map[string][]string{"github": {"create_branch", "push_files", "create_pull_request", "update_pull_request"}},
 	})
 	require.NoError(t, err)
 

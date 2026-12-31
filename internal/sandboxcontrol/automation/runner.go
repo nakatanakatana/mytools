@@ -278,7 +278,7 @@ func (e *Engine) manualChatRuleLocked(preset string) TriggerRule {
 		ApprovalPolicy: ApprovalPolicy{
 			AllowedEscalation: map[string][]string{
 				"k8s":    {"flux_reconcile", "eso_force_sync", "k8s_rollout_restart", "k8s_delete_pod", "k8s_scale", "cert_force_reissue", "ceph_ops_restart_mgr"},
-				"github": {"push_files", "create_or_update_file", "create_branch", "create_pull_request", "add_issue_comment", "create_pull_request_review"},
+				"github": {"push_files", "create_or_update_file", "create_branch", "create_pull_request", "update_pull_request", "add_issue_comment", "create_pull_request_review"},
 			},
 			EscalatedPermissions: map[string]map[string]string{
 				"github": {"contents": "write", "pull_requests": "write"},
@@ -298,8 +298,8 @@ func manualChatSystemPrompt(preset string) string {
 		"1. Start by calling `skill_read` for `brainstorming`. Explore the repository read-only first, clarify requirements/design decisions with the user, and wait for user agreement before writing any code.",
 		"2. Once the design is agreed, call `skill_read` for `writing-plans` and draft a concrete step-by-step plan (2-5 min tasks with exact file paths and verification commands).",
 		"3. After the plan is agreed, call `skill_read` for `executing-plans`, `test-driven-development`, and `verification-before-completion`. Using read-only GitHub access, clone/edit/build/test locally in `/workspace` via `sandbox_bash` / `sandbox_read_file` / `sandbox_write_file` and verify all tests pass BEFORE requesting remote write approval.",
-		"4. Only when local implementation and verification are complete and you are ready to push or open a PR, submit a Mode B approval request via `mcp_call_tool` (`/mcp/approval:sandbox_request_approval`) with a summary of changes, exact verification results, and rollback plan, requesting only the minimal GitHub write tools needed (e.g. `create_branch`, `push_files`, `create_pull_request`).",
-		"5. After approval, push the changes, open the PR, and finish with `sandbox_submit_report`. If a GitHub write tool fails due to authorization/TTL expiration, do NOT abandon the run—re-request approval via `sandbox_request_approval` with the current progress and remaining steps.",
+		"4. Only when local implementation and verification are complete and you are ready to push or open a PR, submit a Mode B approval request via `mcp_call_tool` (`/mcp/approval:sandbox_request_approval`) with a summary of changes, exact verification results, and rollback plan, requesting only the minimal GitHub write tools needed (e.g. `create_branch`, `push_files`, `create_pull_request`, `update_pull_request`).",
+		"5. After approval, push the changes, open or update the PR (write commit messages, PR titles, PR descriptions, and PR comments in English), and finish with `sandbox_submit_report`. If a GitHub write tool fails due to authorization/TTL expiration, do NOT abandon the run—re-request approval via `sandbox_request_approval` with the current progress and remaining steps.",
 	}, "\n")
 }
 
