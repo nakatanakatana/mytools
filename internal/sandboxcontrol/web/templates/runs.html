@@ -34,18 +34,19 @@
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
     main { max-width: 1200px; margin: 0 auto; padding: 1.5rem; }
-    header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
-    h1 { margin: 0; font-size: 1.5rem; }
-    .muted { color: var(--muted); font-size: 0.9rem; }
+    header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.75rem 1rem; margin-bottom: 1.25rem; }
+    h1 { margin: 0; font-size: clamp(1.25rem, 1.05rem + 0.8vw, 1.5rem); overflow-wrap: anywhere; }
+    .muted { color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
     .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-    .btn { cursor: pointer; background: var(--surface); color: var(--text); text-decoration: none; display: inline-flex; align-items: center; padding: 0.35rem 0.65rem; border-radius: 6px; border: 1px solid var(--border); font-size: 0.85rem; }
+    .btn { cursor: pointer; background: var(--surface); color: var(--text); text-decoration: none; display: inline-flex; align-items: center; padding: 0.4rem 0.7rem; border-radius: 6px; border: 1px solid var(--border); font-size: 0.85rem; }
     .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
-    .banner { padding: 0.65rem 0.9rem; border-radius: 6px; border: 1px solid var(--border); margin-bottom: 1rem; font-size: 0.9rem; }
+    .banner { padding: 0.65rem 0.9rem; border-radius: 6px; border: 1px solid var(--border); margin-bottom: 1rem; font-size: 0.9rem; overflow-wrap: anywhere; }
     .banner.ok { border-color: var(--ok); color: var(--ok); background: var(--surface); }
     .banner.err { border-color: var(--danger); color: var(--danger); background: var(--surface); }
     h2 { margin: 1.25rem 0 0.6rem; font-size: 1.1rem; }
-    a { color: var(--accent); text-decoration: none; }
+    a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
     a:hover { text-decoration: underline; }
+    .table-wrapper { container-type: inline-size; max-inline-size: 100%; overflow-x: auto; margin-bottom: 1.25rem; }
     table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 0.9rem; }
     th, td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
     th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
@@ -55,7 +56,35 @@
     .badge.queued, .badge.waiting_approval { border-color: var(--warn); color: var(--warn); }
     .badge.failed, .badge.critical { border-color: var(--danger); color: var(--danger); }
     .badge.warning { border-color: var(--warn); color: var(--warn); }
-    code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; }
+    code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; overflow-wrap: anywhere; word-break: break-word; }
+    @container (width < 680px) {
+      table, thead, tbody, tr, th, td { display: block; }
+      table { background: transparent; border: none; border-radius: 0; overflow: visible; }
+      thead { display: none; }
+      tbody tr {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 0.7rem 0.8rem;
+        margin-block-end: 0.75rem;
+      }
+      tbody tr:last-child { margin-block-end: 0; }
+      tbody td { padding: 0.3rem 0; border-bottom: none; overflow-wrap: anywhere; }
+      tbody td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 0.72rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: var(--muted);
+        margin-bottom: 0.1rem;
+      }
+    }
+    @media (max-width: 640px) {
+      main { padding: 0.9rem; }
+      .btn { min-height: 36px; }
+    }
   </style>
 </head>
 <body>
@@ -77,7 +106,8 @@
 
   {{if .CronJobs}}
   <h2>Scheduled Jobs</h2>
-  <table style="margin-bottom: 1.5rem;">
+  <div class="table-wrapper" tabindex="0" role="region" aria-label="Scheduled Jobs">
+  <table>
     <thead>
       <tr>
         <th>CronJob</th>
@@ -90,15 +120,15 @@
     <tbody>
       {{range .CronJobs}}
       <tr>
-        <td><code>{{.Name}}</code></td>
-        <td><code>{{.Schedule}}</code>{{if .TimeZone}} <span class="muted">({{.TimeZone}})</span>{{end}}</td>
-        <td>
+        <td data-label="CronJob"><code>{{.Name}}</code></td>
+        <td data-label="Schedule"><code>{{.Schedule}}</code>{{if .TimeZone}} <span class="muted">({{.TimeZone}})</span>{{end}}</td>
+        <td data-label="Status">
           {{if .Suspend}}<span class="badge warning">suspended</span>
           {{else if gt .ActiveCount 0}}<span class="badge running">running ({{.ActiveCount}})</span>
           {{else}}<span class="badge completed">active</span>{{end}}
         </td>
-        <td class="muted">{{if .LastScheduleTime}}<time datetime="{{.LastScheduleTime.UTC.Format "2006-01-02T15:04:05Z"}}">{{.LastScheduleTime.Format "2006-01-02 15:04:05 UTC"}}</time>{{else}}-{{end}}</td>
-        <td>
+        <td data-label="Last Scheduled" class="muted">{{if .LastScheduleTime}}<time datetime="{{.LastScheduleTime.UTC.Format "2006-01-02T15:04:05Z"}}">{{.LastScheduleTime.Format "2006-01-02 15:04:05 UTC"}}</time>{{else}}-{{end}}</td>
+        <td data-label="Action">
           <form method="POST" action="/_control/cronjobs/{{.Name}}/trigger" style="margin:0;">
             <button type="submit" class="btn primary">Run Now</button>
           </form>
@@ -107,9 +137,11 @@
       {{end}}
     </tbody>
   </table>
+  </div>
   {{end}}
 
   <h2>Recent Runs</h2>
+  <div class="table-wrapper" tabindex="0" role="region" aria-label="Recent Runs">
   <table>
     <thead>
       <tr>
@@ -125,25 +157,26 @@
     <tbody>
       {{range .Runs}}
       <tr>
-        <td><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
-        <td><span class="badge {{.Status}}">{{.Status}}</span></td>
-        <td><span class="badge {{.Severity}}">{{.Severity}}</span></td>
-        <td><a href="/runs/{{.ID}}">{{.Title}}</a></td>
-        <td><code>{{.RuleName}}</code><div class="muted">{{.Source}}</div></td>
-        <td>
+        <td data-label="Run ID"><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
+        <td data-label="Status"><span class="badge {{.Status}}">{{.Status}}</span></td>
+        <td data-label="Severity"><span class="badge {{.Severity}}">{{.Severity}}</span></td>
+        <td data-label="Title"><a href="/runs/{{.ID}}">{{.Title}}</a></td>
+        <td data-label="Rule / Source"><code>{{.RuleName}}</code><div class="muted">{{.Source}}</div></td>
+        <td data-label="Sandbox">
           {{if .SandboxName}}
           <a href="/preview/{{.SandboxName}}/{{$.OpenCodePort}}/"><code>{{.SandboxName}}</code></a>
           {{else}}
           <span class="muted">-</span>
           {{end}}
         </td>
-        <td class="muted"><time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.CreatedAt.Format "2006-01-02 15:04:05 UTC"}}</time></td>
+        <td data-label="Created" class="muted"><time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.CreatedAt.Format "2006-01-02 15:04:05 UTC"}}</time></td>
       </tr>
       {{else}}
       <tr><td colspan="7" class="muted">No automation runs recorded yet.</td></tr>
       {{end}}
     </tbody>
   </table>
+  </div>
 </main>
 </body>
 </html>

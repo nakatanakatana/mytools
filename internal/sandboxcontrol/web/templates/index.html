@@ -41,21 +41,35 @@
       line-height: 1.5;
     }
     main { max-width: 1200px; margin: 0 auto; padding: 1.5rem; }
-    header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; }
-    h1 { margin: 0; font-size: 1.5rem; }
+    header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.75rem 1rem; margin-bottom: 1rem; }
+    h1 { margin: 0; font-size: clamp(1.25rem, 1.05rem + 0.8vw, 1.5rem); overflow-wrap: anywhere; }
     h2 { margin: 1.5rem 0 0.75rem; font-size: 1.1rem; }
-    .muted { color: var(--muted); font-size: 0.9rem; }
-    a { color: var(--accent); text-decoration: none; }
+    .muted { color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
+    a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
     a:hover { text-decoration: underline; }
-    .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1.25rem; flex-wrap: wrap; }
+    .tabs {
+      display: flex;
+      gap: 0.25rem;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 1.25rem;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scroll-snap-type: inline proximity;
+      scrollbar-width: none;
+    }
+    .tabs::-webkit-scrollbar { display: none; }
     .tab-btn {
+      flex: none;
+      white-space: nowrap;
+      scroll-snap-align: start;
       cursor: pointer;
       background: transparent;
       color: var(--muted);
       border: none;
       border-bottom: 2px solid transparent;
       border-radius: 6px 6px 0 0;
-      padding: 0.6rem 1rem;
+      padding: 0.65rem 0.95rem;
       font-size: 0.92rem;
       font-weight: 600;
       display: inline-flex;
@@ -68,19 +82,20 @@
     .tab-count.warn { border-color: var(--warn); color: var(--warn); }
     .tab-panel { display: none; }
     .tab-panel.active { display: block; }
-    .flash { padding: 0.75rem 1rem; border-radius: 6px; margin-bottom: 1rem; border: 1px solid var(--border); background: var(--surface); }
+    .flash { padding: 0.75rem 1rem; border-radius: 6px; margin-bottom: 1rem; border: 1px solid var(--border); background: var(--surface); overflow-wrap: anywhere; }
     .flash.error { border-color: var(--danger); color: var(--danger); }
     .flash.ok { border-color: var(--ok); }
     .flash.warn { border-color: var(--warn); }
-    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 0.85rem; margin-bottom: 1.25rem; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; min-width: 0; }
     .card .metric { font-size: 1.65rem; font-weight: 700; }
-    form.create { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.75rem; align-items: end; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
-    label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); }
-    input, select, textarea, button { font: inherit; padding: 0.45rem 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
-    button, .btn { cursor: pointer; background: var(--surface); color: var(--text); text-decoration: none; display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.35rem 0.65rem; border-radius: 6px; border: 1px solid var(--border); font-size: 0.85rem; }
+    form.create { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 0.75rem; align-items: end; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
+    label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); min-width: 0; }
+    input, select, textarea, button { font: inherit; padding: 0.45rem 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); max-width: 100%; min-width: 0; }
+    button, .btn { cursor: pointer; background: var(--surface); color: var(--text); text-decoration: none; display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.4rem 0.7rem; border-radius: 6px; border: 1px solid var(--border); font-size: 0.85rem; }
     button.primary, .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
     button.danger, .btn.danger { border-color: var(--danger); color: var(--danger); }
+    .table-wrapper { container-type: inline-size; max-inline-size: 100%; overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 0.9rem; }
     th, td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
     th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
@@ -91,13 +106,47 @@
     .badge.waiting_input { border-color: var(--accent); color: var(--accent); }
     .badge.Suspended, .badge.Starting, .badge.queued, .badge.waiting_approval, .badge.warning { border-color: var(--warn); color: var(--warn); }
     .badge.Failed, .badge.Expired, .badge.failed, .badge.critical, .badge.high { border-color: var(--danger); color: var(--danger); }
-    .preview-inline { display: inline-flex; gap: 0.25rem; align-items: center; }
+    .preview-inline { display: inline-flex; gap: 0.25rem; align-items: center; flex-wrap: wrap; }
     .preview-inline input { width: 5.2rem; padding: 0.25rem 0.4rem; font-size: 0.8rem; }
-    .filter-bar { display: flex; gap: 0.35rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+    .filter-bar { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.65rem; }
     .filter-btn.active { border-color: var(--accent); color: var(--accent); }
     details.section-toggle { margin-top: 1.25rem; }
     details.section-toggle summary { cursor: pointer; font-weight: 600; color: var(--muted); margin-bottom: 0.6rem; }
-    code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; }
+    code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; overflow-wrap: anywhere; word-break: break-word; }
+    @container (width < 680px) {
+      table, thead, tbody, tr, th, td { display: block; }
+      table { background: transparent; border: none; border-radius: 0; overflow: visible; }
+      thead { display: none; }
+      tbody tr {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 0.7rem 0.8rem;
+        margin-block-end: 0.75rem;
+      }
+      tbody tr:last-child { margin-block-end: 0; }
+      tbody td {
+        padding: 0.3rem 0;
+        border-bottom: none;
+        overflow-wrap: anywhere;
+      }
+      tbody td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 0.72rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: var(--muted);
+        margin-bottom: 0.1rem;
+      }
+    }
+    @media (max-width: 640px) {
+      main { padding: 0.9rem; }
+      form.create { padding: 0.8rem; }
+      input, select, textarea { font-size: 16px; }
+      button, .btn { min-height: 36px; }
+    }
   </style>
 </head>
 <body>
@@ -187,6 +236,7 @@
         Hide completed
       </label>
     </div>
+    <div class="table-wrapper" tabindex="0" role="region" aria-label="Durable Sessions and Automation Runs">
     <table>
       <thead>
         <tr>
@@ -200,20 +250,22 @@
       <tbody id="durable-runs-body">
         {{range .Runs}}
         <tr data-run-source="{{.Source}}" data-run-status="{{.Status}}">
-          <td><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
-          <td><span class="badge {{.Status}}">{{.Status}}</span></td>
-          <td><a href="/runs/{{.ID}}">{{.Title}}</a></td>
-          <td><code>{{.Source}}</code> <span class="muted">/ {{.RuleName}}</span></td>
-          <td class="muted"><time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z"}}" data-fmt="short">{{.CreatedAt.Format "2006-01-02 15:04 UTC"}}</time></td>
+          <td data-label="Run ID"><a href="/runs/{{.ID}}"><code>{{.ID}}</code></a></td>
+          <td data-label="Status"><span class="badge {{.Status}}">{{.Status}}</span></td>
+          <td data-label="Title"><a href="/runs/{{.ID}}">{{.Title}}</a></td>
+          <td data-label="Source / Rule"><code>{{.Source}}</code> <span class="muted">/ {{.RuleName}}</span></td>
+          <td data-label="Created" class="muted"><time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z"}}" data-fmt="short">{{.CreatedAt.Format "2006-01-02 15:04 UTC"}}</time></td>
         </tr>
         {{else}}
         <tr><td colspan="5" class="muted">No durable sessions or automation runs yet.</td></tr>
         {{end}}
       </tbody>
     </table>
+    </div>
 
     {{if .CronJobs}}
     <h2>Scheduled Jobs (<code>CronJob</code>)</h2>
+    <div class="table-wrapper" tabindex="0" role="region" aria-label="Scheduled Jobs">
     <table>
       <thead>
         <tr>
@@ -227,15 +279,15 @@
       <tbody>
         {{range .CronJobs}}
         <tr>
-          <td><code>{{.Name}}</code></td>
-          <td><code>{{.Schedule}}</code>{{if .TimeZone}} <span class="muted">({{.TimeZone}})</span>{{end}}</td>
-          <td>
+          <td data-label="CronJob"><code>{{.Name}}</code></td>
+          <td data-label="Schedule"><code>{{.Schedule}}</code>{{if .TimeZone}} <span class="muted">({{.TimeZone}})</span>{{end}}</td>
+          <td data-label="Status">
             {{if .Suspend}}<span class="badge warning">suspended</span>
             {{else if gt .ActiveCount 0}}<span class="badge running">running ({{.ActiveCount}})</span>
             {{else}}<span class="badge completed">active</span>{{end}}
           </td>
-          <td class="muted">{{if .LastScheduleTime}}<time datetime="{{.LastScheduleTime.UTC.Format "2006-01-02T15:04:05Z"}}" data-fmt="short">{{.LastScheduleTime.Format "2006-01-02 15:04 UTC"}}</time>{{else}}-{{end}}</td>
-          <td>
+          <td data-label="Last Scheduled" class="muted">{{if .LastScheduleTime}}<time datetime="{{.LastScheduleTime.UTC.Format "2006-01-02T15:04:05Z"}}" data-fmt="short">{{.LastScheduleTime.Format "2006-01-02 15:04 UTC"}}</time>{{else}}-{{end}}</td>
+          <td data-label="Action">
             <form method="post" action="/_control/cronjobs/{{.Name}}/trigger" style="margin:0;">
               <button type="submit" class="primary">Run Now</button>
             </form>
@@ -244,6 +296,7 @@
         {{end}}
       </tbody>
     </table>
+    </div>
     {{end}}
   </section>
 
@@ -291,6 +344,7 @@
     </form>
 
     <h2>Persistent Sandboxes</h2>
+    <div class="table-wrapper" tabindex="0" role="region" aria-label="Persistent Sandboxes">
     <table>
       <thead>
         <tr>
@@ -303,7 +357,7 @@
       <tbody>
       {{range .PersistentSandboxes}}
         <tr>
-          <td>
+          <td data-label="Name">
             <strong><code>{{.Name}}</code></strong>
             {{if .ShutdownTime}}<div class="muted">TTL until: <time datetime="{{.ShutdownTime.UTC.Format "2006-01-02T15:04:05Z"}}" data-fmt="short">{{.ShutdownTime.Format "2006-01-02 15:04 UTC"}}</time></div>{{end}}
             {{if $.SandboxGrants}}{{with index $.SandboxGrants .Name}}
@@ -314,14 +368,14 @@
             </div>
             {{end}}{{end}}
           </td>
-          <td>
+          <td data-label="State">
             <span class="badge {{.Phase}}">{{.Phase}}</span>
             {{if $.AgentStatuses}}{{with index $.AgentStatuses .Name}}
             <div class="muted">Agent: <code>{{.State}}</code>{{if .Msg}} — {{.Msg}}{{end}}</div>
             {{end}}{{end}}
             {{if .ReadyReason}}<div class="muted">{{.ReadyReason}}</div>{{end}}
           </td>
-          <td>
+          <td data-label="Preview &amp; Terminal">
             <div class="actions">
               <a class="btn" href="/preview/{{.Name}}/{{$.OpenCodePort}}/" target="_blank" rel="noopener">Open Terminal (Pi)</a>
               <span class="preview-inline">
@@ -330,7 +384,7 @@
               </span>
             </div>
           </td>
-          <td>
+          <td data-label="Actions">
             <div class="actions">
               <a class="btn" href="/_control/sandboxes/{{.Name}}/logs" target="_blank" rel="noopener">Logs</a>
               {{if .Suspended}}
@@ -348,8 +402,10 @@
       {{end}}
       </tbody>
     </table>
+    </div>
 
     <h2>Checkpoints (VolumeSnapshots)</h2>
+    <div class="table-wrapper" tabindex="0" role="region" aria-label="Checkpoints">
     <table>
       <thead>
         <tr>
@@ -363,11 +419,11 @@
       <tbody>
       {{range .Data.Checkpoints}}
         <tr>
-          <td><code>{{.Name}}</code></td>
-          <td><code>{{.SourcePVC}}</code>{{if .SandboxName}} <span class="muted">({{.SandboxName}})</span>{{end}}</td>
-          <td><span class="badge {{if .ReadyToUse}}Ready{{else}}Starting{{end}}">{{if .ReadyToUse}}Ready{{else}}Creating{{end}}</span></td>
-          <td>{{if .RestoreSize}}{{.RestoreSize}}{{else}}-{{end}}</td>
-          <td>
+          <td data-label="Name"><code>{{.Name}}</code></td>
+          <td data-label="Source PVC / Sandbox"><code>{{.SourcePVC}}</code>{{if .SandboxName}} <span class="muted">({{.SandboxName}})</span>{{end}}</td>
+          <td data-label="Status"><span class="badge {{if .ReadyToUse}}Ready{{else}}Starting{{end}}">{{if .ReadyToUse}}Ready{{else}}Creating{{end}}</span></td>
+          <td data-label="Size">{{if .RestoreSize}}{{.RestoreSize}}{{else}}-{{end}}</td>
+          <td data-label="Actions">
             <div class="actions">
               <button type="button" onclick="selectFork('{{.Name}}')">Fork</button>
               <form method="post" action="/_control/checkpoints/{{.Name}}/delete" onsubmit="return confirm('Delete checkpoint {{.Name}}?')"><button type="submit" class="danger">Delete</button></form>
@@ -379,6 +435,7 @@
       {{end}}
       </tbody>
     </table>
+    </div>
   </section>
 
   <!-- ==================== TAB 3: EPHEMERAL ==================== -->
@@ -433,6 +490,7 @@
     </form>
 
     <h2>Ephemeral Sandboxes</h2>
+    <div class="table-wrapper" tabindex="0" role="region" aria-label="Ephemeral Sandboxes">
     <table>
       <thead>
         <tr>
@@ -445,7 +503,7 @@
       <tbody>
       {{range .EphemeralSandboxes}}
         <tr>
-          <td>
+          <td data-label="Name">
             <strong><code>{{.Name}}</code></strong>
             {{if .ClaimName}}<div class="muted">Claim: <code>{{.ClaimName}}</code></div>{{end}}
             {{if .ShutdownTime}}<div class="muted">TTL until: <time datetime="{{.ShutdownTime.UTC.Format "2006-01-02T15:04:05Z"}}" data-fmt="short">{{.ShutdownTime.Format "2006-01-02 15:04 UTC"}}</time></div>{{end}}
@@ -457,14 +515,14 @@
             </div>
             {{end}}{{end}}
           </td>
-          <td>
+          <td data-label="State">
             <span class="badge {{.Phase}}">{{.Phase}}</span>
             {{if $.AgentStatuses}}{{with index $.AgentStatuses .Name}}
             <div class="muted">Agent: <code>{{.State}}</code>{{if .Msg}} — {{.Msg}}{{end}}</div>
             {{end}}{{end}}
             {{if .ReadyReason}}<div class="muted">{{.ReadyReason}}</div>{{end}}
           </td>
-          <td>
+          <td data-label="Preview &amp; Terminal">
             <div class="actions">
               <a class="btn" href="/preview/{{.Name}}/{{$.OpenCodePort}}/" target="_blank" rel="noopener">Open Terminal (Pi)</a>
               <span class="preview-inline">
@@ -473,7 +531,7 @@
               </span>
             </div>
           </td>
-          <td>
+          <td data-label="Actions">
             <div class="actions">
               <a class="btn" href="/_control/sandboxes/{{.Name}}/logs" target="_blank" rel="noopener">Logs</a>
               {{if .Suspended}}
@@ -490,9 +548,11 @@
       {{end}}
       </tbody>
     </table>
+    </div>
 
     <details class="section-toggle">
       <summary>SandboxClaims ({{len .Data.Claims}})</summary>
+      <div class="table-wrapper" tabindex="0" role="region" aria-label="SandboxClaims">
       <table>
         <thead>
           <tr>
@@ -506,11 +566,11 @@
         <tbody>
         {{range .Data.Claims}}
           <tr>
-            <td><code>{{.Name}}</code></td>
-            <td><code>{{.WarmPoolName}}</code></td>
-            <td><code>{{if .SandboxName}}{{.SandboxName}}{{else}}-{{end}}</code></td>
-            <td><span class="badge {{if .Ready}}Ready{{else}}Starting{{end}}">{{if .Ready}}Ready{{else}}{{if .Reason}}{{.Reason}}{{else}}Pending{{end}}{{end}}</span></td>
-            <td>
+            <td data-label="Claim"><code>{{.Name}}</code></td>
+            <td data-label="WarmPool"><code>{{.WarmPoolName}}</code></td>
+            <td data-label="Bound Sandbox"><code>{{if .SandboxName}}{{.SandboxName}}{{else}}-{{end}}</code></td>
+            <td data-label="Ready"><span class="badge {{if .Ready}}Ready{{else}}Starting{{end}}">{{if .Ready}}Ready{{else}}{{if .Reason}}{{.Reason}}{{else}}Pending{{end}}{{end}}</span></td>
+            <td data-label="Actions">
               <form method="post" action="/_control/sandboxes/{{.Name}}/delete" onsubmit="return confirm('Delete claim {{.Name}}?')"><button type="submit" class="danger">Delete</button></form>
             </td>
           </tr>
@@ -519,6 +579,7 @@
         {{end}}
         </tbody>
       </table>
+      </div>
     </details>
   </section>
 
@@ -635,7 +696,11 @@
 <script>
   function switchTab(tab) {
     document.querySelectorAll("[data-tab-btn]").forEach((btn) => {
-      btn.classList.toggle("active", btn.getAttribute("data-tab-btn") === tab);
+      const isActive = btn.getAttribute("data-tab-btn") === tab;
+      btn.classList.toggle("active", isActive);
+      if (isActive && typeof btn.scrollIntoView === "function") {
+        btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
     });
     document.querySelectorAll("[data-tab-panel]").forEach((panel) => {
       panel.classList.toggle("active", panel.getAttribute("data-tab-panel") === tab);
