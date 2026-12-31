@@ -24,6 +24,7 @@ import {
   requestProfile,
 } from '../../stores/nostr';
 import { t } from '../../stores/i18n';
+import { nowSec } from '../../stores/clock';
 import { NoteContent } from './NoteContent';
 
 interface NoteCardProps {
@@ -225,7 +226,7 @@ export function NoteCard(props: NoteCardProps) {
                 class="text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 hover:underline text-xs shrink-0"
                 title={t('note.openPost')}
               >
-                {formatRelativeTime(displayEvent().created_at)}
+                {formatRelativeTime(displayEvent().created_at, nowSec())}
               </a>
               <Show when={proxyInfo()}>
                 {(proxy) => {

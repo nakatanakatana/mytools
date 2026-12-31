@@ -1,5 +1,6 @@
 import * as nip19 from 'nostr-tools/nip19';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguageMode } from '../stores/i18n';
 import {
   extractClientName,
   extractContentWarning,
@@ -14,6 +15,7 @@ import {
   extractSubject,
   extractYouTubeVideos,
   formatProxyProtocol,
+  formatRelativeTime,
 } from './content';
 
 describe('content quote, video & URL extraction', () => {
@@ -202,5 +204,46 @@ describe('content quote, video & URL extraction', () => {
     expect(formatProxyProtocol('activitypub')).toBe('ActivityPub');
     expect(formatProxyProtocol('rss')).toBe('RSS');
     expect(formatProxyProtocol('web')).toBe('Web');
+  });
+});
+
+describe('formatRelativeTime', () => {
+  beforeEach(() => {
+    setLanguageMode('ja');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('formats seconds, minutes, hours and days from an injected nowSec', () => {
+    expect(formatRelativeTime(1000, 1042)).toBe('42秒');
+    expect(formatRelativeTime(1000, 1000 + 5 * 60)).toBe('5分');
+    expect(formatRelativeTime(1000, 1000 + 3 * 3600)).toBe('3時間');
+    expect(formatRelativeTime(1000, 1000 + 2 * 86400)).toBe('2日');
+  });
+
+  it('clamps future timestamps to 0秒', () => {
+    expect(formatRelativeTime(2000, 1000)).toBe('0秒');
+  });
+
+  it('falls back to M/D for timestamps older than a week', () => {
+    const base = 1_000_000_000;
+    const d = new Date(base * 1000);
+    expect(formatRelativeTime(base, base + 8 * 86400)).toBe(`${d.getMonth() + 1}/${d.getDate()}`);
+  });
+
+  it('uses the injected nowSec rather than the wall clock', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2030, 0, 1, 0, 0, 0));
+    // The wall clock is 2030, but the injected now (1042) must win.
+    expect(formatRelativeTime(1000, 1042)).toBe('42秒');
+  });
+
+  it('defaults nowSec to the current wall clock when omitted', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2030, 0, 1, 0, 0, 0));
+    const now = Math.floor(Date.now() / 1000);
+    expect(formatRelativeTime(now - 42)).toBe('42秒');
   });
 });

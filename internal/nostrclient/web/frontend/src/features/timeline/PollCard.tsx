@@ -4,6 +4,7 @@ import { Check, Loader2, RefreshCw } from '../../components/Icons';
 import { formatFullDateTime } from '../../nostr/content';
 import { parsePollEvent, tallyPollResponses } from '../../nostr/poll';
 import { t } from '../../stores/i18n';
+import { nowSec } from '../../stores/clock';
 import {
   fetchPollResponses,
   pollResponses,
@@ -42,9 +43,14 @@ export function PollCard(props: PollCardProps) {
     return tallyPollResponses(p, pollResponses[p.id] ?? [], userPubkey());
   });
 
-  const canVote = () => signer()?.method === 'nip46' && !tally().ended;
+  const isEnded = createMemo(() => {
+    const endsAt = poll()?.endsAt;
+    return endsAt !== undefined && nowSec() >= endsAt;
+  });
+
+  const canVote = () => signer()?.method === 'nip46' && !isEnded();
   const hasVoted = () => tally().myVotes.length > 0;
-  const showResults = () => hasVoted() || tally().ended || !canVote() || forceShowResults();
+  const showResults = () => hasVoted() || isEnded() || !canVote() || forceShowResults();
 
   function toggleMultiOption(optionId: string) {
     setSelectedIds((prev) =>
@@ -193,7 +199,7 @@ export function PollCard(props: PollCardProps) {
               <Show when={p().endsAt !== undefined}>
                 <span>
                   ·{' '}
-                  {tally().ended
+                  {isEnded()
                     ? t('poll.ended')
                     : t('poll.endsAt', { time: formatFullDateTime(p().endsAt!) })}
                 </span>
