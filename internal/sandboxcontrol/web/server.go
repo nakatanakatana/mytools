@@ -2,12 +2,15 @@ package web
 
 import (
 	"context"
-	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
+	"io"
+	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -22,9 +25,6 @@ import (
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/service"
 	"github.com/nakatanakatana/mytools/internal/webpush"
 )
-
-//go:embed templates/index.html templates/runs.html templates/run_detail.html templates/sw.js templates/manifest.json templates/htmx.min.js templates/time.js
-var templateFS embed.FS
 
 // ControlService is the subset of service.Service needed by the HTTP layer.
 type ControlService interface {
@@ -111,7 +111,9 @@ type CronJobManager interface {
 
 const slackOAuthStateCookie = "sandbox_slack_oauth_state"
 
-// Server serves the Web UI, health probes, JSON API, and preview reverse proxy.
+const fallbackIndexHTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>sandbox-control</title></head><body><div id="root"></div></body></html>`
+
+// Server serves the Web UI (embedded SolidJS SPA), health probes, JSON API, and preview reverse proxy.
 type Server struct {
 	svc           ControlService
 	ghAuth        GitHubAuthService
@@ -122,9 +124,7 @@ type Server struct {
 	cronJobs      CronJobManager
 	sandboxProxy  SandboxHTTPProxy
 	preview       *proxy.PreviewHandler
-	tmpl          *template.Template
-	runsTmpl      *template.Template
-	runDetailTmpl *template.Template
+	distFS        fs.FS
 	mux           *http.ServeMux
 }
 
@@ -158,30 +158,6 @@ func (s *Server) SetCronJobManager(c CronJobManager) {
 	s.cronJobs = c
 }
 
-type dashboardView struct {
-	ActiveTab           string
-	Data                *service.DashboardData
-	PersistentSandboxes []k8s.SandboxInfo
-	EphemeralSandboxes  []k8s.SandboxInfo
-	AgentStatuses       map[string]*ptysupervisor.StatusSnapshot
-	SandboxGrants       map[string][]brokerclient.Grant
-	HasDurableRunner    bool
-	Runs                []automation.Run
-	PendingApprovals    []automation.Approval
-	CronJobs            []k8s.CronJobInfo
-	PushEnabled         bool
-	SlackAuthEnabled    bool
-	GitHubAuth          *githubauth.StatusSnapshot
-	GitHubTokenExpires  string
-	ActivePreview       string
-	UserLogin           string
-	EphemeralTemplate   string
-	PersistentTemplate  string
-	OpenCodePort        int
-	Message             string
-	Error               string
-}
-
 // NewServer creates the HTTP handler tree for sandbox-control.
 func NewServer(svc ControlService, ghAuth GitHubAuthService, tokenMinter proxy.SandboxTokenMinter) (*Server, error) {
 	cfg := svc.Config()
@@ -195,27 +171,13 @@ func NewServer(svc ControlService, ghAuth GitHubAuthService, tokenMinter proxy.S
 	if err != nil {
 		return nil, err
 	}
-	tmpl, err := template.ParseFS(templateFS, "templates/index.html")
-	if err != nil {
-		return nil, fmt.Errorf("parse dashboard template: %w", err)
-	}
-	runsTmpl, err := template.ParseFS(templateFS, "templates/runs.html")
-	if err != nil {
-		return nil, fmt.Errorf("parse runs template: %w", err)
-	}
-	runDetailTmpl, err := template.ParseFS(templateFS, "templates/run_detail.html")
-	if err != nil {
-		return nil, fmt.Errorf("parse run detail template: %w", err)
-	}
 
 	s := &Server{
-		svc:           svc,
-		ghAuth:        ghAuth,
-		preview:       previewHandler,
-		tmpl:          tmpl,
-		runsTmpl:      runsTmpl,
-		runDetailTmpl: runDetailTmpl,
-		mux:           http.NewServeMux(),
+		svc:     svc,
+		ghAuth:  ghAuth,
+		preview: previewHandler,
+		distFS:  DistFS(),
+		mux:     http.NewServeMux(),
 	}
 	s.routes()
 	return s, nil
@@ -226,10 +188,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
 	s.mux.HandleFunc("GET /sw.js", s.handleServiceWorker)
 	s.mux.HandleFunc("GET /manifest.json", s.handleManifest)
-	s.mux.HandleFunc("GET /_control/static/htmx.min.js", s.handleHTMXScript)
-	s.mux.HandleFunc("GET /_control/static/time.js", s.handleTimeScript)
-	s.mux.HandleFunc("GET /_control", s.handleDashboard)
-	s.mux.HandleFunc("GET /_control/{$}", s.handleDashboard)
+	s.mux.HandleFunc("GET /_control/assets/{path...}", s.handleSPAAsset)
+	s.mux.HandleFunc("GET /_control", s.handleSPAIndex)
+	s.mux.HandleFunc("GET /_control/{$}", s.handleSPAIndex)
+	s.mux.HandleFunc("GET /_control/api/dashboard", s.handleDashboardAPI)
 	s.mux.HandleFunc("GET /_control/api/overview", s.handleOverviewJSON)
 	s.mux.HandleFunc("GET /_control/api/push/vapid-public-key", s.handleVAPIDPublicKey)
 	s.mux.HandleFunc("POST /_control/api/push/subscribe", s.handlePushSubscribe)
@@ -251,14 +213,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /_control/api/sandboxes/{name}/grants/{provider}", s.handleDeleteGrant)
 	s.mux.HandleFunc("POST /hooks/{hook_id}", s.handleDynamicHook)
 	s.mux.HandleFunc("POST /mcp/approval", s.handleMCPApproval)
-	s.mux.HandleFunc("GET /runs", s.handleRunsPage)
-	s.mux.HandleFunc("GET /runs/{$}", s.handleRunsPage)
-	s.mux.HandleFunc("GET /runs/{id}", s.handleRunDetailPage)
-	s.mux.HandleFunc("GET /_control/runs", s.handleRunsPage)
-	s.mux.HandleFunc("GET /_control/runs/{id}", s.handleRunDetailPage)
-	s.mux.HandleFunc("GET /_control/runs/{id}/timeline", s.handleRunTimelinePartial)
+	s.mux.HandleFunc("GET /runs", s.handleSPAIndex)
+	s.mux.HandleFunc("GET /runs/{$}", s.handleSPAIndex)
+	s.mux.HandleFunc("GET /runs/{id}", s.handleRunDetailSPA)
+	s.mux.HandleFunc("GET /_control/runs", s.handleSPAIndex)
+	s.mux.HandleFunc("GET /_control/runs/{id}", s.handleRunDetailSPA)
 	s.mux.HandleFunc("GET /_control/api/runs", s.handleListRunsAPI)
 	s.mux.HandleFunc("GET /_control/api/runs/{id}", s.handleGetRunAPI)
+	s.mux.HandleFunc("GET /_control/api/runs/{id}/detail", s.handleRunDetailAPI)
 	s.mux.HandleFunc("GET /_control/api/runs/{id}/events", s.handleRunEventsAPI)
 	s.mux.HandleFunc("POST /_control/api/runs/{id}/steer", s.handleSteerRunAPI)
 	s.mux.HandleFunc("POST /_control/durable/sessions", s.handleStartDurableSession)
@@ -281,6 +243,88 @@ func (s *Server) routes() {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) handleSPAIndex(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	s.serveIndexHTML(w, r)
+}
+
+func (s *Server) handleRunDetailSPA(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireOwner(w, r); !ok {
+		return
+	}
+	if s.automation == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := s.automation.GetRun(r.Context(), r.PathValue("id")); err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, fmt.Sprintf("failed to get run: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.serveIndexHTML(w, r)
+}
+
+func (s *Server) serveIndexHTML(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache")
+	if serveEmbeddedFile(w, r, s.distFS, "index.html") {
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(fallbackIndexHTML))
+}
+
+func (s *Server) handleSPAAsset(w http.ResponseWriter, r *http.Request) {
+	rel := path.Clean("/" + r.PathValue("path"))
+	rel = strings.TrimPrefix(rel, "/")
+	if rel == "" || rel == "." {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	if !serveEmbeddedFile(w, r, s.distFS, path.Join("assets", rel)) {
+		http.NotFound(w, r)
+	}
+}
+
+func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) bool {
+	if fsys == nil {
+		return false
+	}
+	f, err := fsys.Open(name)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+
+	stat, err := f.Stat()
+	if err != nil || stat.IsDir() {
+		return false
+	}
+	if ctype := mime.TypeByExtension(path.Ext(name)); ctype != "" {
+		w.Header().Set("Content-Type", ctype)
+	}
+	if rs, ok := f.(io.ReadSeeker); ok {
+		http.ServeContent(w, r, stat.Name(), stat.ModTime(), rs)
+		return true
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return true
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+	return true
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -313,8 +357,18 @@ func wantsJSON(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "application/json")
 }
 
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
 func (s *Server) handleClearPreview(w http.ResponseWriter, r *http.Request) {
 	proxy.ClearPreviewCookie(w, r)
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusOK, map[string]string{"message": "Cleared active preview target"})
+		return
+	}
 	redirectWithMessage(w, r, "Cleared active preview target")
 }
 
@@ -330,6 +384,10 @@ func requireOwner(w http.ResponseWriter, r *http.Request) (string, bool) {
 func handleActionError(w http.ResponseWriter, r *http.Request, err error) {
 	if owner.IsForbidden(err) {
 		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	redirectWithError(w, r, err.Error())
