@@ -13,6 +13,7 @@ import {
 } from '../../stores/nostr';
 import { t } from '../../stores/i18n';
 import { getScrollState, saveScrollState, scheduleScrollRestore } from '../../stores/scroll';
+import { nowSec } from '../../stores/clock';
 import { NoteCard } from '../timeline/NoteCard';
 
 interface NotificationsViewProps {
@@ -139,7 +140,7 @@ export function NotificationsView(props: NotificationsViewProps) {
                         )}
                       </For>
                       <span class="ml-auto text-xs text-zinc-500">
-                        {formatRelativeTime(group.latestAt)}
+                        {formatRelativeTime(group.latestAt, nowSec())}
                       </span>
                     </div>
                     <p class="text-sm text-zinc-800 dark:text-zinc-200">
