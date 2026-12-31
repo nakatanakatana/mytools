@@ -4,6 +4,7 @@ import { Check, Loader2, RefreshCw } from '../../components/Icons';
 import { formatFullDateTime } from '../../nostr/content';
 import { parsePollEvent, tallyPollResponses } from '../../nostr/poll';
 import { t } from '../../stores/i18n';
+import { nowSec } from '../../stores/clock';
 import {
   fetchPollResponses,
   pollResponses,
@@ -39,7 +40,7 @@ export function PollCard(props: PollCardProps) {
     if (!p) {
       return { counts: {}, totalVoters: 0, myVotes: [] as string[], ended: false };
     }
-    return tallyPollResponses(p, pollResponses[p.id] ?? [], userPubkey());
+    return tallyPollResponses(p, pollResponses[p.id] ?? [], userPubkey(), nowSec());
   });
 
   const canVote = () => signer()?.method === 'nip46' && !tally().ended;
