@@ -358,8 +358,15 @@ export function stripImageUrlsFromText(content: string, imageUrls: string[]): st
   return out.replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export function formatRelativeTime(unixSec: number): string {
-  const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
+/**
+ * Formats a unix timestamp as a relative label. `nowSec` is injectable so that
+ * Solid's reactivity can re-run callers when the shared clock ticks.
+ */
+export function formatRelativeTime(
+  unixSec: number,
+  nowSec: number = Math.floor(Date.now() / 1000),
+): string {
+  const diff = Math.max(0, nowSec - unixSec);
   if (diff < 60) return t('time.seconds', { count: diff });
   if (diff < 3600) return t('time.minutes', { count: Math.floor(diff / 60) });
   if (diff < 86400) return t('time.hours', { count: Math.floor(diff / 3600) });
