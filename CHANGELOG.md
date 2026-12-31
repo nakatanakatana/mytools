@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.21.14](https://github.com/nakatanakatana/mytools/compare/v0.21.13...v0.21.14) - 2026-12-31
+
+### Maintenance & Others
+- Update github.com/envoyproxy/go-control-plane/envoy digest to 3fed7c3 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/624
+- fix(nostr-client): key virtualized list items by item key to preserve state on resize by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/626
+
 ## [v0.21.13](https://github.com/nakatanakatana/mytools/compare/v0.21.12...v0.21.13) - 2026-12-30
 
 ### Maintenance & Others
