@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.21.17](https://github.com/nakatanakatana/mytools/compare/v0.21.16...v0.21.17) - 2026-12-31
+
+### Maintenance & Others
+- feat(sandbox-control): migrate Web UI to embedded SolidJS SPA by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/635
+
 ## [v0.21.16](https://github.com/nakatanakatana/mytools/compare/v0.21.15...v0.21.16) - 2026-12-31
 
 ### Maintenance & Others
