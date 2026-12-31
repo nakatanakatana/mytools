@@ -15,6 +15,11 @@ const AGENTGATEWAY_URL = process.env.AGENTGATEWAY_URL ?? "http://agentgateway.pr
 const SANDBOX_CONTROL_URL = process.env.SANDBOX_CONTROL_URL ?? "http://sandbox-control.agent-sandbox-system.svc.cluster.local:8080";
 const RUNNER_AUTH_TOKEN = (process.env.RUNNER_AUTH_TOKEN ?? "").trim();
 const SESSION_RETENTION_DAYS = Number(process.env.SESSION_RETENTION_DAYS ?? "30");
+const SKILLS_DIRS = (process.env.SKILLS_DIRS ?? "/opt/superpowers/skills")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+const PRESETS_DIR = (process.env.PRESETS_DIR ?? "").trim();
 
 function authorize(req: http.IncomingMessage): boolean {
   if (!RUNNER_AUTH_TOKEN) {
@@ -147,12 +152,14 @@ async function main(): Promise<void> {
     sandboxControlUrl: SANDBOX_CONTROL_URL,
     runnerToken: RUNNER_AUTH_TOKEN,
     retentionDays: Number.isFinite(SESSION_RETENTION_DAYS) ? SESSION_RETENTION_DAYS : 30,
+    skillsDirs: SKILLS_DIRS,
+    presetsDir: PRESETS_DIR || undefined,
   });
 
   const server = createHTTPServer(runner);
   server.listen(PORT, () => {
     console.log(
-      `[pi-durable-runner] listening on :${PORT} db=${DB_PATH} model=${DEFAULT_MODEL} modelsConfig=${MODELS_CONFIG_PATH || "inline"} retentionDays=${Number.isFinite(SESSION_RETENTION_DAYS) ? SESSION_RETENTION_DAYS : 30}`,
+      `[pi-durable-runner] listening on :${PORT} db=${DB_PATH} model=${DEFAULT_MODEL} modelsConfig=${MODELS_CONFIG_PATH || "inline"} retentionDays=${Number.isFinite(SESSION_RETENTION_DAYS) ? SESSION_RETENTION_DAYS : 30} skillsDirs=${SKILLS_DIRS.join(",") || "none"} presetsDir=${PRESETS_DIR || "none"}`,
     );
   });
 
