@@ -151,11 +151,12 @@ func (e *Engine) StartManualDurableRun(ctx context.Context, req ManualDurableRun
 	if title == "" {
 		firstLine, _, _ := strings.Cut(prompt, "\n")
 		title = strings.TrimSpace(firstLine)
-		if len(title) > 72 {
-			title = title[:72] + "..."
-		}
 		if title == "" {
 			title = "Durable Chat"
+		} else {
+			// Truncate on rune boundaries so multibyte prompts never persist
+			// invalid UTF-8 as the auto-generated run title.
+			title = truncateSummary(title, 72)
 		}
 	}
 	preset := strings.TrimSpace(req.Preset)
