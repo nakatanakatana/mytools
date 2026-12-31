@@ -11,7 +11,7 @@ const [nowSec, setNowSec] = createSignal(currentUnixSec());
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let visibilityHandler: (() => void) | null = null;
-let started = false;
+let refCount = 0;
 
 function sync(): void {
   setNowSec(currentUnixSec());
@@ -31,34 +31,42 @@ function stopTimer(): void {
 
 /**
  * Starts the single shared clock used by relative timestamps and poll deadlines.
- * Idempotent: repeated calls while running reuse the existing timer. While the
- * document is hidden the timer is paused, and it re-syncs immediately when the
- * document becomes visible again. Returns a cleanup function.
+ * Reference-counted: repeated calls share the single running timer until every
+ * caller runs its returned cleanup function. While the document is hidden the
+ * timer is paused, and it re-syncs immediately when the document becomes visible
+ * again.
  */
 export function initClock(): () => void {
-  if (started) return () => {};
-  started = true;
+  const isFirst = refCount === 0;
+  refCount += 1;
 
-  let hidden = false;
-  if (typeof document !== 'undefined') {
-    hidden = document.hidden === true;
-    const onVisibilityChange = () => {
-      if (document.hidden) {
-        stopTimer();
-      } else {
-        startTimer();
-      }
-    };
-    visibilityHandler = onVisibilityChange;
-    document.addEventListener('visibilitychange', onVisibilityChange);
+  if (isFirst) {
+    let hidden = false;
+    if (typeof document !== 'undefined') {
+      hidden = document.hidden === true;
+      const onVisibilityChange = () => {
+        if (document.hidden) {
+          stopTimer();
+        } else {
+          startTimer();
+        }
+      };
+      visibilityHandler = onVisibilityChange;
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    if (!hidden) {
+      startTimer();
+    }
   }
 
-  if (!hidden) {
-    startTimer();
-  }
-
+  let cleanedUp = false;
   return () => {
-    started = false;
+    if (cleanedUp) return;
+    cleanedUp = true;
+    refCount = Math.max(0, refCount - 1);
+    if (refCount > 0) return;
+
     stopTimer();
     if (visibilityHandler && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', visibilityHandler);

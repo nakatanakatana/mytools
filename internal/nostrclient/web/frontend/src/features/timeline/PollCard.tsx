@@ -40,12 +40,17 @@ export function PollCard(props: PollCardProps) {
     if (!p) {
       return { counts: {}, totalVoters: 0, myVotes: [] as string[], ended: false };
     }
-    return tallyPollResponses(p, pollResponses[p.id] ?? [], userPubkey(), nowSec());
+    return tallyPollResponses(p, pollResponses[p.id] ?? [], userPubkey());
   });
 
-  const canVote = () => signer()?.method === 'nip46' && !tally().ended;
+  const isEnded = createMemo(() => {
+    const endsAt = poll()?.endsAt;
+    return endsAt !== undefined && nowSec() >= endsAt;
+  });
+
+  const canVote = () => signer()?.method === 'nip46' && !isEnded();
   const hasVoted = () => tally().myVotes.length > 0;
-  const showResults = () => hasVoted() || tally().ended || !canVote() || forceShowResults();
+  const showResults = () => hasVoted() || isEnded() || !canVote() || forceShowResults();
 
   function toggleMultiOption(optionId: string) {
     setSelectedIds((prev) =>
@@ -194,7 +199,7 @@ export function PollCard(props: PollCardProps) {
               <Show when={p().endsAt !== undefined}>
                 <span>
                   ·{' '}
-                  {tally().ended
+                  {isEnded()
                     ? t('poll.ended')
                     : t('poll.endsAt', { time: formatFullDateTime(p().endsAt!) })}
                 </span>
