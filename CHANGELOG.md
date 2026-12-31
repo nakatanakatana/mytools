@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.21.15](https://github.com/nakatanakatana/mytools/compare/v0.21.14...v0.21.15) - 2026-12-31
+
+### Maintenance & Others
+- feat(pi-durable-runner,sandbox-control): bundle obra/superpowers skills and add dev-superpowers durable preset by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/627
+
 ## [v0.21.14](https://github.com/nakatanakatana/mytools/compare/v0.21.13...v0.21.14) - 2026-12-31
 
 ### Maintenance & Others
