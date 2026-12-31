@@ -36,6 +36,9 @@ node_modules/
 !internal/nostrclient/web/dist/
 internal/nostrclient/web/dist/*
 !internal/nostrclient/web/dist/.gitkeep
+!internal/sandboxcontrol/web/dist/
+internal/sandboxcontrol/web/dist/*
+!internal/sandboxcontrol/web/dist/.gitkeep
 
 # Superpowers local planning artifacts
 docs/superpowers/plans/

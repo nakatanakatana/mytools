@@ -6,6 +6,13 @@ RUN npm ci
 COPY internal/nostrclient/web/frontend/ ./
 RUN npm run build
 
+FROM docker.io/library/node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS sandbox-control-frontend
+WORKDIR /app/frontend
+COPY internal/sandboxcontrol/web/frontend/package.json internal/sandboxcontrol/web/frontend/package-lock.json ./
+RUN npm ci
+COPY internal/sandboxcontrol/web/frontend/ ./
+RUN npm run build
+
 FROM golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS builder
 
 WORKDIR /app/source
@@ -25,8 +32,9 @@ RUN mkdir /app/output
 RUN go mod download
 
 COPY ./ /app/source
-RUN rm -rf /app/source/internal/nostrclient/web/dist/assets
+RUN rm -rf /app/source/internal/nostrclient/web/dist/assets /app/source/internal/sandboxcontrol/web/dist/assets
 COPY --from=nostr-client-frontend /app/dist /app/source/internal/nostrclient/web/dist
+COPY --from=sandbox-control-frontend /app/dist /app/source/internal/sandboxcontrol/web/dist
 
 ARG CGO_ENABLED=0
 

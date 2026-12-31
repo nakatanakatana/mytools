@@ -222,13 +222,19 @@ func TestServer_HealthDashboardAndActions(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 	fs.pingErr = nil
 
-	// Dashboard HTML at /_control
+	// Dashboard SPA shell at /_control
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control", nil)))
 	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `<div id="root"></div>`)
+
+	// Dashboard JSON API at /_control/api/dashboard
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, withOwner(httptest.NewRequest(http.MethodGet, "/_control/api/dashboard", nil)))
+	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "opencode-ephemeral-pool")
 	assert.Contains(t, rec.Body.String(), "dev-1")
-	assert.Contains(t, rec.Body.String(), "/preview/dev-1/4096/")
+	assert.Contains(t, rec.Body.String(), `"opencode_port":4096`)
 	assert.Contains(t, rec.Body.String(), "cp-1")
 	assert.Equal(t, "alice@example.com", fs.lastOwner)
 
@@ -574,11 +580,18 @@ rules:
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/runs", nil))
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 
-	// /runs and /runs/<id> with Tailscale header -> 200 HTML containing alert title.
+	// /runs and /runs/<id> with Tailscale header -> 200 SPA shell, and JSON APIs contain alert title.
 	runsReq := httptest.NewRequest(http.MethodGet, "/runs", nil)
 	runsReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, runsReq)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `<div id="root"></div>`)
+
+	runsAPIReq := httptest.NewRequest(http.MethodGet, "/_control/api/runs", nil)
+	runsAPIReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, runsAPIReq)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "FluxReconcileFailure (flux-system)")
 	assert.Contains(t, rec.Body.String(), hookRes.RunID)
@@ -587,6 +600,13 @@ rules:
 	detailReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, detailReq)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `<div id="root"></div>`)
+
+	detailAPIReq := httptest.NewRequest(http.MethodGet, "/_control/api/runs/"+hookRes.RunID+"/detail", nil)
+	detailAPIReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, detailAPIReq)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "FluxReconcileFailure (flux-system)")
 
@@ -725,42 +745,32 @@ rules:
 	require.Len(t, approvals, 1)
 	aprID := approvals[0].ID
 
-	// GET /runs/run-test-1 renders approval checkboxes and forms.
+	// GET /runs/run-test-1 serves the SPA shell and /_control/api/runs/run-test-1/detail returns approval details.
 	detailReq := httptest.NewRequest(http.MethodGet, "/runs/run-test-1", nil)
 	detailReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, detailReq)
 	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `<div id="root"></div>`)
+
+	detailAPIReq := httptest.NewRequest(http.MethodGet, "/_control/api/runs/run-test-1/detail", nil)
+	detailAPIReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, detailAPIReq)
+	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "ceph_ops_restart_mgr")
-	assert.Contains(t, rec.Body.String(), "/_control/api/approvals/"+aprID+"/approve")
-	assert.Contains(t, rec.Body.String(), `<div class="approval-text">mgr stalled</div>`)
-	assert.Contains(t, rec.Body.String(), `<div class="approval-text">restart mgr</div>`)
-	assert.Contains(t, rec.Body.String(), `<div class="approval-text">none</div>`)
-	assert.NotContains(t, rec.Body.String(), `<pre>mgr stalled</pre>`)
-	assert.NotContains(t, rec.Body.String(), `<pre>restart mgr</pre>`)
-	assert.NotContains(t, rec.Body.String(), `<pre>none</pre>`)
+	assert.Contains(t, rec.Body.String(), aprID)
+	assert.Contains(t, rec.Body.String(), "mgr stalled")
+	assert.Contains(t, rec.Body.String(), "restart mgr")
 
-	// Embedded htmx static asset is served locally.
-	htmxReq := httptest.NewRequest(http.MethodGet, "/_control/static/htmx.min.js", nil)
+	// Events API returns active status while run is waiting_approval.
+	evReq := httptest.NewRequest(http.MethodGet, "/_control/api/runs/run-test-1/events?after=0", nil)
+	evReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, htmxReq)
+	srv.ServeHTTP(rec, evReq)
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Header().Get("Content-Type"), "application/javascript")
-
-	// Timeline partial returns 200 while run is active (waiting_approval).
-	tlReq := httptest.NewRequest(http.MethodGet, "/_control/runs/run-test-1/timeline", nil)
-	tlReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, tlReq)
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "timeline-empty")
-
-	// Incremental timeline partial (?after=0) with 0 new events returns 204 No Content so text selection is preserved.
-	tlIncReq := httptest.NewRequest(http.MethodGet, "/_control/runs/run-test-1/timeline?after=0", nil)
-	tlIncReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, tlIncReq)
-	assert.Equal(t, http.StatusNoContent, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"is_active":true`)
+	assert.Contains(t, rec.Body.String(), `"run_status":"waiting_approval"`)
 
 	// Approve without Tailscale header -> 401.
 	unauthReq := httptest.NewRequest(http.MethodPost, "/_control/api/approvals/"+aprID+"/approve", strings.NewReader(`{}`))
@@ -799,17 +809,19 @@ rules:
 	assert.Equal(t, automation.RunStatusCompleted, run.Status)
 	assert.Contains(t, run.SummaryMD, "Verification: HEALTH_OK.")
 
-	// GET /runs/run-test-1 renders Summary as plain text (.approval-text), not <pre>.
+	// Detail API includes the saved SummaryMD and inactive status.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, detailReq)
+	srv.ServeHTTP(rec, detailAPIReq)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `<div class="approval-text">Root cause: Ceph mgr stalled.`)
-	assert.NotContains(t, rec.Body.String(), `<pre>Root cause: Ceph mgr stalled.`)
+	assert.Contains(t, rec.Body.String(), "Root cause: Ceph mgr stalled.")
+	assert.Contains(t, rec.Body.String(), `"is_run_active":false`)
 
-	// Timeline partial returns HTTP 286 once run is completed so htmx stops polling.
+	// Events API reports is_active=false once run is completed so the SPA stops polling.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, tlReq)
-	assert.Equal(t, 286, rec.Code)
+	srv.ServeHTTP(rec, evReq)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"is_active":false`)
+	assert.Contains(t, rec.Body.String(), `"run_status":"completed"`)
 }
 
 func TestInternalRuleEventsForCronJobs(t *testing.T) {
@@ -885,15 +897,20 @@ func TestRunsPageAndManualCronJobTrigger(t *testing.T) {
 	}
 	srv.SetCronJobManager(cj)
 
-	// GET /runs renders Scheduled Jobs section with Run Now button.
+	// GET /runs serves the SPA shell and /_control/api/cronjobs lists triggerable CronJobs.
 	req := httptest.NewRequest(http.MethodGet, "/runs", nil)
 	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "Scheduled Jobs")
+	assert.Contains(t, rec.Body.String(), `<div id="root"></div>`)
+
+	cjReq := httptest.NewRequest(http.MethodGet, "/_control/api/cronjobs", nil)
+	cjReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, cjReq)
+	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "renovate-review-poller")
-	assert.Contains(t, rec.Body.String(), "/_control/cronjobs/renovate-review-poller/trigger")
 
 	// POST /_control/cronjobs/{name}/trigger without auth -> 401.
 	unauth := httptest.NewRequest(http.MethodPost, "/_control/cronjobs/renovate-review-poller/trigger", nil)
@@ -949,20 +966,20 @@ func TestTabbedDashboardAndManualDurableSession(t *testing.T) {
 	require.NoError(t, err)
 	srv.SetAutomation(engine)
 
-	// GET /_control renders the 4-tab layout with Durable active by default.
+	// GET /_control serves the SPA shell and /_control/api/dashboard reports has_durable_runner=true.
 	req := httptest.NewRequest(http.MethodGet, "/_control", nil)
 	req.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
-	body := rec.Body.String()
-	assert.Contains(t, body, `data-tab-btn="durable"`)
-	assert.Contains(t, body, `data-tab-btn="persistent"`)
-	assert.Contains(t, body, `data-tab-btn="ephemeral"`)
-	assert.Contains(t, body, `data-tab-btn="settings"`)
-	assert.Contains(t, body, `/_control/durable/sessions`)
-	assert.Contains(t, body, `value="dev-superpowers"`)
-	assert.Contains(t, body, `id="hide-completed-runs"`)
+	assert.Contains(t, rec.Body.String(), `<div id="root"></div>`)
+
+	dashReq := httptest.NewRequest(http.MethodGet, "/_control/api/dashboard", nil)
+	dashReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	dashRec := httptest.NewRecorder()
+	srv.ServeHTTP(dashRec, dashReq)
+	require.Equal(t, http.StatusOK, dashRec.Code)
+	assert.Contains(t, dashRec.Body.String(), `"has_durable_runner":true`)
 
 	// POST /_control/durable/sessions starts a manual durable session and redirects to /runs/{id}.
 	form := url.Values{"title": {"Check Ceph"}, "prompt": {"Inspect Ceph health"}, "preset": {"infra-readonly"}}
@@ -974,14 +991,6 @@ func TestTabbedDashboardAndManualDurableSession(t *testing.T) {
 	assert.Equal(t, http.StatusSeeOther, rec.Code)
 	assert.Contains(t, rec.Header().Get("Location"), "/runs/run-")
 	require.Len(t, durable.started, 1)
-
-	// Static time.js helper is served and referenced by the dashboard.
-	assert.Contains(t, body, `/_control/static/time.js`)
-	timeReq := httptest.NewRequest(http.MethodGet, "/_control/static/time.js", nil)
-	timeRec := httptest.NewRecorder()
-	srv.ServeHTTP(timeRec, timeReq)
-	require.Equal(t, http.StatusOK, timeRec.Code)
-	assert.Contains(t, timeRec.Body.String(), "Intl.DateTimeFormat")
 }
 
 func TestRunDetailCollapsesOlderTimelineEvents(t *testing.T) {
@@ -1027,26 +1036,24 @@ func TestRunDetailCollapsesOlderTimelineEvents(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := rec.Body.String()
 
-	// Initial HTML renders immediately with async HTMX load trigger (no synchronous runner call).
-	assert.Contains(t, body, `id="timeline-loading"`)
-	assert.Contains(t, body, `hx-vals="js:{...timelineQueryParams()}"`)
-	assert.Contains(t, body, `hx-trigger="load, every 3s, refreshTimeline from:body"`)
+	// Initial HTML serves the SPA shell immediately (no synchronous runner call).
+	assert.Contains(t, body, `<div id="root"></div>`)
 
-	// Async initial tail=5 request returns only the latest 5 events (3..7) and older count header (2).
-	tailReq := httptest.NewRequest(http.MethodGet, "/_control/runs/run-collapse-1/timeline?tail=5", nil)
+	// Async initial tail=5 request returns only the latest 5 events (3..7), total=7, older_count=2.
+	tailReq := httptest.NewRequest(http.MethodGet, "/_control/api/runs/run-collapse-1/events?tail=5", nil)
 	tailReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
 	tailRec := httptest.NewRecorder()
 	srv.ServeHTTP(tailRec, tailReq)
 	require.Equal(t, http.StatusOK, tailRec.Code)
-	assert.Equal(t, "7", tailRec.Header().Get("X-Timeline-Total"))
-	assert.Equal(t, "2", tailRec.Header().Get("X-Timeline-Older-Count"))
 	tailBody := tailRec.Body.String()
+	assert.Contains(t, tailBody, `"total":7`)
+	assert.Contains(t, tailBody, `"older_count":2`)
 	assert.Contains(t, tailBody, `event-3`)
 	assert.Contains(t, tailBody, `event-7`)
 	assert.NotContains(t, tailBody, `event-2`)
 
 	// On-demand before=3 request returns the 2 older events (1..2).
-	beforeReq := httptest.NewRequest(http.MethodGet, "/_control/runs/run-collapse-1/timeline?before=3", nil)
+	beforeReq := httptest.NewRequest(http.MethodGet, "/_control/api/runs/run-collapse-1/events?before=3", nil)
 	beforeReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
 	beforeRec := httptest.NewRecorder()
 	srv.ServeHTTP(beforeRec, beforeReq)
@@ -1122,20 +1129,21 @@ func TestInternalTurnSettledUpdatesStatusAndHeader(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	// Timeline endpoint returns X-Run-Status: waiting_input and keeps polling active (200/204, not 286).
-	tlReq := httptest.NewRequest(http.MethodGet, "/_control/runs/run-turn-1/timeline?after=0", nil)
-	tlReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
-	tlRec := httptest.NewRecorder()
-	srv.ServeHTTP(tlRec, tlReq)
-	assert.Equal(t, http.StatusNoContent, tlRec.Code)
-	assert.Equal(t, automation.RunStatusWaitingInput, tlRec.Header().Get("X-Run-Status"))
+	// Events API returns run_status=waiting_input and keeps is_active=true.
+	evReq := httptest.NewRequest(http.MethodGet, "/_control/api/runs/run-turn-1/events?after=0", nil)
+	evReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	evRec := httptest.NewRecorder()
+	srv.ServeHTTP(evRec, evReq)
+	assert.Equal(t, http.StatusOK, evRec.Code)
+	assert.Contains(t, evRec.Body.String(), `"run_status":"waiting_input"`)
+	assert.Contains(t, evRec.Body.String(), `"is_active":true`)
 
-	// Detail page renders the waiting_input status badge and visible banner.
-	detailReq := httptest.NewRequest(http.MethodGet, "/runs/run-turn-1", nil)
+	// Detail API returns the waiting_input status and active flag.
+	detailReq := httptest.NewRequest(http.MethodGet, "/_control/api/runs/run-turn-1/detail", nil)
 	detailReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
 	detailRec := httptest.NewRecorder()
 	srv.ServeHTTP(detailRec, detailReq)
 	require.Equal(t, http.StatusOK, detailRec.Code)
-	assert.Contains(t, detailRec.Body.String(), `id="run-status-badge" class="badge waiting_input"`)
-	assert.Contains(t, detailRec.Body.String(), `id="waiting-input-banner" class="input-banner" >`)
+	assert.Contains(t, detailRec.Body.String(), `"status":"waiting_input"`)
+	assert.Contains(t, detailRec.Body.String(), `"is_run_active":true`)
 }

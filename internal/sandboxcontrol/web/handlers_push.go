@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Server) handleServiceWorker(w http.ResponseWriter, _ *http.Request) {
-	data, err := templateFS.ReadFile("templates/sw.js")
+	data, err := staticFS.ReadFile("templates/sw.js")
 	if err != nil {
 		http.Error(w, "missing service worker", http.StatusInternalServerError)
 		return
@@ -20,7 +20,7 @@ func (s *Server) handleServiceWorker(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleManifest(w http.ResponseWriter, _ *http.Request) {
-	data, err := templateFS.ReadFile("templates/manifest.json")
+	data, err := staticFS.ReadFile("templates/manifest.json")
 	if err != nil {
 		http.Error(w, "missing manifest", http.StatusInternalServerError)
 		return

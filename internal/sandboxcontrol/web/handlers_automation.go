@@ -156,37 +156,6 @@ func (s *Server) handleRejectAPI(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(approval)
 }
 
-func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
-	requester, ok := requireOwner(w, r)
-	if !ok {
-		return
-	}
-	var runs []automation.Run
-	if s.automation != nil {
-		var err error
-		runs, err = s.automation.ListRuns(r.Context(), 100)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("failed to list runs: %v", err), http.StatusInternalServerError)
-			return
-		}
-	}
-	var cronJobs []k8s.CronJobInfo
-	if s.cronJobs != nil {
-		if list, err := s.cronJobs.ListTriggerableCronJobs(r.Context(), s.svc.Config().CronJobNamespace); err == nil {
-			cronJobs = list
-		}
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = s.runsTmpl.Execute(w, map[string]any{
-		"Runs":         runs,
-		"CronJobs":     cronJobs,
-		"UserLogin":    requester,
-		"OpenCodePort": s.svc.Config().OpenCodePort,
-		"Message":      r.URL.Query().Get("msg"),
-		"Error":        r.URL.Query().Get("err"),
-	})
-}
-
 func (s *Server) handleListCronJobsAPI(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireOwner(w, r); !ok {
 		return
@@ -236,7 +205,17 @@ func (s *Server) handleTriggerCronJob(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/runs?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
-func (s *Server) handleRunDetailPage(w http.ResponseWriter, r *http.Request) {
+type runDetailAPIResponse struct {
+	Run              *automation.Run       `json:"run"`
+	Approvals        []automation.Approval `json:"approvals"`
+	TargetNamespace  string                `json:"target_namespace,omitempty"`
+	ScopeJSON        string                `json:"scope_json"`
+	OpenCodePort     int                   `json:"opencode_port"`
+	HasDurableRunner bool                  `json:"has_durable_runner"`
+	IsRunActive      bool                  `json:"is_run_active"`
+}
+
+func (s *Server) handleRunDetailAPI(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireOwner(w, r); !ok {
 		return
 	}
@@ -258,15 +237,18 @@ func (s *Server) handleRunDetailPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("failed to list approvals: %v", err), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = s.runDetailTmpl.Execute(w, map[string]any{
-		"Run":              run,
-		"Approvals":        approvals,
-		"TargetNamespace":  run.Scope["namespace"],
-		"ScopeJSON":        automation.MarshalScopeJSON(run.Scope),
-		"OpenCodePort":     s.svc.Config().OpenCodePort,
-		"HasDurableRunner": s.automation.HasDurableRunner(),
-		"IsRunActive":      isRunActiveStatus(run.Status),
+	if approvals == nil {
+		approvals = []automation.Approval{}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, runDetailAPIResponse{
+		Run:              run,
+		Approvals:        approvals,
+		TargetNamespace:  run.Scope["namespace"],
+		ScopeJSON:        automation.MarshalScopeJSON(run.Scope),
+		OpenCodePort:     s.svc.Config().OpenCodePort,
+		HasDurableRunner: s.automation.HasDurableRunner(),
+		IsRunActive:      isRunActiveStatus(run.Status),
 	})
 }
 
@@ -277,126 +259,65 @@ func isRunActiveStatus(status string) bool {
 		status == automation.RunStatusWaitingApproval
 }
 
-func (s *Server) handleHTMXScript(w http.ResponseWriter, _ *http.Request) {
-	data, err := templateFS.ReadFile("templates/htmx.min.js")
-	if err != nil {
-		http.NotFound(w, nil)
-		return
-	}
-	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	_, _ = w.Write(data)
-}
-
-func (s *Server) handleTimeScript(w http.ResponseWriter, _ *http.Request) {
-	data, err := templateFS.ReadFile("templates/time.js")
-	if err != nil {
-		http.NotFound(w, nil)
-		return
-	}
-	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	_, _ = w.Write(data)
-}
-
-func (s *Server) handleRunTimelinePartial(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireOwner(w, r); !ok {
-		return
-	}
-	if s.automation == nil {
-		http.NotFound(w, r)
-		return
-	}
-	run, err := s.automation.GetRun(r.Context(), r.PathValue("id"))
-	if err != nil {
-		if errors.Is(err, automation.ErrNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	incremental := r.URL.Query().Has("after")
-	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-	beforeID, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	tailCount, _ := strconv.Atoi(r.URL.Query().Get("tail"))
-
-	var page automation.DurableEventPage
-	if s.automation.HasDurableRunner() {
-		switch {
-		case tailCount > 0:
-			page, _ = s.automation.QueryRunEvents(r.Context(), run.ID, automation.ListEventsQuery{Tail: tailCount})
-		case beforeID > 0:
-			page, _ = s.automation.QueryRunEvents(r.Context(), run.ID, automation.ListEventsQuery{BeforeID: beforeID})
-		default:
-			events, _ := s.automation.ListRunEvents(r.Context(), run.ID, afterID)
-			page = automation.DurableEventPage{Events: events, Total: len(events)}
-		}
-	}
-	durableEvents := page.Events
-	active := isRunActiveStatus(run.Status)
-	w.Header().Set("X-Run-Status", run.Status)
-
-	if beforeID > 0 {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = s.runDetailTmpl.ExecuteTemplate(w, "timeline_items_append", durableEvents)
-		return
-	}
-
-	if tailCount > 0 {
-		olderCount := page.Total - len(durableEvents)
-		if olderCount < 0 {
-			olderCount = 0
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("X-Timeline-Total", strconv.Itoa(page.Total))
-		w.Header().Set("X-Timeline-Older-Count", strconv.Itoa(olderCount))
-		_ = s.runDetailTmpl.ExecuteTemplate(w, "timeline_items", durableEvents)
-		return
-	}
-
-	if incremental && len(durableEvents) == 0 {
-		if !active {
-			// HTTP 286 instructs htmx to stop polling without modifying existing DOM.
-			w.WriteHeader(286)
-			return
-		}
-		// HTTP 204 tells htmx to skip swapping so user text selection is never cleared.
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if !active {
-		// HTTP 286 instructs htmx to stop polling once the run reaches a terminal state.
-		w.WriteHeader(286)
-	}
-	tmplName := "timeline_items"
-	if incremental {
-		tmplName = "timeline_items_append"
-	}
-	_ = s.runDetailTmpl.ExecuteTemplate(w, tmplName, durableEvents)
-}
-
 func (s *Server) handleRunEventsAPI(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireOwner(w, r); !ok {
 		return
 	}
 	if s.automation == nil {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"events":[]}`))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"events":      []automation.DurableEvent{},
+			"total":       0,
+			"older_count": 0,
+		})
 		return
 	}
+	runID := r.PathValue("id")
+	var (
+		runStatus string
+		active    bool
+	)
+	if run, err := s.automation.GetRun(r.Context(), runID); err == nil && run != nil {
+		runStatus = run.Status
+		active = isRunActiveStatus(run.Status)
+	}
+
 	afterID, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-	events, err := s.automation.ListRunEvents(r.Context(), r.PathValue("id"), afterID)
+	beforeID, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	tailCount, _ := strconv.Atoi(r.URL.Query().Get("tail"))
+
+	var (
+		page automation.DurableEventPage
+		err  error
+	)
+	switch {
+	case tailCount > 0:
+		page, err = s.automation.QueryRunEvents(r.Context(), runID, automation.ListEventsQuery{Tail: tailCount})
+	case beforeID > 0:
+		page, err = s.automation.QueryRunEvents(r.Context(), runID, automation.ListEventsQuery{BeforeID: beforeID})
+	default:
+		var events []automation.DurableEvent
+		events, err = s.automation.ListRunEvents(r.Context(), runID, afterID)
+		page = automation.DurableEventPage{Events: events, Total: len(events)}
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	if events == nil {
-		events = []automation.DurableEvent{}
+	if page.Events == nil {
+		page.Events = []automation.DurableEvent{}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"events": events})
+	olderCount := page.Total - len(page.Events)
+	if olderCount < 0 {
+		olderCount = 0
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"events":      page.Events,
+		"total":       page.Total,
+		"older_count": olderCount,
+		"run_status":  runStatus,
+		"is_active":   active,
+	})
 }
 
 func (s *Server) handleSteerRunAPI(w http.ResponseWriter, r *http.Request) {
