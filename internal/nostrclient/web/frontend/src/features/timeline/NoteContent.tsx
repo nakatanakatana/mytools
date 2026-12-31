@@ -83,6 +83,7 @@ export function NoteContent(props: NoteContentProps) {
   );
 
   const isLarge = () => props.size === 'large';
+  const mediaMaxHeightClass = () => (isLarge() ? 'max-h-[28rem]' : 'max-h-96');
 
   const emojis = createMemo(() => extractCustomEmojis(props.event));
   const contentWarning = createMemo(() => extractContentWarning(props.event));
@@ -172,11 +173,13 @@ export function NoteContent(props: NoteContentProps) {
           >
             <For each={images()}>
               {(img) => (
-                <div class="relative overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900">
+                <div
+                  class={`relative overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 ${mediaMaxHeightClass()}`}
+                >
                   <button
                     type="button"
                     onClick={() => setLightboxUrl(img.url)}
-                    class="block w-full h-full text-left"
+                    class={`block w-full h-full text-left ${mediaMaxHeightClass()}`}
                     style={
                       img.dim
                         ? { 'aspect-ratio': `${img.dim.width} / ${img.dim.height}` }
@@ -193,7 +196,7 @@ export function NoteContent(props: NoteContentProps) {
                           e.currentTarget.src = img.fallback;
                         }
                       }}
-                      class={`w-full h-full object-cover ${isLarge() ? 'max-h-[28rem]' : 'max-h-96'}`}
+                      class={`w-full h-full object-cover ${mediaMaxHeightClass()}`}
                     />
                   </button>
                   <Show when={img.alt}>
@@ -231,7 +234,7 @@ export function NoteContent(props: NoteContentProps) {
             <For each={videos()}>
               {(video) => (
                 <div
-                  class="overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-black"
+                  class={`overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-black ${mediaMaxHeightClass()}`}
                   style={
                     video.dim
                       ? { 'aspect-ratio': `${video.dim.width} / ${video.dim.height}` }
@@ -243,7 +246,7 @@ export function NoteContent(props: NoteContentProps) {
                     controls
                     playsinline
                     preload="metadata"
-                    class={`w-full bg-black ${isLarge() ? 'max-h-[28rem]' : 'max-h-96'}`}
+                    class={`w-full h-full bg-black ${mediaMaxHeightClass()}`}
                   />
                 </div>
               )}
