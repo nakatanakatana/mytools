@@ -1079,3 +1079,63 @@ func TestRunDetailCollapsesOlderTimelineEvents(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, automation.RunStatusRunning, resumed.Status)
 }
+
+func TestInternalTurnSettledUpdatesStatusAndHeader(t *testing.T) {
+	store, err := automation.OpenStore(t.Context(), ":memory:")
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	durable := &fakeWebDurableClient{}
+	engine, err := automation.NewEngine(automation.EngineOptions{
+		Store:   store,
+		Durable: durable,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.CreateRun(t.Context(), automation.Run{
+		ID:        "run-turn-1",
+		RuleName:  "manual-chat",
+		Source:    "manual",
+		DedupeKey: "manual:turn-1",
+		Title:     "Spec Review",
+		Status:    automation.RunStatusRunning,
+		Severity:  "info",
+	}))
+
+	cfg := config.Default()
+	cfg.RunnerAuthToken = "secret-runner-token"
+	fakeSvc := &fakeService{cfg: cfg}
+	srv, err := NewServer(fakeSvc, &fakeGHAuth{}, nil)
+	require.NoError(t, err)
+	srv.SetAutomation(engine)
+
+	// Missing runner token is rejected.
+	unauthReq := httptest.NewRequest(http.MethodPost, "/internal/runs/run-turn-1/turn-settled", strings.NewReader(`{"status":"answered"}`))
+	unauthRec := httptest.NewRecorder()
+	srv.ServeHTTP(unauthRec, unauthReq)
+	assert.Equal(t, http.StatusUnauthorized, unauthRec.Code)
+
+	// Valid runner token transitions running -> waiting_input.
+	req := httptest.NewRequest(http.MethodPost, "/internal/runs/run-turn-1/turn-settled", strings.NewReader(`{"status":"answered","summary":"Please review the spec."}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Runner-Token", "secret-runner-token")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	// Timeline endpoint returns X-Run-Status: waiting_input and keeps polling active (200/204, not 286).
+	tlReq := httptest.NewRequest(http.MethodGet, "/_control/runs/run-turn-1/timeline?after=0", nil)
+	tlReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	tlRec := httptest.NewRecorder()
+	srv.ServeHTTP(tlRec, tlReq)
+	assert.Equal(t, http.StatusNoContent, tlRec.Code)
+	assert.Equal(t, automation.RunStatusWaitingInput, tlRec.Header().Get("X-Run-Status"))
+
+	// Detail page renders the waiting_input status badge and visible banner.
+	detailReq := httptest.NewRequest(http.MethodGet, "/runs/run-turn-1", nil)
+	detailReq.Header.Set(proxy.HeaderTailscaleUserLogin, "alice@example.com")
+	detailRec := httptest.NewRecorder()
+	srv.ServeHTTP(detailRec, detailReq)
+	require.Equal(t, http.StatusOK, detailRec.Code)
+	assert.Contains(t, detailRec.Body.String(), `id="run-status-badge" class="badge waiting_input"`)
+	assert.Contains(t, detailRec.Body.String(), `id="waiting-input-banner" class="input-banner" >`)
+}

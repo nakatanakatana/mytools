@@ -46,7 +46,9 @@
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; }
     .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid var(--border); }
     .badge.running, .badge.completed, .badge.resolved, .badge.approved { border-color: var(--ok); color: var(--ok); }
+    .badge.waiting_input { border-color: var(--accent); color: var(--accent); }
     .badge.queued, .badge.waiting_approval, .badge.pending { border-color: var(--warn); color: var(--warn); }
+    .input-banner { padding: 0.7rem 0.9rem; border-radius: 8px; border: 1px solid var(--accent); background: var(--surface); margin-bottom: 1rem; font-size: 0.92rem; }
     .badge.failed, .badge.critical, .badge.rejected, .badge.expired, .badge.cancelled { border-color: var(--danger); color: var(--danger); }
     .btn.danger { border-color: var(--danger); color: var(--danger); }
     .approval-box { border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem; margin-top: 0.75rem; background: var(--bg); }
@@ -91,7 +93,7 @@
   <section class="card grid">
     <div>
       <div class="muted">Status</div>
-      <span class="badge {{.Run.Status}}">{{.Run.Status}}</span>
+      <span id="run-status-badge" class="badge {{.Run.Status}}" data-status="{{.Run.Status}}">{{.Run.Status}}</span>
     </div>
     <div>
       <div class="muted">Severity</div>
@@ -123,6 +125,10 @@
   {{end}}
 
   {{if .HasDurableRunner}}
+  <div id="waiting-input-banner" class="input-banner" {{if ne .Run.Status "waiting_input"}}hidden{{end}}>
+    <strong>Waiting for your reply:</strong> The agent finished its turn (e.g. spec/plan review or clarifying questions). Reply below to continue.
+  </div>
+
   <section class="card">
     <h2>Chat / Operator Steering (<code>pi-durable</code>)</h2>
     <form method="POST" action="/_control/api/runs/{{.Run.ID}}/steer"
@@ -155,7 +161,8 @@
         hx-vals="js:{...timelineQueryParams()}"
         hx-trigger="load, {{if .IsRunActive}}every 3s, {{end}}refreshTimeline from:body"
         hx-swap="beforeend"
-        hx-on::after-swap="handleTimelineSwap(event);">
+        hx-on::after-swap="handleTimelineSwap(event);"
+        hx-on::after-request="syncRunStatus(event);">
       <li class="muted" id="timeline-loading">Loading recent events...</li>
     </ul>
   </section>
@@ -257,6 +264,28 @@
       document.querySelectorAll('#durable-timeline-older-list [data-id], #durable-timeline [data-id]')
     ).reduce((m, el) => Math.max(m, Number(el.dataset.id) || 0), 0);
     return { after: maxId };
+  }
+
+  function syncRunStatus(ev) {
+    const xhr = ev && ev.detail && ev.detail.xhr;
+    if (!xhr) return;
+    const nextStatus = xhr.getResponseHeader('X-Run-Status');
+    if (!nextStatus) return;
+    const badge = document.getElementById('run-status-badge');
+    const prevStatus = badge ? badge.dataset.status : '';
+    if (badge && nextStatus !== prevStatus) {
+      badge.dataset.status = nextStatus;
+      badge.textContent = nextStatus;
+      badge.className = 'badge ' + nextStatus;
+      if (nextStatus === 'waiting_approval' && prevStatus !== 'waiting_approval') {
+        window.location.reload();
+        return;
+      }
+    }
+    const banner = document.getElementById('waiting-input-banner');
+    if (banner) {
+      banner.hidden = nextStatus !== 'waiting_input';
+    }
   }
 
   function handleTimelineSwap(ev) {

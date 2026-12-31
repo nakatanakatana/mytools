@@ -40,7 +40,7 @@ WHERE id = ?;
 -- name: DeleteExpiredTerminalRuns :execrows
 DELETE FROM runs
 WHERE updated_at < sqlc.arg(cutoff)
-  AND status NOT IN (sqlc.arg(active1), sqlc.arg(active2), sqlc.arg(active3));
+  AND status NOT IN (sqlc.arg(active1), sqlc.arg(active2), sqlc.arg(active3), sqlc.arg(active4));
 
 -- name: GetRun :one
 SELECT id, source, rule_name, dedupe_key, title, severity, scope_json, payload_json, sandbox_name, sandbox_uid, status, summary_md, created_at, updated_at
@@ -64,7 +64,7 @@ SELECT id, source, rule_name, dedupe_key, title, severity, scope_json, payload_j
 FROM runs
 WHERE rule_name = sqlc.arg(rule_name)
   AND dedupe_key = sqlc.arg(dedupe_key)
-  AND status IN (sqlc.arg(status1), sqlc.arg(status2), sqlc.arg(status3))
+  AND status IN (sqlc.arg(status1), sqlc.arg(status2), sqlc.arg(status3), sqlc.arg(status4))
 ORDER BY created_at DESC
 LIMIT 1;
 
@@ -79,7 +79,7 @@ LIMIT 1;
 SELECT COUNT(*)
 FROM runs
 WHERE rule_name = sqlc.arg(rule_name)
-  AND status IN (sqlc.arg(status1), sqlc.arg(status2), sqlc.arg(status3));
+  AND status IN (sqlc.arg(status1), sqlc.arg(status2), sqlc.arg(status3), sqlc.arg(status4));
 
 -- name: CancelPendingApprovalsForDedupeKey :exec
 UPDATE approvals
@@ -89,7 +89,7 @@ WHERE approvals.status = 'pending'
     SELECT runs.id FROM runs
     WHERE runs.rule_name = sqlc.arg(rule_name)
       AND runs.dedupe_key = sqlc.arg(dedupe_key)
-      AND runs.status IN (sqlc.arg(status1), sqlc.arg(status2), sqlc.arg(status3))
+      AND runs.status IN (sqlc.arg(status1), sqlc.arg(status2), sqlc.arg(status3), sqlc.arg(status4))
   );
 
 -- name: ResolveActiveRunsByDedupeKey :execrows
@@ -99,7 +99,7 @@ SET status = sqlc.arg(new_status),
     updated_at = sqlc.arg(updated_at)
 WHERE rule_name = sqlc.arg(rule_name)
   AND dedupe_key = sqlc.arg(dedupe_key)
-  AND status IN (sqlc.arg(status1), sqlc.arg(status2), sqlc.arg(status3));
+  AND status IN (sqlc.arg(status1), sqlc.arg(status2), sqlc.arg(status3), sqlc.arg(status4));
 
 -- name: FindLatestRunBySandbox :one
 SELECT id, source, rule_name, dedupe_key, title, severity, scope_json, payload_json, sandbox_name, sandbox_uid, status, summary_md, created_at, updated_at

@@ -31,6 +31,7 @@ const (
 
 	RunStatusQueued          = "queued"
 	RunStatusRunning         = "running"
+	RunStatusWaitingInput    = "waiting_input"
 	RunStatusWaitingApproval = "waiting_approval"
 	RunStatusCompleted       = "completed"
 	RunStatusFailed          = "failed"
@@ -247,7 +248,8 @@ func (s *Store) DeleteExpiredTerminalRuns(ctx context.Context, cutoff time.Time)
 		Cutoff:  cutoff.UTC().Unix(),
 		Active1: RunStatusQueued,
 		Active2: RunStatusRunning,
-		Active3: RunStatusWaitingApproval,
+		Active3: RunStatusWaitingInput,
+		Active4: RunStatusWaitingApproval,
 	})
 }
 
@@ -333,14 +335,15 @@ func (s *Store) ListRunningRuns(ctx context.Context) ([]Run, error) {
 	return runsFromRows(rows), nil
 }
 
-// FindActiveRunByDedupeKey returns an active (queued/running/waiting_approval) run for dedupeKey.
+// FindActiveRunByDedupeKey returns an active (queued/running/waiting_input/waiting_approval) run for dedupeKey.
 func (s *Store) FindActiveRunByDedupeKey(ctx context.Context, ruleName, dedupeKey string) (*Run, error) {
 	row, err := s.q.FindActiveRunByDedupeKey(ctx, automationsqlc.FindActiveRunByDedupeKeyParams{
 		RuleName:  ruleName,
 		DedupeKey: dedupeKey,
 		Status1:   RunStatusQueued,
 		Status2:   RunStatusRunning,
-		Status3:   RunStatusWaitingApproval,
+		Status3:   RunStatusWaitingInput,
+		Status4:   RunStatusWaitingApproval,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -368,13 +371,14 @@ func (s *Store) LatestRunByDedupeKey(ctx context.Context, ruleName, dedupeKey st
 	return &r, nil
 }
 
-// CountActiveRunsByRule counts queued/running/waiting_approval runs for ruleName.
+// CountActiveRunsByRule counts queued/running/waiting_input/waiting_approval runs for ruleName.
 func (s *Store) CountActiveRunsByRule(ctx context.Context, ruleName string) (int, error) {
 	n, err := s.q.CountActiveRunsByRule(ctx, automationsqlc.CountActiveRunsByRuleParams{
 		RuleName: ruleName,
 		Status1:  RunStatusQueued,
 		Status2:  RunStatusRunning,
-		Status3:  RunStatusWaitingApproval,
+		Status3:  RunStatusWaitingInput,
+		Status4:  RunStatusWaitingApproval,
 	})
 	return int(n), err
 }
@@ -395,7 +399,8 @@ func (s *Store) ResolveRunsByDedupeKey(ctx context.Context, ruleName, dedupeKey,
 		DedupeKey: dedupeKey,
 		Status1:   RunStatusQueued,
 		Status2:   RunStatusRunning,
-		Status3:   RunStatusWaitingApproval,
+		Status3:   RunStatusWaitingInput,
+		Status4:   RunStatusWaitingApproval,
 	}); err != nil {
 		return 0, err
 	}
@@ -407,7 +412,8 @@ func (s *Store) ResolveRunsByDedupeKey(ctx context.Context, ruleName, dedupeKey,
 		DedupeKey: dedupeKey,
 		Status1:   RunStatusQueued,
 		Status2:   RunStatusRunning,
-		Status3:   RunStatusWaitingApproval,
+		Status3:   RunStatusWaitingInput,
+		Status4:   RunStatusWaitingApproval,
 	})
 	if err != nil {
 		return 0, err

@@ -273,6 +273,7 @@ func (s *Server) handleRunDetailPage(w http.ResponseWriter, r *http.Request) {
 func isRunActiveStatus(status string) bool {
 	return status == automation.RunStatusQueued ||
 		status == automation.RunStatusRunning ||
+		status == automation.RunStatusWaitingInput ||
 		status == automation.RunStatusWaitingApproval
 }
 
@@ -334,6 +335,7 @@ func (s *Server) handleRunTimelinePartial(w http.ResponseWriter, r *http.Request
 	}
 	durableEvents := page.Events
 	active := isRunActiveStatus(run.Status)
+	w.Header().Set("X-Run-Status", run.Status)
 
 	if beforeID > 0 {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -511,6 +513,36 @@ func (s *Server) requireRunnerToken(w http.ResponseWriter, r *http.Request) bool
 		return false
 	}
 	return true
+}
+
+func (s *Server) handleInternalTurnSettled(w http.ResponseWriter, r *http.Request) {
+	if !s.requireRunnerToken(w, r) {
+		return
+	}
+	if s.automation == nil {
+		http.Error(w, "automation is not enabled", http.StatusServiceUnavailable)
+		return
+	}
+	runID := r.PathValue("id")
+	var body struct {
+		Status  string `json:"status"`
+		Summary string `json:"summary"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	run, err := s.automation.HandleTurnSettled(r.Context(), runID, body.Status, body.Summary)
+	if err != nil {
+		if errors.Is(err, automation.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(run)
 }
 
 func (s *Server) handleInternalSandboxProxy(targetPath string) http.HandlerFunc {

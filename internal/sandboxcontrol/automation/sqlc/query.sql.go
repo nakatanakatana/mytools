@@ -17,7 +17,7 @@ WHERE approvals.status = 'pending'
     SELECT runs.id FROM runs
     WHERE runs.rule_name = ?2
       AND runs.dedupe_key = ?3
-      AND runs.status IN (?4, ?5, ?6)
+      AND runs.status IN (?4, ?5, ?6, ?7)
   )
 `
 
@@ -28,6 +28,7 @@ type CancelPendingApprovalsForDedupeKeyParams struct {
 	Status1   string
 	Status2   string
 	Status3   string
+	Status4   string
 }
 
 func (q *Queries) CancelPendingApprovalsForDedupeKey(ctx context.Context, arg CancelPendingApprovalsForDedupeKeyParams) error {
@@ -38,6 +39,7 @@ func (q *Queries) CancelPendingApprovalsForDedupeKey(ctx context.Context, arg Ca
 		arg.Status1,
 		arg.Status2,
 		arg.Status3,
+		arg.Status4,
 	)
 	return err
 }
@@ -46,7 +48,7 @@ const countActiveRunsByRule = `-- name: CountActiveRunsByRule :one
 SELECT COUNT(*)
 FROM runs
 WHERE rule_name = ?1
-  AND status IN (?2, ?3, ?4)
+  AND status IN (?2, ?3, ?4, ?5)
 `
 
 type CountActiveRunsByRuleParams struct {
@@ -54,6 +56,7 @@ type CountActiveRunsByRuleParams struct {
 	Status1  string
 	Status2  string
 	Status3  string
+	Status4  string
 }
 
 func (q *Queries) CountActiveRunsByRule(ctx context.Context, arg CountActiveRunsByRuleParams) (int64, error) {
@@ -62,6 +65,7 @@ func (q *Queries) CountActiveRunsByRule(ctx context.Context, arg CountActiveRuns
 		arg.Status1,
 		arg.Status2,
 		arg.Status3,
+		arg.Status4,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -165,7 +169,7 @@ func (q *Queries) DeleteExpiredHooks(ctx context.Context, expiresAt int64) (int6
 const deleteExpiredTerminalRuns = `-- name: DeleteExpiredTerminalRuns :execrows
 DELETE FROM runs
 WHERE updated_at < ?1
-  AND status NOT IN (?2, ?3, ?4)
+  AND status NOT IN (?2, ?3, ?4, ?5)
 `
 
 type DeleteExpiredTerminalRunsParams struct {
@@ -173,6 +177,7 @@ type DeleteExpiredTerminalRunsParams struct {
 	Active1 string
 	Active2 string
 	Active3 string
+	Active4 string
 }
 
 func (q *Queries) DeleteExpiredTerminalRuns(ctx context.Context, arg DeleteExpiredTerminalRunsParams) (int64, error) {
@@ -181,6 +186,7 @@ func (q *Queries) DeleteExpiredTerminalRuns(ctx context.Context, arg DeleteExpir
 		arg.Active1,
 		arg.Active2,
 		arg.Active3,
+		arg.Active4,
 	)
 	if err != nil {
 		return 0, err
@@ -202,7 +208,7 @@ SELECT id, source, rule_name, dedupe_key, title, severity, scope_json, payload_j
 FROM runs
 WHERE rule_name = ?1
   AND dedupe_key = ?2
-  AND status IN (?3, ?4, ?5)
+  AND status IN (?3, ?4, ?5, ?6)
 ORDER BY created_at DESC
 LIMIT 1
 `
@@ -213,6 +219,7 @@ type FindActiveRunByDedupeKeyParams struct {
 	Status1   string
 	Status2   string
 	Status3   string
+	Status4   string
 }
 
 func (q *Queries) FindActiveRunByDedupeKey(ctx context.Context, arg FindActiveRunByDedupeKeyParams) (Run, error) {
@@ -222,6 +229,7 @@ func (q *Queries) FindActiveRunByDedupeKey(ctx context.Context, arg FindActiveRu
 		arg.Status1,
 		arg.Status2,
 		arg.Status3,
+		arg.Status4,
 	)
 	var i Run
 	err := row.Scan(
@@ -709,7 +717,7 @@ SET status = ?1,
     updated_at = ?3
 WHERE rule_name = ?4
   AND dedupe_key = ?5
-  AND status IN (?6, ?7, ?8)
+  AND status IN (?6, ?7, ?8, ?9)
 `
 
 type ResolveActiveRunsByDedupeKeyParams struct {
@@ -721,6 +729,7 @@ type ResolveActiveRunsByDedupeKeyParams struct {
 	Status1   string
 	Status2   string
 	Status3   string
+	Status4   string
 }
 
 func (q *Queries) ResolveActiveRunsByDedupeKey(ctx context.Context, arg ResolveActiveRunsByDedupeKeyParams) (int64, error) {
@@ -733,6 +742,7 @@ func (q *Queries) ResolveActiveRunsByDedupeKey(ctx context.Context, arg ResolveA
 		arg.Status1,
 		arg.Status2,
 		arg.Status3,
+		arg.Status4,
 	)
 	if err != nil {
 		return 0, err

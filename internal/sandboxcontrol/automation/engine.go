@@ -164,6 +164,20 @@ func (e *Engine) GetRule(name string) (TriggerRule, bool) {
 	return r, ok
 }
 
+// ruleForRun resolves the TriggerRule for a Run, preserving the preset stored
+// in run.Scope["preset"] for manual-chat durable sessions.
+func (e *Engine) ruleForRun(run Run) (TriggerRule, bool) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if r, ok := e.rules[run.RuleName]; ok {
+		return r, true
+	}
+	if run.RuleName == ManualChatRuleName {
+		return e.manualChatRuleLocked(run.Scope["preset"]), true
+	}
+	return TriggerRule{}, false
+}
+
 // ListPendingApprovals returns all pending Mode B approval requests.
 func (e *Engine) ListPendingApprovals(ctx context.Context) ([]Approval, error) {
 	return e.store.ListPendingApprovals(ctx)

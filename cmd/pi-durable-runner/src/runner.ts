@@ -686,8 +686,10 @@ export class DurableRunner {
           const detail = detailParts.join(" — ").slice(0, 4000);
           console.error(`[pi-durable-runner] turn_unanswered run=${runId}: ${detail}`);
           this.recordEvent(runId, "error", "turn_unanswered", detail);
+          await this.notifyTurnSettled(runId, "unanswered", detail);
           return;
         }
+        let replySummary = "";
         if (settled.answer !== undefined) {
           try {
             const conv = await this.harness.conversation(convId, BACKGROUND_CONTEXT);
@@ -711,7 +713,8 @@ export class DurableRunner {
                 }
               }
               if (texts.length > 0) {
-                this.recordEvent(runId, "assistant", "assistant_reply", texts.join("\n\n").slice(0, 8000));
+                replySummary = texts.join("\n\n").slice(0, 8000);
+                this.recordEvent(runId, "assistant", "assistant_reply", replySummary);
               }
             }
           } catch (err) {
@@ -719,12 +722,43 @@ export class DurableRunner {
           }
         }
         this.recordEvent(runId, "status", "turn_settled", `status=${settled.status}`);
+        await this.notifyTurnSettled(runId, settled.status, replySummary);
       })
-      .catch((err) => {
+      .catch(async (err) => {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`[pi-durable-runner] turn_failed run=${runId}: ${msg}`);
         this.recordEvent(runId, "error", "turn_failed", msg);
+        await this.notifyTurnSettled(runId, "failed", msg);
       });
+  }
+
+  private async notifyTurnSettled(runId: string, status: string, summary: string): Promise<void> {
+    const baseUrl = (this.cfg.sandboxControlUrl ?? "").trim().replace(/\/+$/, "");
+    if (!baseUrl) {
+      return;
+    }
+    const url = `${baseUrl}/internal/runs/${encodeURIComponent(runId)}/turn-settled`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (this.cfg.runnerToken) {
+        headers["x-runner-token"] = this.cfg.runnerToken;
+      }
+      await fetch(url, {
+        method: "POST",
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify({
+          status,
+          summary: summary.slice(0, 500),
+        }),
+      });
+    } catch {
+      // Best-effort notification; ignore network errors in offline/test environments.
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private recordEvent(runId: string, kind: RunnerEvent["kind"], title: string, detail: string): void {

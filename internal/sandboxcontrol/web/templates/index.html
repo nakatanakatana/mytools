@@ -88,6 +88,7 @@
     .actions form { display: inline; }
     .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid var(--border); }
     .badge.Running, .badge.Ready, .badge.running, .badge.completed, .badge.resolved { border-color: var(--ok); color: var(--ok); }
+    .badge.waiting_input { border-color: var(--accent); color: var(--accent); }
     .badge.Suspended, .badge.Starting, .badge.queued, .badge.waiting_approval, .badge.warning { border-color: var(--warn); color: var(--warn); }
     .badge.Failed, .badge.Expired, .badge.failed, .badge.critical, .badge.high { border-color: var(--danger); color: var(--danger); }
     .preview-inline { display: inline-flex; gap: 0.25rem; align-items: center; }
@@ -154,7 +155,7 @@
       <label>
         Initial Permissions Preset
         <select name="preset">
-          <option value="dev-superpowers">Superpowers Dev (Design → Plan → Approval → Implement)</option>
+          <option value="dev-superpowers">Superpowers Dev (Design → Plan → Implement → Approval → PR)</option>
           <option value="all-readonly">All Read-Only (k8s + Grafana + GitHub)</option>
           <option value="infra-readonly">Infra Read-Only (k8s + Grafana)</option>
           <option value="repo-readonly">Repo Read-Only (GitHub)</option>

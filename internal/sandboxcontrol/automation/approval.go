@@ -148,7 +148,7 @@ func (e *Engine) RequestApproval(ctx context.Context, sandboxID string, in Reque
 		return nil, err
 	}
 
-	rule, hasRule := e.GetRule(run.RuleName)
+	rule, hasRule := e.ruleForRun(*run)
 	if hasRule {
 		if err := validateEscalationGrants(rule.ApprovalPolicy.AllowedEscalation, rule.InitialGrants, cleanedGrants); err != nil {
 			return nil, err
@@ -266,7 +266,7 @@ func (e *Engine) Approve(ctx context.Context, approvalID, approvedBy string, sel
 		return nil, errors.New("at least one tool must be selected to approve")
 	}
 
-	rule, hasRule := e.GetRule(run.RuleName)
+	rule, hasRule := e.ruleForRun(*run)
 	if hasRule {
 		if err := validateEscalationGrants(rule.ApprovalPolicy.AllowedEscalation, rule.InitialGrants, grantsToApply); err != nil {
 			return nil, err
@@ -369,7 +369,7 @@ func (e *Engine) Reject(ctx context.Context, approvalID, decidedBy, feedback str
 		return nil, err
 	}
 
-	rule, hasRule := e.GetRule(run.RuleName)
+	rule, hasRule := e.ruleForRun(*run)
 	isDurable := hasRule && e.isDurableRule(rule)
 
 	if approval.Feedback == "" {
