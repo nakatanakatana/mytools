@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.21.16](https://github.com/nakatanakatana/mytools/compare/v0.21.15...v0.21.16) - 2026-12-31
+
+### Maintenance & Others
+- feat(sandbox-control,pi-durable-runner): add waiting_input status and fix dev-superpowers grant TTL by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/631
+- fix(sandbox-control): truncate auto-generated run titles at rune boundaries by @nakatanakatana-agent[bot] in https://github.com/nakatanakatana/mytools/pull/629
+- feat(nostr-client): keep relative timestamps and poll deadlines in sync with the current time by @nakatanakatana-agent[bot] in https://github.com/nakatanakatana/mytools/pull/632
+- feat(sandbox-control): make Web UI tables, tabs, and forms responsive on mobile screens by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/634
+
 ## [v0.21.15](https://github.com/nakatanakatana/mytools/compare/v0.21.14...v0.21.15) - 2026-12-31
 
 ### Maintenance & Others
