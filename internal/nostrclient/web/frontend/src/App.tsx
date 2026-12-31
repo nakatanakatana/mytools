@@ -40,6 +40,7 @@ const ShortcutsHelpModal = lazy(() =>
 import { authLoading, initApp, signer, userPubkey } from './stores/nostr';
 import { initI18n, t } from './stores/i18n';
 import { initTheme } from './stores/theme';
+import { initClock } from './stores/clock';
 import {
   isEditableTarget,
   setFeedTab,
@@ -54,7 +55,9 @@ export function App() {
   onSettled(() => {
     initTheme();
     initI18n();
+    const stopClock = initClock();
     void initApp();
+    return () => stopClock();
   });
 
   function openNewPost() {
