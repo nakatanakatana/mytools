@@ -102,7 +102,7 @@ func (e *Engine) applyEscalatedGrants(
 // RevokeEscalatedGrants restores initial_grants (or revokes grants not in initial_grants)
 // for every provider escalated by approval.
 func (e *Engine) RevokeEscalatedGrants(ctx context.Context, run Run, approval Approval) {
-	rule, hasRule := e.GetRule(run.RuleName)
+	rule, hasRule := e.ruleForRun(run)
 	isDurable := hasRule && e.isDurableRule(rule)
 	targetID := run.SandboxName
 	if isDurable {

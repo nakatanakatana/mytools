@@ -278,7 +278,7 @@ func (e *Engine) manualChatRuleLocked(preset string) TriggerRule {
 		ApprovalPolicy: ApprovalPolicy{
 			AllowedEscalation: map[string][]string{
 				"k8s":    {"flux_reconcile", "eso_force_sync", "k8s_rollout_restart", "k8s_delete_pod", "k8s_scale", "cert_force_reissue", "ceph_ops_restart_mgr"},
-				"github": {"push_files", "create_or_update_file", "create_branch", "create_pull_request", "add_issue_comment", "create_pull_request_review"},
+				"github": {"push_files", "create_or_update_file", "create_branch", "create_pull_request", "update_pull_request", "add_issue_comment", "create_pull_request_review"},
 			},
 			EscalatedPermissions: map[string]map[string]string{
 				"github": {"contents": "write", "pull_requests": "write"},
@@ -294,11 +294,12 @@ func manualChatSystemPrompt(preset string) string {
 		return ""
 	}
 	return strings.Join([]string{
-		"You are operating in Superpowers development mode (Design -> Plan -> Approval -> Implement).",
-		"1. Start by calling `skill_read` for `brainstorming`. Explore the repository read-only first, clarify requirements/design decisions with the user, and do NOT write code or push before the design and plan are approved.",
-		"2. Once the design is agreed, call `skill_read` for `writing-plans` and draft a concrete step-by-step plan (2-5 min tasks with exact file paths and verification commands).",
-		"3. Submit the plan for human review via `mcp_call_tool` (`/mcp/approval:sandbox_request_approval`) requesting only the minimal GitHub write tools needed (e.g. `create_branch`, `push_files`, `create_pull_request`).",
-		"4. After approval, call `skill_read` for `executing-plans`, `test-driven-development`, and `verification-before-completion`. Execute the plan in `/workspace` using `sandbox_bash` / `sandbox_read_file` / `sandbox_write_file`, verify all tests pass, open a PR, and finish with `sandbox_submit_report`.",
+		"You are operating in Superpowers development mode (Design -> Plan -> Implement & Verify -> Approval -> Push/PR).",
+		"1. Start by calling `skill_read` for `brainstorming`. Explore the repository read-only first, clarify requirements/design decisions with the user in chat, and wait for user agreement before writing any code.",
+		"2. Once the design is agreed, call `skill_read` for `writing-plans` and present a concrete step-by-step plan (2-5 min tasks with exact file paths and verification commands) directly in chat. Do NOT commit Superpowers spec or plan documents (e.g. `docs/superpowers/**`) to the repository or include them in PRs.",
+		"3. After the plan is agreed, call `skill_read` for `executing-plans`, `test-driven-development`, and `verification-before-completion`. Using read-only GitHub access, clone/edit/build/test locally in `/workspace` via `sandbox_bash` / `sandbox_read_file` / `sandbox_write_file` and verify all tests pass BEFORE requesting remote write approval.",
+		"4. Only when local implementation and verification are complete and you are ready to push or open a PR, submit a Mode B approval request via `mcp_call_tool` (`/mcp/approval:sandbox_request_approval`) with a summary of changes, exact verification results, and rollback plan, requesting only the minimal GitHub write tools needed (e.g. `create_branch`, `push_files`, `create_pull_request`, `update_pull_request`).",
+		"5. After approval, push the changes, open or update the PR (write commit messages, PR titles, PR descriptions, and PR comments in English), and finish with `sandbox_submit_report`. If a GitHub write tool fails due to authorization/TTL expiration, do NOT abandon the run—re-request approval via `sandbox_request_approval` with the current progress and remaining steps.",
 	}, "\n")
 }
 
@@ -322,18 +323,10 @@ func (e *Engine) SteerRun(ctx context.Context, runID, actor, content, whenBusy s
 	}
 	isTerminal := run.Status != RunStatusQueued &&
 		run.Status != RunStatusRunning &&
+		run.Status != RunStatusWaitingInput &&
 		run.Status != RunStatusWaitingApproval
 	if isTerminal {
-		var (
-			rule    TriggerRule
-			hasRule bool
-		)
-		if run.RuleName == ManualChatRuleName {
-			rule = e.manualChatRule(run.Scope["preset"])
-			hasRule = true
-		} else {
-			rule, hasRule = e.GetRule(run.RuleName)
-		}
+		rule, hasRule := e.ruleForRun(*run)
 		if hasRule {
 			e.applyInitialGrants(ctx, true, run.ID, *run, rule, nil, e.approvalWaitTTL(rule.Name))
 		}
@@ -341,8 +334,51 @@ func (e *Engine) SteerRun(ctx context.Context, runID, actor, content, whenBusy s
 		if err := e.store.UpdateRun(ctx, *run); err != nil {
 			return fmt.Errorf("resume run status: %w", err)
 		}
+	} else if run.Status == RunStatusWaitingInput {
+		run.Status = RunStatusRunning
+		if err := e.store.UpdateRun(ctx, *run); err != nil {
+			return fmt.Errorf("update run status to running: %w", err)
+		}
 	}
 	return e.durable.SubmitInput(ctx, runID, content, whenBusy, actor)
+}
+
+// HandleTurnSettled is called by pi-durable-runner when a conversation turn
+// settles without terminating the run (e.g. after presenting a spec or asking
+// clarifying questions). If the run is still in running state, it transitions
+// to waiting_input and dispatches a Web Push notification so the operator knows
+// the agent is waiting for input.
+func (e *Engine) HandleTurnSettled(ctx context.Context, runID, turnStatus, summary string) (*Run, error) {
+	run, err := e.store.GetRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if run.Status != RunStatusRunning {
+		return run, nil
+	}
+	run.Status = RunStatusWaitingInput
+	if err := e.store.UpdateRun(ctx, *run); err != nil {
+		return nil, fmt.Errorf("update run status to waiting_input: %w", err)
+	}
+	e.logger.Info("durable turn settled; waiting for user input",
+		"run_id", run.ID,
+		"turn_status", strings.TrimSpace(turnStatus),
+	)
+	if e.push != nil {
+		body := strings.TrimSpace(summary)
+		if body == "" {
+			body = "Agent finished its turn and is waiting for your reply."
+		}
+		_ = e.push.NotifyAll(ctx, pushnotify.Notification{
+			Title:   fmt.Sprintf("[Input Needed] %s", run.Title),
+			Body:    truncateSummary(body, 160),
+			URL:     "/runs/" + run.ID,
+			Sandbox: run.SandboxName,
+			State:   RunStatusWaitingInput,
+			Tag:     "input-" + run.ID,
+		})
+	}
+	return run, nil
 }
 
 // ListRunEvents returns persisted timeline events for a pi-durable run.
@@ -408,7 +444,7 @@ func (e *Engine) EnsureRunSandbox(ctx context.Context, runID string) (*k8s.Sandb
 	if err != nil {
 		return nil, err
 	}
-	rule, hasRule := e.GetRule(run.RuleName)
+	rule, hasRule := e.ruleForRun(*run)
 	activeTTL := defaultActiveSandboxTTL
 	if hasRule && rule.Sandbox.TTL.Duration() > 0 {
 		activeTTL = rule.Sandbox.TTL.Duration()

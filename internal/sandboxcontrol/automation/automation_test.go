@@ -1091,3 +1091,65 @@ func TestSweepPrunesExpiredTerminalRuns(t *testing.T) {
 	_, err = store.GetRun(t.Context(), "run-recent-done")
 	assert.NoError(t, err)
 }
+
+func TestDevSuperpowersApprovalUsesPresetGrantTTLAndWaitingInputLifecycle(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	store, err := OpenStore(t.Context(), filepath.Join(t.TempDir(), "automation.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	fake := &fakeSandboxManager{}
+	durable := &fakeDurableRunner{}
+	broker := &fakeBrokerGrants{grants: map[string]brokerclient.GrantRequest{}}
+
+	engine, err := NewEngine(EngineOptions{
+		Store:   store,
+		Broker:  broker,
+		Durable: durable,
+		Push:    fake,
+		Now:     func() time.Time { return now },
+	})
+	require.NoError(t, err)
+
+	run, err := engine.StartManualDurableRun(t.Context(), ManualDurableRunRequest{
+		Actor:  "alice@example.com",
+		Title:  "Superpowers Feature",
+		Prompt: "Design and implement feature Y.",
+		Preset: "dev-superpowers",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, RunStatusRunning, run.Status)
+
+	// Turn settles after presenting spec -> transitions to waiting_input and notifies operator.
+	settled, err := engine.HandleTurnSettled(t.Context(), run.ID, "answered", "Here is the proposed spec. Please review.")
+	require.NoError(t, err)
+	assert.Equal(t, RunStatusWaitingInput, settled.Status)
+	require.Len(t, fake.pushMsgs, 1)
+	assert.Contains(t, fake.pushMsgs[0].Title, "[Input Needed]")
+	assert.Equal(t, RunStatusWaitingInput, fake.pushMsgs[0].State)
+
+	// Operator replies via SteerRun -> transitions back to running.
+	require.NoError(t, engine.SteerRun(t.Context(), run.ID, "alice@example.com", "Looks good, proceed.", "followUp"))
+	resumed, err := store.GetRun(t.Context(), run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, RunStatusRunning, resumed.Status)
+
+	// Mode B approval for dev-superpowers must honor the preset's 30m grant TTL (not 10m default).
+	apr, err := engine.RequestApproval(t.Context(), run.ID, RequestApprovalInput{
+		RootCause:       "Ready to push tested changes",
+		Plan:            "Create branch, push files, open PR",
+		RequestedGrants: map[string][]string{"github": {"create_branch", "push_files", "create_pull_request", "update_pull_request"}},
+	})
+	require.NoError(t, err)
+
+	// A turn_settled callback arriving while waiting_approval must NOT overwrite waiting_approval.
+	stillWaiting, err := engine.HandleTurnSettled(t.Context(), run.ID, "answered", "Waiting for approval")
+	require.NoError(t, err)
+	assert.Equal(t, RunStatusWaitingApproval, stillWaiting.Status)
+
+	approved, err := engine.Approve(t.Context(), apr.ID, "alice@example.com", nil)
+	require.NoError(t, err)
+	require.NotNil(t, approved.GrantExpiresAt)
+	assert.Equal(t, now.Add(30*time.Minute), *approved.GrantExpiresAt)
+	assert.Equal(t, int64((30 * time.Minute).Seconds()), broker.grants[run.ID+"/github"].TTLSeconds)
+}

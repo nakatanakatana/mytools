@@ -91,6 +91,7 @@ type AutomationService interface {
 	Reject(ctx context.Context, approvalID, decidedBy, feedback string) (*automation.Approval, error)
 	StartManualDurableRun(ctx context.Context, req automation.ManualDurableRunRequest) (*automation.Run, error)
 	SteerRun(ctx context.Context, runID, actor, content, whenBusy string) error
+	HandleTurnSettled(ctx context.Context, runID, turnStatus, summary string) (*automation.Run, error)
 	ListRunEvents(ctx context.Context, runID string, afterID int64) ([]automation.DurableEvent, error)
 	QueryRunEvents(ctx context.Context, runID string, q automation.ListEventsQuery) (automation.DurableEventPage, error)
 	HasDurableRunner() bool
@@ -266,6 +267,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /internal/runs/{id}/sandbox/exec", s.handleInternalSandboxProxy("/exec"))
 	s.mux.HandleFunc("POST /internal/runs/{id}/sandbox/fs/read", s.handleInternalSandboxProxy("/fs/read"))
 	s.mux.HandleFunc("POST /internal/runs/{id}/sandbox/fs/write", s.handleInternalSandboxProxy("/fs/write"))
+	s.mux.HandleFunc("POST /internal/runs/{id}/turn-settled", s.handleInternalTurnSettled)
 	s.mux.HandleFunc("POST /internal/rules/{rule}/events", s.handleInternalRuleEvent)
 	s.mux.HandleFunc("GET /_control/api/hooks", s.handleListHooksAPI)
 	s.mux.HandleFunc("POST /_control/api/hooks", s.handleCreateHookAPI)
