@@ -19,6 +19,7 @@ import {
   requestProfile,
 } from '../../stores/nostr';
 import { t } from '../../stores/i18n';
+import { nowSec } from '../../stores/clock';
 
 interface QuotedEventCardProps {
   quote: QuotedEventRef;
@@ -141,7 +142,7 @@ export function QuotedEventCard(props: QuotedEventCardProps) {
               </a>
               <span class="text-zinc-400 dark:text-zinc-600">·</span>
               <a href={eventHref()} class="text-zinc-500 hover:underline shrink-0">
-                {formatRelativeTime(ev().created_at)}
+                {formatRelativeTime(ev().created_at, nowSec())}
               </a>
             </div>
 
