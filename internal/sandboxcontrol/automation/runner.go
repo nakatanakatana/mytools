@@ -195,7 +195,8 @@ func (e *Engine) StartManualDurableRun(ctx context.Context, req ManualDurableRun
 	grantTTL := e.approvalWaitTTL(ManualChatRuleName)
 	e.applyInitialGrants(ctx, true, run.ID, run, rule, nil, grantTTL)
 
-	if err := e.durable.StartRun(ctx, run.ID, prompt, "", strings.TrimSpace(req.Model)); err != nil {
+	systemPrompt := manualChatSystemPrompt(preset)
+	if err := e.durable.StartRun(ctx, run.ID, prompt, systemPrompt, strings.TrimSpace(req.Model)); err != nil {
 		run.Status = RunStatusFailed
 		run.SummaryMD = "start durable run: " + err.Error()
 		_ = e.store.UpdateRun(ctx, run)
@@ -251,6 +252,7 @@ func (e *Engine) manualChatRuleLocked(preset string) TriggerRule {
 		AllowedTools: []string{"get_*", "list_*"},
 	}
 
+	grantTTL := 10 * time.Minute
 	switch preset {
 	case "none":
 		// No external MCP grants.
@@ -259,6 +261,10 @@ func (e *Engine) manualChatRuleLocked(preset string) TriggerRule {
 		grants["grafana"] = GrantPolicy{}
 	case "repo-readonly":
 		grants["github"] = ghReadOnly
+	case "dev-superpowers":
+		grants["github"] = ghReadOnly
+		grants["k8s"] = k8sReadOnly
+		grantTTL = 30 * time.Minute
 	default: // "all-readonly"
 		grants["k8s"] = k8sReadOnly
 		grants["grafana"] = GrantPolicy{}
@@ -277,10 +283,23 @@ func (e *Engine) manualChatRuleLocked(preset string) TriggerRule {
 			EscalatedPermissions: map[string]map[string]string{
 				"github": {"contents": "write", "pull_requests": "write"},
 			},
-			GrantTTL: Duration(10 * time.Minute),
+			GrantTTL: Duration(grantTTL),
 			WaitTTL:  Duration(defaultApprovalWaitTTL),
 		},
 	}
+}
+
+func manualChatSystemPrompt(preset string) string {
+	if preset != "dev-superpowers" {
+		return ""
+	}
+	return strings.Join([]string{
+		"You are operating in Superpowers development mode (Design -> Plan -> Approval -> Implement).",
+		"1. Start by calling `skill_read` for `brainstorming`. Explore the repository read-only first, clarify requirements/design decisions with the user, and do NOT write code or push before the design and plan are approved.",
+		"2. Once the design is agreed, call `skill_read` for `writing-plans` and draft a concrete step-by-step plan (2-5 min tasks with exact file paths and verification commands).",
+		"3. Submit the plan for human review via `mcp_call_tool` (`/mcp/approval:sandbox_request_approval`) requesting only the minimal GitHub write tools needed (e.g. `create_branch`, `push_files`, `create_pull_request`).",
+		"4. After approval, call `skill_read` for `executing-plans`, `test-driven-development`, and `verification-before-completion`. Execute the plan in `/workspace` using `sandbox_bash` / `sandbox_read_file` / `sandbox_write_file`, verify all tests pass, open a PR, and finish with `sandbox_submit_report`.",
+	}, "\n")
 }
 
 // SteerRun injects mid-flight steering or follow-up input into a pi-durable run.

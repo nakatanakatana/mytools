@@ -19,6 +19,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AgentGatewayMCPClient } from "./mcp.js";
 import { SandboxExecClient } from "./sandbox-exec.js";
+import { SkillCatalog } from "./skills.js";
 
 export interface RunnerEvent {
   id: number;
@@ -34,6 +35,7 @@ export interface StartRunRequest {
   prompt: string;
   system_prompt?: string;
   model?: string;
+  preset?: string;
 }
 
 export interface InputRunRequest {
@@ -54,6 +56,8 @@ export interface DurableRunnerConfig {
   runnerToken: string;
   retentionDays?: number; // Default 30; <= 0 disables automatic pruning
   pruneIntervalMs?: number; // Default 1 hour; <= 0 disables background timer
+  skillsDirs?: string[]; // Directories containing <skill>/SKILL.md (e.g. /opt/superpowers/skills)
+  presetsDir?: string; // Optional directory containing preset-<name>.md overrides
   models?: MutableModels; // Optional override for unit tests
 }
 
@@ -76,6 +80,7 @@ export class DurableRunner {
   private readonly metaDB: DatabaseSync;
   private readonly mcp: AgentGatewayMCPClient;
   private readonly sandboxExec: SandboxExecClient;
+  private readonly skills: SkillCatalog;
   private readonly subscribers = new Map<string, Set<(ev: RunnerEvent) => void>>();
   private readonly convToRun = new Map<number, string>();
   private readonly runToConv = new Map<string, ConversationId>();
@@ -89,6 +94,7 @@ export class DurableRunner {
     metaDB: DatabaseSync,
     mcp: AgentGatewayMCPClient,
     sandboxExec: SandboxExecClient,
+    skills: SkillCatalog,
   ) {
     this.cfg = cfg;
     this.harness = harness;
@@ -96,6 +102,7 @@ export class DurableRunner {
     this.metaDB = metaDB;
     this.mcp = mcp;
     this.sandboxExec = sandboxExec;
+    this.skills = skills;
     this.retentionDays = cfg.retentionDays ?? DEFAULT_RETENTION_DAYS;
 
     // Load persisted run_id <-> conversation_id mappings on startup.
@@ -160,6 +167,7 @@ export class DurableRunner {
       sandboxControlUrl: cfg.sandboxControlUrl,
       runnerToken: cfg.runnerToken,
     });
+    const skills = new SkillCatalog(cfg.skillsDirs ?? [], cfg.presetsDir);
 
     // Late-bound reference so tool closures can record timeline events and resolve run_id.
     let runnerRef: DurableRunner | null = null;
@@ -319,11 +327,56 @@ export class DurableRunner {
       },
     });
 
+    const skillListTool = defineTool({
+      name: "skill_list",
+      description: "List available workflow skills (e.g. brainstorming, writing-plans, executing-plans, test-driven-development, verification-before-completion).",
+      parameters: {
+        type: "object",
+        properties: {},
+      } as const,
+      replay: "safe",
+      execute: async (_rawArgs, api) => {
+        const runId = resolveRunId(api.conversationId);
+        const list = skills.list();
+        record(runId, "tool_call", "skill_list", "{}");
+        record(runId, "tool_result", "skill_list", `${list.length} skills available`);
+        return { output: [{ type: "text", text: JSON.stringify(list, null, 2) }] };
+      },
+    });
+
+    const skillReadTool = defineTool({
+      name: "skill_read",
+      description: "Read the full SKILL.md instructions for a named workflow skill.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Exact skill name from skill_list (e.g. brainstorming, writing-plans, executing-plans)." },
+        },
+        required: ["name"],
+      } as const,
+      replay: "safe",
+      execute: async (rawArgs, api) => {
+        const args = rawArgs as { name: string };
+        const runId = resolveRunId(api.conversationId);
+        record(runId, "tool_call", `skill_read(${args.name})`, JSON.stringify(args));
+        const content = skills.read(args.name);
+        if (!content) {
+          const msg = `skill not found: ${args.name}`;
+          record(runId, "error", `skill_read(${args.name})`, msg);
+          return { output: [{ type: "text", text: msg }], isError: true };
+        }
+        record(runId, "tool_result", `skill_read(${args.name})`, `${content.length} chars`);
+        return { output: [{ type: "text", text: content }] };
+      },
+    });
+
+    const skillCatalogSummary = skills.renderCatalogSummary();
     const opsExtension = defineExtension({
       name: "durable-ops",
-      tools: [mcpListTool, mcpCallTool, sandboxBashTool, sandboxReadFileTool, sandboxWriteFileTool],
+      tools: [mcpListTool, mcpCallTool, sandboxBashTool, sandboxReadFileTool, sandboxWriteFileTool, skillListTool, skillReadTool],
       sections: [
         section("durable-ops-instructions", () => DEFAULT_SYSTEM_PROMPT),
+        ...(skillCatalogSummary ? [section("durable-skills-catalog", () => skillCatalogSummary)] : []),
       ],
     });
     const registry = createRegistry();
@@ -352,7 +405,7 @@ export class DurableRunner {
     );
     harness.resume();
 
-    runnerRef = new DurableRunner(cfg, harness, opsExtension, metaDB, mcp, sandboxExec);
+    runnerRef = new DurableRunner(cfg, harness, opsExtension, metaDB, mcp, sandboxExec, skills);
     return runnerRef;
   }
 
@@ -384,9 +437,32 @@ export class DurableRunner {
 
     this.recordEvent(req.run_id, "status", "durable_session_started", `conversation=${convId} model=${modelId}`);
 
-    const promptText = req.system_prompt?.trim()
-      ? `${req.system_prompt.trim()}\n\n${req.prompt}`
-      : req.prompt;
+    const promptSections: string[] = [];
+    const presetName = req.preset?.trim() || "";
+    const usesSuperpowers =
+      presetName === "dev-superpowers" ||
+      presetName === "superpowers" ||
+      Boolean(req.system_prompt?.toLowerCase().includes("superpowers"));
+    if (usesSuperpowers) {
+      const bootstrap = this.skills.read("using-superpowers");
+      if (bootstrap) {
+        promptSections.push(bootstrap.trim());
+      }
+      const presetOverride = this.skills.readPreset(presetName || "superpowers") ?? this.skills.readPreset("superpowers");
+      if (presetOverride) {
+        promptSections.push(presetOverride);
+      }
+    } else if (presetName) {
+      const presetOverride = this.skills.readPreset(presetName);
+      if (presetOverride) {
+        promptSections.push(presetOverride);
+      }
+    }
+    if (req.system_prompt?.trim()) {
+      promptSections.push(req.system_prompt.trim());
+    }
+    promptSections.push(req.prompt);
+    const promptText = promptSections.join("\n\n");
 
     const sub = await conv.submit(
       { type: "input", content: promptText, whenBusy: "followUp" },

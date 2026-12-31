@@ -14,6 +14,12 @@ WORKDIR /app/source
 ARG OTELC_VERSION=v1.3.0
 RUN go install go.opentelemetry.io/otelc/tool/cmd/otelc@${OTELC_VERSION}
 
+# renovate: datasource=github-releases depName=obra/superpowers
+ARG SUPERPOWERS_VERSION=v7.1.0
+RUN mkdir -p /opt/superpowers \
+    && curl -fsSL "https://github.com/obra/superpowers/archive/refs/tags/${SUPERPOWERS_VERSION}.tar.gz" \
+    | tar -xz --strip-components=1 -C /opt/superpowers "superpowers-${SUPERPOWERS_VERSION#v}/skills"
+
 COPY go.* ./
 RUN mkdir /app/output
 RUN go mod download
@@ -123,6 +129,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && mkdir -p /workspace /home/pi/.pi/agent /home/pi/.local/state/pty-supervisor \
     && chown -R 1000:1000 /workspace /home/pi
 COPY --from=builder-from /app/output/pty-supervisor /usr/local/bin/pty-supervisor
+COPY --from=builder-from /opt/superpowers/skills /opt/superpowers/skills
 USER 1000:1000
 WORKDIR /workspace
 ENV HOME=/home/pi
@@ -143,9 +150,11 @@ WORKDIR /app
 COPY --from=pi-durable-runner-build /app/package.json ./
 COPY --from=pi-durable-runner-build /app/node_modules ./node_modules
 COPY --from=pi-durable-runner-build /app/dist ./dist
+COPY --from=builder-from /opt/superpowers/skills /opt/superpowers/skills
 RUN mkdir -p /var/lib/pi-durable && chown -R 1000:1000 /app /var/lib/pi-durable
 USER 1000:1000
 ENV NODE_ENV=production
+ENV SKILLS_DIRS=/opt/superpowers/skills
 ENTRYPOINT ["node", "/app/dist/index.js"]
 
 # all apps image

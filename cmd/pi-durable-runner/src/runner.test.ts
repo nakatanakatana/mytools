@@ -7,6 +7,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AgentGatewayMCPClient } from "./mcp.js";
 import { DurableRunner, buildBifrostModels, loadModelsFromFile } from "./runner.js";
+import { SkillCatalog } from "./skills.js";
 
 test("AgentGatewayMCPClient connects via official SDK and passes runner headers", async () => {
   const seenHeaders: Array<{ token?: string; sandboxId?: string }> = [];
@@ -346,5 +347,38 @@ test("pruneExpiredSessions deletes sqlite sessions older than 30 days and keeps 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});
+
+test("SkillCatalog discovers SKILL.md and preset overrides", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-durable-skills-"));
+  const skillsDir = path.join(tmpDir, "skills");
+  const presetsDir = path.join(tmpDir, "presets");
+  fs.mkdirSync(path.join(skillsDir, "brainstorming"), { recursive: true });
+  fs.mkdirSync(presetsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(skillsDir, "brainstorming", "SKILL.md"),
+    "---\nname: brainstorming\ndescription: Clarify requirements and design before implementation.\n---\n# Brainstorming\n",
+  );
+  fs.writeFileSync(
+    path.join(skillsDir, "skill-custom-check.md"),
+    "---\nname: custom-check\ndescription: Custom flat skill.\n---\n# Custom Check\n",
+  );
+  fs.writeFileSync(path.join(presetsDir, "preset-superpowers.md"), "# Superpowers Local Override\n");
+
+  try {
+    const catalog = new SkillCatalog([skillsDir], presetsDir);
+    const list = catalog.list();
+    assert.deepEqual(
+      list.map((s) => s.name),
+      ["brainstorming", "custom-check"],
+    );
+    assert.equal(list[0].description, "Clarify requirements and design before implementation.");
+    assert.ok(catalog.read("brainstorming")?.includes("# Brainstorming"));
+    assert.equal(catalog.read("nonexistent"), undefined);
+    assert.equal(catalog.readPreset("superpowers"), "# Superpowers Local Override");
+    assert.ok(catalog.renderCatalogSummary().includes("`brainstorming`"));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

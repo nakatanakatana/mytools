@@ -1029,6 +1029,19 @@ func TestStartManualDurableRunAndApprovalEscalation(t *testing.T) {
 	assert.Equal(t, "Quick Question", chatOnly.Title)
 	assert.NotContains(t, broker.grants, chatOnly.ID+"/k8s")
 	assert.NotContains(t, broker.grants, chatOnly.ID+"/github")
+
+	// Preset "dev-superpowers" grants read-only github + k8s and enables Mode B write escalation.
+	spRun, err := engine.StartManualDurableRun(t.Context(), ManualDurableRunRequest{
+		Actor:  "alice@example.com",
+		Title:  "Add feature X",
+		Prompt: "Design and implement feature X.",
+		Preset: "dev-superpowers",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "dev-superpowers", spRun.Scope["preset"])
+	assert.Contains(t, broker.grants, spRun.ID+"/github")
+	assert.Contains(t, broker.grants, spRun.ID+"/k8s")
+	assert.NotContains(t, broker.grants, spRun.ID+"/grafana")
 }
 
 func TestSweepPrunesExpiredTerminalRuns(t *testing.T) {
