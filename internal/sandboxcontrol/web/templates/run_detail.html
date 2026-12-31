@@ -35,15 +35,16 @@
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
     main { max-width: 1000px; margin: 0 auto; padding: 1.5rem; }
-    header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
-    h1 { margin: 0; font-size: 1.4rem; }
+    header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.75rem 1rem; margin-bottom: 1.25rem; }
+    h1 { margin: 0; font-size: clamp(1.15rem, 1rem + 0.7vw, 1.4rem); overflow-wrap: anywhere; }
     h2 { margin: 1.25rem 0 0.5rem; font-size: 1.05rem; }
-    .muted { color: var(--muted); font-size: 0.9rem; }
+    .muted { color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
     .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-    .btn { cursor: pointer; background: var(--surface); color: var(--text); text-decoration: none; display: inline-flex; align-items: center; padding: 0.35rem 0.65rem; border-radius: 6px; border: 1px solid var(--border); font-size: 0.85rem; }
+    .btn { cursor: pointer; background: var(--surface); color: var(--text); text-decoration: none; display: inline-flex; align-items: center; padding: 0.4rem 0.7rem; border-radius: 6px; border: 1px solid var(--border); font-size: 0.85rem; max-width: 100%; }
     .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; min-width: 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 0.75rem; }
+    .grid > div { min-width: 0; overflow-wrap: anywhere; }
     .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid var(--border); }
     .badge.running, .badge.completed, .badge.resolved, .badge.approved { border-color: var(--ok); color: var(--ok); }
     .badge.waiting_input { border-color: var(--accent); color: var(--accent); }
@@ -51,25 +52,31 @@
     .input-banner { padding: 0.7rem 0.9rem; border-radius: 8px; border: 1px solid var(--accent); background: var(--surface); margin-bottom: 1rem; font-size: 0.92rem; }
     .badge.failed, .badge.critical, .badge.rejected, .badge.expired, .badge.cancelled { border-color: var(--danger); color: var(--danger); }
     .btn.danger { border-color: var(--danger); color: var(--danger); }
-    .approval-box { border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem; margin-top: 0.75rem; background: var(--bg); }
+    .approval-box { border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem; margin-top: 0.75rem; background: var(--bg); min-width: 0; }
     .approval-box h3 { margin: 0.9rem 0 0.35rem; font-size: 0.95rem; }
     .approval-text { margin: 0; white-space: pre-wrap; word-break: break-word; line-height: 1.6; font-size: 0.95rem; }
     .timeline { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
     .timeline-older { margin-bottom: 0.5rem; }
-    .timeline-older summary { cursor: pointer; color: var(--muted); font-size: 0.88rem; padding: 0.4rem 0.65rem; border: 1px dashed var(--border); border-radius: 6px; user-select: none; list-style: none; }
+    .timeline-older summary { cursor: pointer; color: var(--muted); font-size: 0.88rem; padding: 0.45rem 0.65rem; border: 1px dashed var(--border); border-radius: 6px; user-select: none; list-style: none; }
     .timeline-older summary::-webkit-details-marker { display: none; }
     .timeline-older summary::before { content: "▸ "; }
     .timeline-older[open] summary::before { content: "▾ "; }
     .timeline-older[open] summary { margin-bottom: 0.5rem; }
-    .timeline-item { border: 1px solid var(--border); border-radius: 6px; padding: 0.55rem 0.75rem; background: var(--bg); font-size: 0.88rem; }
-    .timeline-head { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.25rem; }
+    .timeline-item { border: 1px solid var(--border); border-radius: 6px; padding: 0.55rem 0.75rem; background: var(--bg); font-size: 0.88rem; min-width: 0; }
+    .timeline-head { display: flex; justify-content: space-between; gap: 0.35rem 0.5rem; flex-wrap: wrap; margin-bottom: 0.25rem; overflow-wrap: anywhere; }
     .timeline-detail { margin: 0; white-space: pre-wrap; word-break: break-word; color: var(--muted); font-size: 0.85rem; }
     .tool-list { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0.5rem 0; }
     .tool-check { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; }
     .reject-row { display: flex; gap: 0.5rem; margin-top: 0.6rem; flex-wrap: wrap; }
-    .reject-row input, .reject-row textarea { flex: 1; min-width: 220px; padding: 0.45rem 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
+    .reject-row input, .reject-row textarea { flex: 1 1 200px; min-width: 0; width: 100%; padding: 0.45rem 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
     pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; }
-    code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; }
+    code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; overflow-wrap: anywhere; word-break: break-word; }
+    @media (max-width: 640px) {
+      main { padding: 0.9rem; }
+      .card { padding: 0.8rem; }
+      input, select, textarea { font-size: 16px; }
+      .btn { min-height: 36px; }
+    }
   </style>
 </head>
 <body>
