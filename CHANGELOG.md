@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.21.18](https://github.com/nakatanakatana/mytools/compare/v0.21.17...v0.21.18) - 2027-01-01
+
+### Maintenance & Others
+- chore(deps): update dependency @tanstack/virtual-core to v3.22.3 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/637
+- fix(deps): update module github.com/benbjohnson/litestream to v0.5.22 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/638
+- fix(deps): update module github.com/creack/pty to v1.1.25 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/639
+- fix(nostr-client): clamp media wrapper max-height for tall portrait images and videos by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/641
+
 ## [v0.21.17](https://github.com/nakatanakatana/mytools/compare/v0.21.16...v0.21.17) - 2026-12-31
 
 ### Maintenance & Others
