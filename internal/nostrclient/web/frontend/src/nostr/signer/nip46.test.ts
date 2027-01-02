@@ -5,12 +5,19 @@ import { describe, expect, it } from 'vitest';
 import { decryptNip46Payload, isValidConnectResponse } from './nip46';
 
 describe('NIP-46 handshake helpers', () => {
-  it('accepts secret, ack, and connect method responses', () => {
+  it('requires exact expectedSecret match in result or connect method responses', () => {
     expect(isValidConnectResponse({ id: '1', result: 'mysecret' }, 'mysecret')).toBe(true);
-    expect(isValidConnectResponse({ id: '1', result: 'ack' }, 'mysecret')).toBe(true);
     expect(
       isValidConnectResponse({ id: '1', method: 'connect', params: ['pk', 'mysecret'] }, 'mysecret'),
     ).toBe(true);
+    expect(isValidConnectResponse({ id: '1', result: 'ack' }, 'mysecret')).toBe(false);
+    expect(
+      isValidConnectResponse({ id: '1', method: 'connect', params: ['pk'] }, 'mysecret'),
+    ).toBe(false);
+    expect(
+      isValidConnectResponse({ id: '1', method: 'connect', params: ['pk', ''] }, 'mysecret'),
+    ).toBe(false);
+    expect(isValidConnectResponse({ id: '1', result: 'mysecret' }, '')).toBe(false);
     expect(isValidConnectResponse({ id: '1', result: 'wrong' }, 'mysecret')).toBe(false);
     expect(isValidConnectResponse(null, 'mysecret')).toBe(false);
   });

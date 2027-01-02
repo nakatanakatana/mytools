@@ -57,13 +57,23 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("create dynamic client: %w", err)
 	}
 
+	authToken := strings.TrimSpace(os.Getenv("K8S_OPS_MCP_AUTH_TOKEN"))
+	requireAllowedNamespaces := strings.EqualFold(strings.TrimSpace(os.Getenv("K8S_OPS_MCP_REQUIRE_ALLOWED_NAMESPACES")), "true")
+	disableLocalhostProtection := strings.EqualFold(strings.TrimSpace(os.Getenv("K8S_OPS_MCP_DISABLE_LOCALHOST_PROTECTION")), "true")
+	if authToken == "" {
+		logger.Warn("K8S_OPS_MCP_AUTH_TOKEN is empty; relying on cluster NetworkPolicy for authentication")
+	}
+
 	tools := k8sops.AllTools(k8sops.KubeClients{
 		Kube:    kubeClient,
 		Dynamic: dynClient,
 	})
 	mcpSrv := k8sops.NewServer(k8sops.Options{
-		MaxTier: maxTier,
-		Tools:   tools,
+		MaxTier:                    maxTier,
+		Tools:                      tools,
+		AuthToken:                  authToken,
+		RequireAllowedNamespaces:   requireAllowedNamespaces,
+		DisableLocalhostProtection: disableLocalhostProtection,
 		Ready: func(ctx context.Context) error {
 			_, err := kubeClient.Discovery().ServerVersion()
 			return err

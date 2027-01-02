@@ -25,10 +25,23 @@ type Client struct {
 	httpClient *http.Client
 }
 
+func noRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 // New creates a statusclient targeting routerURL.
 func New(routerURL, namespace string, port int, minter proxy.SandboxTokenMinter, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 3 * time.Second}
+		httpClient = &http.Client{
+			Timeout:       3 * time.Second,
+			CheckRedirect: noRedirects,
+		}
+	} else {
+		cloned := *httpClient
+		if cloned.CheckRedirect == nil {
+			cloned.CheckRedirect = noRedirects
+		}
+		httpClient = &cloned
 	}
 	return &Client{
 		routerURL:  strings.TrimRight(strings.TrimSpace(routerURL), "/"),
@@ -219,7 +232,11 @@ func (c *Client) ProxyJSON(ctx context.Context, sandboxName, sandboxUID, path st
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
-	client := &http.Client{Timeout: 310 * time.Second}
+	client := *c.httpClient
+	client.Timeout = 310 * time.Second
+	if client.CheckRedirect == nil {
+		client.CheckRedirect = noRedirects
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err

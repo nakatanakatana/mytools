@@ -67,8 +67,14 @@ func (e *HTTPError) Error() string {
 
 // Client is an Admin API client.
 type Client struct {
-	base *url.URL
-	http *http.Client
+	base      *url.URL
+	http      *http.Client
+	authToken string
+}
+
+// SetAuthToken configures a Bearer token sent on Admin API requests.
+func (c *Client) SetAuthToken(token string) {
+	c.authToken = strings.TrimSpace(token)
 }
 
 // New constructs a client. baseURL must be an http(s) URL.
@@ -166,6 +172,9 @@ func (c *Client) newRequest(ctx context.Context, method, sandboxID, provider str
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if c.authToken != "" {
+		req.Header.Set("Authorization", "Bearer "+c.authToken)
+	}
 	return req, nil
 }
 

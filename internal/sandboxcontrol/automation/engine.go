@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,8 +65,9 @@ type EngineOptions struct {
 	Lookup       SandboxLookup
 	Prompts      PromptClient
 	Push         PushBroadcaster
-	Owner        string
-	ReadyTimeout time.Duration
+	Owner             string
+	ApprovalAuthToken string
+	ReadyTimeout      time.Duration
 	PollInterval time.Duration
 	RunRetention time.Duration // Default 30d; negative disables automatic pruning.
 	SyncDispatch bool          // When true, executeRun runs synchronously (useful in unit tests).
@@ -82,8 +84,9 @@ type Engine struct {
 	lookup       SandboxLookup
 	prompts      PromptClient
 	push         PushBroadcaster
-	owner        string
-	readyTimeout time.Duration
+	owner             string
+	approvalAuthToken string
+	readyTimeout      time.Duration
 	pollInterval time.Duration
 	runRetention time.Duration
 	syncDispatch bool
@@ -129,8 +132,9 @@ func NewEngine(opts EngineOptions) (*Engine, error) {
 		lookup:       opts.Lookup,
 		prompts:      opts.Prompts,
 		push:         opts.Push,
-		owner:        opts.Owner,
-		readyTimeout: opts.ReadyTimeout,
+		owner:             opts.Owner,
+		approvalAuthToken: strings.TrimSpace(opts.ApprovalAuthToken),
+		readyTimeout:      opts.ReadyTimeout,
 		pollInterval: opts.PollInterval,
 		runRetention: runRetention,
 		syncDispatch: opts.SyncDispatch,

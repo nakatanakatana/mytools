@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -355,20 +356,46 @@ func checkGitHubReadOnly(grant *store.Grant, req Request) error {
 	if !isReadOnlyGrant(grant) {
 		return nil
 	}
-	path := strings.ToLower(req.Path)
-	method := strings.ToUpper(req.Method)
-	if strings.Contains(path, "git-receive-pack") {
+	rawPath := strings.TrimSpace(req.Path)
+	if !strings.HasPrefix(rawPath, "/") {
+		return fmt.Errorf("%w: invalid request path for read-only grant", ErrDenied)
+	}
+	u, err := url.ParseRequestURI(rawPath)
+	if err != nil {
+		return fmt.Errorf("%w: malformed request path for read-only grant", ErrDenied)
+	}
+	decodedPath := strings.ToLower(path.Clean(u.Path))
+	rawQueryLower := strings.ToLower(u.RawQuery)
+	if strings.Contains(decodedPath, "git-receive-pack") || strings.Contains(rawQueryLower, "git-receive-pack") {
 		return fmt.Errorf("%w: write access is not permitted by this grant", ErrDenied)
 	}
-	if strings.HasPrefix(path, "/github-api/") && method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions {
-		return fmt.Errorf("%w: non-GET GitHub API method is not permitted by a read-only grant", ErrDenied)
+	if values, err := url.ParseQuery(u.RawQuery); err != nil {
+		return fmt.Errorf("%w: malformed query string for read-only grant", ErrDenied)
+	} else {
+		for k, vals := range values {
+			if strings.Contains(strings.ToLower(k), "git-receive-pack") {
+				return fmt.Errorf("%w: write access is not permitted by this grant", ErrDenied)
+			}
+			for _, v := range vals {
+				if strings.Contains(strings.ToLower(v), "git-receive-pack") {
+					return fmt.Errorf("%w: write access is not permitted by this grant", ErrDenied)
+				}
+			}
+		}
 	}
-	if strings.HasPrefix(path, "/github/") &&
-		(method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete) &&
-		!strings.Contains(path, "git-upload-pack") {
+
+	method := strings.ToUpper(strings.TrimSpace(req.Method))
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return nil
+	case http.MethodPost:
+		if strings.HasPrefix(decodedPath, "/github/") && strings.HasSuffix(decodedPath, "/git-upload-pack") {
+			return nil
+		}
 		return fmt.Errorf("%w: write access is not permitted by a read-only grant", ErrDenied)
+	default:
+		return fmt.Errorf("%w: method %s is not permitted by a read-only grant", ErrDenied, method)
 	}
-	return nil
 }
 
 func parseRSAPrivateKey(raw []byte) (*rsa.PrivateKey, error) {

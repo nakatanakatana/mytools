@@ -114,6 +114,13 @@ func (h *PreviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		if !isSameOriginWebSocket(r) {
+			http.Error(w, "forbidden: cross-origin websocket upgrade rejected", http.StatusForbidden)
+			return
+		}
+	}
+
 	sandboxName, port, restPath, err := ParsePreviewPath(r.URL.Path)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -216,6 +223,11 @@ func (h *PreviewHandler) proxyToSandbox(w http.ResponseWriter, r *http.Request, 
 			pr.Out.URL.RawPath = ""
 			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			pr.Out.Host = h.routerURL.Host
+			if pr.In.Host != "" {
+				pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
+			}
+			// Never forward control-plane cookies into untrusted sandbox processes.
+			pr.Out.Header.Del("Cookie")
 
 			pr.Out.Header.Set(HeaderSandboxID, sandbox.Name)
 			if sandbox.UID != "" {
@@ -237,12 +249,35 @@ func (h *PreviewHandler) proxyToSandbox(w http.ResponseWriter, r *http.Request, 
 				pr.Out.Header.Set("Upgrade", "websocket")
 			}
 		},
+		ModifyResponse: func(resp *http.Response) error {
+			// Prevent untrusted sandbox responses from planting cookies on the control-plane origin.
+			resp.Header.Del("Set-Cookie")
+			if resp.Header.Get("X-Frame-Options") == "" {
+				resp.Header.Set("X-Frame-Options", "SAMEORIGIN")
+			}
+			return nil
+		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
 			http.Error(rw, fmt.Sprintf("preview proxy error: %v", proxyErr), http.StatusBadGateway)
 		},
 	}
 
 	rp.ServeHTTP(w, r)
+}
+
+func isSameOriginWebSocket(r *http.Request) bool {
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return false
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, r.Host)
 }
 
 func isHTTPSRequest(r *http.Request) bool {

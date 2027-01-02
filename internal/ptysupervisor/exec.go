@@ -111,6 +111,9 @@ func (l *limitedBuffer) String() string {
 }
 
 func (s *Server) handlePostExec(w http.ResponseWriter, r *http.Request) {
+	if !requireJSONContentType(w, r) {
+		return
+	}
 	var req execRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
@@ -177,6 +180,9 @@ func (s *Server) handlePostExec(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePostFSRead(w http.ResponseWriter, r *http.Request) {
+	if !requireJSONContentType(w, r) {
+		return
+	}
 	var req fsReadRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 		http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
@@ -218,6 +224,9 @@ func (s *Server) handlePostFSRead(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePostFSWrite(w http.ResponseWriter, r *http.Request) {
+	if !requireJSONContentType(w, r) {
+		return
+	}
 	var req fsWriteRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxFSFileBytes+64*1024)).Decode(&req); err != nil {
 		http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)

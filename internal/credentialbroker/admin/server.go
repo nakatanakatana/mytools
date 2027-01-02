@@ -3,6 +3,7 @@ package admin
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,17 +33,19 @@ type GrantStore interface {
 
 // Options configures the Admin server.
 type Options struct {
-	Store  GrantStore
-	Logger *slog.Logger
-	Ready  func(ctx context.Context) error
+	Store     GrantStore
+	Logger    *slog.Logger
+	Ready     func(ctx context.Context) error
+	AuthToken string
 }
 
 // Server is the credential-broker Admin HTTP handler.
 type Server struct {
-	store  GrantStore
-	logger *slog.Logger
-	ready  func(ctx context.Context) error
-	mux    *http.ServeMux
+	store     GrantStore
+	logger    *slog.Logger
+	ready     func(ctx context.Context) error
+	authToken string
+	mux       *http.ServeMux
 }
 
 // New constructs the Admin HTTP handler.
@@ -53,7 +56,13 @@ func New(opts Options) (*Server, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	s := &Server{store: opts.Store, logger: opts.Logger, ready: opts.Ready, mux: http.NewServeMux()}
+	s := &Server{
+		store:     opts.Store,
+		logger:    opts.Logger,
+		ready:     opts.Ready,
+		authToken: strings.TrimSpace(opts.AuthToken),
+		mux:       http.NewServeMux(),
+	}
 	s.routes()
 	return s, nil
 }
@@ -61,11 +70,28 @@ func New(opts Options) (*Server, error) {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
-	s.mux.HandleFunc("PUT /v1/sandboxes/{sandbox_id}/grants/{provider}", s.handlePutGrant)
-	s.mux.HandleFunc("DELETE /v1/sandboxes/{sandbox_id}/grants/{provider}", s.handleDeleteGrant)
-	s.mux.HandleFunc("POST /v1/sandboxes/{sandbox_id}/grants/{provider}/revoke", s.handleDeleteGrant)
-	s.mux.HandleFunc("DELETE /v1/sandboxes/{sandbox_id}", s.handleDeleteSandbox)
-	s.mux.HandleFunc("GET /v1/sandboxes/{sandbox_id}/grants", s.handleListGrants)
+	s.mux.HandleFunc("PUT /v1/sandboxes/{sandbox_id}/grants/{provider}", s.requireAuth(s.handlePutGrant))
+	s.mux.HandleFunc("DELETE /v1/sandboxes/{sandbox_id}/grants/{provider}", s.requireAuth(s.handleDeleteGrant))
+	s.mux.HandleFunc("POST /v1/sandboxes/{sandbox_id}/grants/{provider}/revoke", s.requireAuth(s.handleDeleteGrant))
+	s.mux.HandleFunc("DELETE /v1/sandboxes/{sandbox_id}", s.requireAuth(s.handleDeleteSandbox))
+	s.mux.HandleFunc("GET /v1/sandboxes/{sandbox_id}/grants", s.requireAuth(s.handleListGrants))
+}
+
+func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.authToken != "" {
+			auth := strings.TrimSpace(r.Header.Get("Authorization"))
+			var token string
+			if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+				token = strings.TrimSpace(auth[7:])
+			}
+			if len(token) != len(s.authToken) || subtle.ConstantTimeCompare([]byte(token), []byte(s.authToken)) != 1 {
+				writeError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+		}
+		next(w, r)
+	}
 }
 
 // ServeHTTP implements http.Handler.

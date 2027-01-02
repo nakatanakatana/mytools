@@ -35,6 +35,7 @@ func run(args []string, logger *slog.Logger) error {
 		staticDir     = envOrDefault("PTY_SUPERVISOR_STATIC_DIR", "/opt/pty-supervisor/static")
 		resumePath    = os.Getenv("PTY_SUPERVISOR_RESUME_PATH")
 		allowedCSV    = envOrDefault("PTY_SUPERVISOR_ALLOWED_BINS", "pi")
+		authToken     = strings.TrimSpace(os.Getenv("PTY_SUPERVISOR_AUTH_TOKEN"))
 		idleThreshold = envDurationOrDefault("PTY_SUPERVISOR_IDLE_THRESHOLD", 30*time.Minute)
 	)
 
@@ -45,6 +46,7 @@ func run(args []string, logger *slog.Logger) error {
 	fs.StringVar(&staticDir, "static-dir", staticDir, "Directory containing bundled xterm.js static assets")
 	fs.StringVar(&resumePath, "resume-path", resumePath, "Path to persist verified OSC 7577 resume.json")
 	fs.StringVar(&allowedCSV, "allowed-bins", allowedCSV, "Comma-separated allowlist of permitted binaries")
+	fs.StringVar(&authToken, "auth-token", authToken, "Optional shared secret required for non-health HTTP/WS requests")
 	fs.DurationVar(&idleThreshold, "idle-threshold", idleThreshold, "Idle duration after which can_suspend becomes true")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -77,9 +79,16 @@ func run(args []string, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	httpHandler := ptysupervisor.NewServer(sup, staticDir, logger)
+	if authToken != "" {
+		httpHandler.SetAuthToken(authToken)
+	} else {
+		logger.Warn("PTY_SUPERVISOR_AUTH_TOKEN is empty; relying on sandbox-router and NetworkPolicy")
+	}
+
 	srv := &http.Server{
 		Addr:              listenAddr,
-		Handler:           ptysupervisor.NewServer(sup, staticDir, logger),
+		Handler:           httpHandler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

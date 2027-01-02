@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,6 +24,7 @@ import (
 	"github.com/nakatanakatana/mytools/internal/credentialbroker/store"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -111,9 +114,13 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("init extAuthz server: %w", err)
 	}
+	if cfg.AdminAuthToken == "" {
+		logger.Warn("CREDENTIAL_BROKER_ADMIN_AUTH_TOKEN is empty; relying on cluster NetworkPolicy for Admin API authentication")
+	}
 	adminServer, err := admin.New(admin.Options{
-		Store:  grants,
-		Logger: logger,
+		Store:     grants,
+		Logger:    logger,
+		AuthToken: cfg.AdminAuthToken,
 		Ready: func(context.Context) error {
 			if !resolver.Synced() {
 				return errors.New("pod informer is not synced")
@@ -125,31 +132,50 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("init admin server: %w", err)
 	}
 
+	tlsCfg, err := loadTLSConfig(cfg)
+	if err != nil {
+		return fmt.Errorf("load TLS config: %w", err)
+	}
+	if tlsCfg == nil {
+		logger.Warn("TLS is not configured for credential-broker; relying on cluster network isolation")
+	}
+
 	lis, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {
 		return fmt.Errorf("listen gRPC %s: %w", cfg.GRPCAddr, err)
 	}
-	grpcServer := grpc.NewServer()
+	var grpcOpts []grpc.ServerOption
+	if tlsCfg != nil {
+		grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
+	}
+	grpcServer := grpc.NewServer(grpcOpts...)
 	healthServer := authzServer.Register(grpcServer)
 
 	httpServer := &http.Server{
 		Addr:              cfg.AdminAddr,
 		Handler:           adminServer,
+		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	g, gCtx := errgroup.WithContext(ctx)
 	g.Go(func() error {
-		logger.Info("starting extAuthz gRPC server", "addr", cfg.GRPCAddr)
+		logger.Info("starting extAuthz gRPC server", "addr", cfg.GRPCAddr, "tls", tlsCfg != nil)
 		if err := grpcServer.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			return fmt.Errorf("gRPC server: %w", err)
 		}
 		return nil
 	})
 	g.Go(func() error {
-		logger.Info("starting Admin HTTP server", "addr", cfg.AdminAddr)
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("admin server: %w", err)
+		logger.Info("starting Admin HTTP server", "addr", cfg.AdminAddr, "tls", tlsCfg != nil)
+		var serveErr error
+		if tlsCfg != nil {
+			serveErr = httpServer.ListenAndServeTLS("", "")
+		} else {
+			serveErr = httpServer.ListenAndServe()
+		}
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			return fmt.Errorf("admin server: %w", serveErr)
 		}
 		return nil
 	})
@@ -249,6 +275,33 @@ func cleanupLoop(ctx context.Context, grants *store.Store, interval time.Duratio
 			}
 		}
 	}
+}
+
+func loadTLSConfig(cfg config.Config) (*tls.Config, error) {
+	if cfg.TLSCertFile == "" || cfg.TLSKeyFile == "" {
+		return nil, nil
+	}
+	cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load keypair: %w", err)
+	}
+	tlsCfg := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+	}
+	if cfg.TLSClientCAFile != "" {
+		caPEM, err := os.ReadFile(cfg.TLSClientCAFile)
+		if err != nil {
+			return nil, fmt.Errorf("read client CA: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return nil, errors.New("parse client CA PEM: no certificates found")
+		}
+		tlsCfg.ClientCAs = pool
+		tlsCfg.ClientAuth = tls.RequireAndVerifyClientCert
+	}
+	return tlsCfg, nil
 }
 
 func kubeRESTConfig() (*rest.Config, error) {

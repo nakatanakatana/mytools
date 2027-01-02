@@ -29,6 +29,17 @@ func parseAndValidateURL(r *http.Request) (string, error) {
 }
 
 func createHandler(filtersMap FilterFuncMap, modifiersMap ModifierFuncMap) http.HandlerFunc {
+	return createHandlerWithClient(filtersMap, modifiersMap, newSafeHTTPClient(requestTimeout))
+}
+
+func createHandlerWithClient(
+	filtersMap FilterFuncMap, modifiersMap ModifierFuncMap, client *http.Client,
+) http.HandlerFunc {
+	if client == nil {
+		client = newSafeHTTPClient(requestTimeout)
+	}
+	parser := gofeed.NewParser()
+
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -44,7 +55,33 @@ func createHandler(filtersMap FilterFuncMap, modifiersMap ModifierFuncMap) http.
 			return
 		}
 
-		originFeed, err := gofeed.ParseURL(r.Context(), u)
+		if _, err := validateURLScheme(u); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprintln(w, fmt.Errorf("ParseURL Error: %w", err))
+
+			return
+		}
+
+		upstreamReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u, nil) // #nosec G704
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprintln(w, fmt.Errorf("ParseURL Error: %w", err))
+
+			return
+		}
+
+		resp, err := client.Do(upstreamReq) // #nosec G704
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprintln(w, fmt.Errorf("ParseURL Error: %w", err))
+
+			return
+		}
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+
+		originFeed, err := parser.ParseResponse(resp)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = fmt.Fprintln(w, fmt.Errorf("ParseURL Error: %w", err))

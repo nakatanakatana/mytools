@@ -2,13 +2,16 @@ package ptysupervisor
 
 import (
 	"context"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -24,8 +27,14 @@ type Server struct {
 	sup          *Supervisor
 	staticDir    string
 	workspaceDir string
+	authToken    string
 	logger       *slog.Logger
 	mux          *http.ServeMux
+}
+
+// SetAuthToken configures an optional shared secret required on all non-health endpoints.
+func (s *Server) SetAuthToken(token string) {
+	s.authToken = strings.TrimSpace(token)
 }
 
 // NewServer builds the HTTP handler for pty-supervisor.
@@ -65,7 +74,65 @@ func (s *Server) routes() {
 
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.authToken != "" && r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
+		if !s.authorize(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+	}
 	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) authorize(r *http.Request) bool {
+	var tok string
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		tok = strings.TrimSpace(auth[7:])
+	} else {
+		tok = strings.TrimSpace(r.Header.Get("X-PTY-Supervisor-Token"))
+	}
+	if len(tok) != len(s.authToken) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(tok), []byte(s.authToken)) == 1
+}
+
+func requireJSONContentType(w http.ResponseWriter, r *http.Request) bool {
+	ct := strings.TrimSpace(r.Header.Get("Content-Type"))
+	if ct == "" {
+		http.Error(w, "unsupported media type: Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil || !strings.EqualFold(mediaType, "application/json") {
+		http.Error(w, "unsupported media type: Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		return false
+	}
+	return true
+}
+
+func isAllowedWSOrigin(r *http.Request) bool {
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return false
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	if fwdHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); fwdHost != "" {
+		for part := range strings.SplitSeq(fwdHost, ",") {
+			if strings.EqualFold(u.Host, strings.TrimSpace(part)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -97,6 +164,9 @@ func (s *Server) handleGetProfile(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handlePostProfile(w http.ResponseWriter, r *http.Request) {
+	if !requireJSONContentType(w, r) {
+		return
+	}
 	var cfg ProfileConfig
 	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&cfg); err != nil {
 		http.Error(w, "invalid profile JSON: "+err.Error(), http.StatusBadRequest)
@@ -111,6 +181,9 @@ func (s *Server) handlePostProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMCPSync(w http.ResponseWriter, r *http.Request) {
+	if !requireJSONContentType(w, r) {
+		return
+	}
 	var req MCPSyncRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 		http.Error(w, "invalid mcp sync JSON: "+err.Error(), http.StatusBadRequest)
@@ -142,6 +215,9 @@ type PromptResponse struct {
 }
 
 func (s *Server) handlePostPrompt(w http.ResponseWriter, r *http.Request) {
+	if !requireJSONContentType(w, r) {
+		return
+	}
 	var req PromptRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil {
 		http.Error(w, "invalid prompt JSON: "+err.Error(), http.StatusBadRequest)
@@ -188,8 +264,12 @@ type wsControlMessage struct {
 }
 
 func (s *Server) handleWSPty(w http.ResponseWriter, r *http.Request) {
+	if !isAllowedWSOrigin(r) {
+		http.Error(w, "forbidden: cross-origin websocket upgrade rejected", http.StatusForbidden)
+		return
+	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		InsecureSkipVerify: true, // Protected upstream by sandbox-control + sandbox-router scoped-token.
+		InsecureSkipVerify: true, // Origin validated above against Host / X-Forwarded-Host and Sec-Fetch-Site.
 	})
 	if err != nil {
 		s.logger.Debug("websocket accept failed", "error", err)
