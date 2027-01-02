@@ -19,7 +19,7 @@ require (
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/mmcdole/gofeed/v2 v2.0.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/moznion/go-sqletch v0.0.14
+	github.com/moznion/go-sqletch v0.0.15
 	github.com/ncruces/go-sqlite3 v0.39.1
 	github.com/sqldef/sqldef/v3 v3.12.0
 	github.com/stretchr/testify v1.12.1
