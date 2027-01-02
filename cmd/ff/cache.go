@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	httpMethodHead = "HEAD"
-	requestTimeout = 10 * time.Second
-	filePerms      = 0o600
-	dirPerms       = 0o755
+	httpMethodHead    = "HEAD"
+	requestTimeout    = 10 * time.Second
+	filePerms         = 0o600
+	dirPerms          = 0o755
+	maxCacheBodyBytes = 10 << 20 // 10 MiB
 )
 
 var ErrNoResponseBody = errors.New("no response body to cache")
@@ -124,6 +125,11 @@ func (c *CacheMiddleware) generateAndCacheResponse(
 	}
 
 	// Write response to cache file and serve from filesystem
+	if responseRecorder.overflow {
+		http.Error(w, "Upstream feed response too large", http.StatusBadGateway)
+
+		return
+	}
 	if err := responseRecorder.writeToCache(); err != nil {
 		http.Error(w, "Failed to cache response", http.StatusInternalServerError)
 
@@ -157,6 +163,7 @@ type ResponseRecorder struct {
 	cacheKey        string
 	body            []byte
 	statusCode      int
+	overflow        bool
 }
 
 func (c *CacheMiddleware) IsCacheFresh(
@@ -230,6 +237,14 @@ func (c *CacheMiddleware) RemoveETag(cacheKey string) {
 }
 
 func (r *ResponseRecorder) Write(data []byte) (int, error) {
+	if r.overflow {
+		return len(data), nil
+	}
+	if len(r.body)+len(data) > maxCacheBodyBytes {
+		r.overflow = true
+		r.body = nil
+		return len(data), nil
+	}
 	r.body = append(r.body, data...)
 
 	return len(data), nil

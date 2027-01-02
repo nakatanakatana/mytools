@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/mmcdole/gofeed/v2"
@@ -81,6 +82,7 @@ func createHandlerWithClient(
 			_ = resp.Body.Close()
 		}()
 
+		resp.Body = io.NopCloser(io.LimitReader(resp.Body, maxCacheBodyBytes))
 		originFeed, err := parser.ParseResponse(resp)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
