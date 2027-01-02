@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.21.20](https://github.com/nakatanakatana/mytools/compare/v0.21.19...v0.21.20) - 2027-01-02
+
+### Maintenance & Others
+- fix(deps): update module github.com/moznion/go-sqletch to v0.0.15 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/648
+
 ## [v0.21.19](https://github.com/nakatanakatana/mytools/compare/v0.21.18...v0.21.19) - 2027-01-02
 
 ### Maintenance & Others
