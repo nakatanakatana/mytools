@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/brokerclient"
+	"github.com/nakatanakatana/mytools/internal/sandboxcontrol/config"
 )
 
 // buildGrantRequest constructs a credential-broker GrantRequest from a rule's
@@ -29,8 +30,10 @@ func buildGrantRequest(
 	var allowedNS []string
 	if providerName == "k8s" {
 		allowedNS = mergeUnique(policy.AllowedNamespaces, nil)
-		if ns := strings.TrimSpace(run.Scope["namespace"]); ns != "" {
-			allowedNS = mergeUnique(allowedNS, []string{ns})
+		if ns := strings.TrimSpace(run.Scope["namespace"]); ns != "" && config.IsValidDNS1123Label(ns) {
+			if len(allowedNS) == 0 {
+				allowedNS = []string{ns}
+			}
 		}
 	}
 	perms := policy.Permissions

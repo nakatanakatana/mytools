@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -31,6 +32,19 @@ func sandboxIDFromContext(ctx context.Context) string {
 // The caller's sandbox identity must be injected upstream via X-Sandbox-ID by
 // agentgateway + credential-broker extAuthz.
 func (e *Engine) ServeMCPApproval(w http.ResponseWriter, r *http.Request) {
+	if e.approvalAuthToken != "" {
+		var tok string
+		if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+			tok = strings.TrimSpace(auth[7:])
+		} else {
+			tok = strings.TrimSpace(r.Header.Get("X-Runner-Token"))
+		}
+		if len(tok) != len(e.approvalAuthToken) || subtle.ConstantTimeCompare([]byte(tok), []byte(e.approvalAuthToken)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+	}
+
 	sandboxID := strings.TrimSpace(r.Header.Get("X-Sandbox-ID"))
 	if sandboxID == "" {
 		http.Error(w, "unauthorized: missing X-Sandbox-ID header", http.StatusUnauthorized)

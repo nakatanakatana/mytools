@@ -64,6 +64,9 @@ func run(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("init credential-broker client: %w", err)
 	}
+	if adminTok := strings.TrimSpace(os.Getenv("CREDENTIAL_BROKER_ADMIN_AUTH_TOKEN")); adminTok != "" {
+		grantBroker.SetAuthToken(adminTok)
+	}
 	svc := service.New(cfg, kubeClient, grantBroker)
 	svc.SetLogger(logger)
 
@@ -167,16 +170,17 @@ func run(args []string, logger *slog.Logger) error {
 			brokerGrants = grantBroker
 		}
 		ae, err := automation.NewEngine(automation.EngineOptions{
-			Store:     autoStore,
-			Rules:     rules,
-			Sandboxes: svc,
-			Broker:    brokerGrants,
-			Durable:   durableClient,
-			Lookup:    kubeClient,
-			Prompts:   statusCli,
-			Push:      pushBroadcaster,
-			Owner:     cfg.AutomationOwner,
-			Logger:    logger,
+			Store:             autoStore,
+			Rules:             rules,
+			Sandboxes:         svc,
+			Broker:            brokerGrants,
+			Durable:           durableClient,
+			Lookup:            kubeClient,
+			Prompts:           statusCli,
+			Push:              pushBroadcaster,
+			Owner:             cfg.AutomationOwner,
+			ApprovalAuthToken: strings.TrimSpace(os.Getenv("MCP_APPROVAL_AUTH_TOKEN")),
+			Logger:            logger,
 		})
 		if err != nil {
 			return fmt.Errorf("init automation engine: %w", err)
@@ -192,6 +196,17 @@ func run(args []string, logger *slog.Logger) error {
 		webHandler.SetSandboxProxy(statusCli)
 	}
 
+	internalHTTPAddr := strings.TrimSpace(os.Getenv("SANDBOX_CONTROL_INTERNAL_HTTP_ADDR"))
+	var internalServer *http.Server
+	if internalHTTPAddr != "" {
+		webHandler.SetSeparateInternalListener(true)
+		internalServer = &http.Server{
+			Addr:              internalHTTPAddr,
+			Handler:           webHandler.InternalHandler(),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+	}
+
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           webHandler,
@@ -201,12 +216,22 @@ func run(args []string, logger *slog.Logger) error {
 	g, gCtx := errgroup.WithContext(ctx)
 
 	g.Go(func() error {
-		logger.Info("starting HTTP server (Web-only)", "addr", cfg.HTTPAddr, "namespace", cfg.Namespace, "router_url", cfg.RouterURL)
+		logger.Info("starting HTTP server (Web-only)", "addr", cfg.HTTPAddr, "namespace", cfg.Namespace, "router_url", cfg.RouterURL, "separate_internal", internalServer != nil)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("http server: %w", err)
 		}
 		return nil
 	})
+
+	if internalServer != nil {
+		g.Go(func() error {
+			logger.Info("starting internal HTTP server", "addr", internalHTTPAddr)
+			if err := internalServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("internal http server: %w", err)
+			}
+			return nil
+		})
+	}
 
 	if cfg.IdleSuspendEnabled {
 		monitor := idlesuspend.New(svc, statusCli, cfg.IdleSuspendInterval, logger)
@@ -238,7 +263,16 @@ func run(args []string, logger *slog.Logger) error {
 		logger.Info("shutting down sandbox-control")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		return httpServer.Shutdown(shutdownCtx)
+		var errs []error
+		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			errs = append(errs, err)
+		}
+		if internalServer != nil {
+			if err := internalServer.Shutdown(shutdownCtx); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
 	})
 
 	return g.Wait()

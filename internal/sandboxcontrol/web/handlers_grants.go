@@ -92,16 +92,16 @@ func (s *Server) handleSlackCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGitHubStatus(w http.ResponseWriter, r *http.Request) {
+	requester, ok := requireOwner(w, r)
+	if !ok {
+		return
+	}
 	if s.ghAuth == nil {
 		http.Error(w, "github auth not configured", http.StatusNotFound)
 		return
 	}
 	sandboxID := strings.TrimSpace(r.URL.Query().Get("sandbox"))
 	if sandboxID != "" {
-		requester, ok := requireOwner(w, r)
-		if !ok {
-			return
-		}
 		if _, err := s.svc.ListGrants(r.Context(), requester, sandboxID); err != nil {
 			writeOwnerOrBadRequestError(w, err)
 			return

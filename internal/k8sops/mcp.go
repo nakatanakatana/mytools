@@ -4,6 +4,7 @@ package k8sops
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -111,20 +112,25 @@ type ToolDefinition struct {
 
 // Options configures the k8s-ops-mcp HTTP server.
 type Options struct {
-	MaxTier int
-	Tools   []ToolDefinition
-	Ready   func(ctx context.Context) error
-	Logger  *slog.Logger
+	MaxTier                    int
+	Tools                      []ToolDefinition
+	Ready                      func(ctx context.Context) error
+	Logger                     *slog.Logger
+	AuthToken                  string
+	RequireAllowedNamespaces   bool
+	DisableLocalhostProtection bool
 }
 
 // Server serves Streamable HTTP MCP requests alongside /healthz and /readyz.
 type Server struct {
-	maxTier int
-	toolMap map[string]ToolDefinition
-	ready   func(ctx context.Context) error
-	logger  *slog.Logger
-	mcpHTTP http.Handler
-	mux     *http.ServeMux
+	maxTier                  int
+	toolMap                  map[string]ToolDefinition
+	ready                    func(ctx context.Context) error
+	logger                   *slog.Logger
+	authToken                string
+	requireAllowedNamespaces bool
+	mcpHTTP                  http.Handler
+	mux                      *http.ServeMux
 }
 
 // NewServer creates a Streamable HTTP MCP server enforcing opts.MaxTier.
@@ -137,11 +143,13 @@ func NewServer(opts Options) *Server {
 		toolMap[t.Name] = t
 	}
 	s := &Server{
-		maxTier: opts.MaxTier,
-		toolMap: toolMap,
-		ready:   opts.Ready,
-		logger:  opts.Logger,
-		mux:     http.NewServeMux(),
+		maxTier:                  opts.MaxTier,
+		toolMap:                  toolMap,
+		ready:                    opts.Ready,
+		logger:                   opts.Logger,
+		authToken:                strings.TrimSpace(opts.AuthToken),
+		requireAllowedNamespaces: opts.RequireAllowedNamespaces,
+		mux:                      http.NewServeMux(),
 	}
 
 	mcpSrv := mcp.NewServer(&mcp.Implementation{
@@ -169,7 +177,7 @@ func NewServer(opts Options) *Server {
 	}, &mcp.StreamableHTTPOptions{
 		Stateless:                  true,
 		JSONResponse:               true,
-		DisableLocalhostProtection: true,
+		DisableLocalhostProtection: opts.DisableLocalhostProtection,
 	})
 	s.routes()
 	return s
@@ -271,12 +279,41 @@ func (s *Server) handleMCPMethodNotAllowed(w http.ResponseWriter, _ *http.Reques
 	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 }
 
-func (s *Server) handleMCPDelete(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) authorize(r *http.Request) bool {
+	if s.authToken == "" {
+		return true
+	}
+	var token string
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		token = strings.TrimSpace(auth[7:])
+	} else {
+		token = strings.TrimSpace(r.Header.Get("X-K8s-Ops-Token"))
+	}
+	if len(token) != len(s.authToken) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(token), []byte(s.authToken)) == 1
+}
+
+func (s *Server) handleMCPDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.authorize(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
-	ctx := withAllowedNamespaces(r.Context(), parseAllowedNamespacesHeader(r.Header.Get(HeaderAllowedNamespaces)))
+	if !s.authorize(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	allowed := parseAllowedNamespacesHeader(r.Header.Get(HeaderAllowedNamespaces))
+	if s.requireAllowedNamespaces && len(allowed) == 0 {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": HeaderAllowedNamespaces + " header is required"})
+		return
+	}
+	ctx := withAllowedNamespaces(r.Context(), allowed)
 	req := r.Clone(ctx)
 	if strings.TrimSpace(req.Header.Get("Content-Type")) == "" {
 		req.Header.Set("Content-Type", "application/json")

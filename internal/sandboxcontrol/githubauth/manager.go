@@ -79,6 +79,13 @@ type Options struct {
 	SlowDownStep    time.Duration
 }
 
+type flowSession struct {
+	owner     string
+	sessionID uint64
+	cancel    context.CancelFunc
+	status    FlowStatus
+}
+
 // Manager orchestrates GitHub App Device Flow authentication and registers obtained
 // per-sandbox user OAuth tokens with credential-broker.
 type Manager struct {
@@ -93,8 +100,7 @@ type Manager struct {
 
 	mu        sync.Mutex
 	sessionID uint64
-	cancel    context.CancelFunc
-	flow      FlowStatus
+	flows     map[string]*flowSession
 }
 
 // NewManager creates a Manager with hardened HTTP client defaults (timeout + no redirect following).
@@ -151,7 +157,7 @@ func NewManager(opts Options) *Manager {
 		now:           nowFn,
 		minInterval:   minInterval,
 		slowDownStep:  slowDownStep,
-		flow:          FlowStatus{State: FlowStateIdle},
+		flows:         make(map[string]*flowSession),
 	}
 }
 
@@ -160,13 +166,15 @@ func (m *Manager) Enabled() bool {
 	return m.clientID != "" && m.broker != nil
 }
 
-// Close cancels any active background polling session.
+// Close cancels all active background polling sessions.
 func (m *Manager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cancel != nil {
-		m.cancel()
-		m.cancel = nil
+	for _, sess := range m.flows {
+		if sess.cancel != nil {
+			sess.cancel()
+			sess.cancel = nil
+		}
 	}
 }
 
@@ -218,12 +226,12 @@ func (m *Manager) Logout(ctx context.Context, sandboxID string) (*ProxyStatus, e
 	}
 
 	m.mu.Lock()
-	if m.flow.SandboxID == "" || m.flow.SandboxID == sandboxID {
-		if m.cancel != nil {
-			m.cancel()
-			m.cancel = nil
+	if sess, ok := m.flows[sandboxID]; ok {
+		if sess.cancel != nil {
+			sess.cancel()
+			sess.cancel = nil
 		}
-		m.flow = FlowStatus{State: FlowStateIdle}
+		delete(m.flows, sandboxID)
 	}
 	m.mu.Unlock()
 
@@ -235,23 +243,27 @@ func (m *Manager) Logout(ctx context.Context, sandboxID string) (*ProxyStatus, e
 }
 
 // Status returns a combined snapshot of credential-broker GitHub grant status (when sandboxID is non-empty)
-// and current Device Flow state.
+// and the Device Flow state scoped strictly to sandboxID.
 func (m *Manager) Status(ctx context.Context, sandboxID string) StatusSnapshot {
+	sandboxID = strings.TrimSpace(sandboxID)
 	snap := StatusSnapshot{
 		DeviceFlowEnabled: m.Enabled(),
+		Flow:              FlowStatus{State: FlowStateIdle},
 	}
-	if strings.TrimSpace(sandboxID) != "" {
+	if sandboxID != "" {
 		st, err := m.GetProxyStatus(ctx, sandboxID)
 		if err != nil {
 			snap.ProxyError = err.Error()
 		} else {
 			snap.Proxy = st
 		}
-	}
 
-	m.mu.Lock()
-	snap.Flow = m.flow
-	m.mu.Unlock()
+		m.mu.Lock()
+		if sess, ok := m.flows[sandboxID]; ok {
+			snap.Flow = sess.status
+		}
+		m.mu.Unlock()
+	}
 	return snap
 }
 
@@ -322,13 +334,23 @@ func (m *Manager) StartDeviceFlow(ctx context.Context, sandboxID, owner string) 
 	done := make(chan FlowStatus, 1)
 
 	m.mu.Lock()
-	if m.cancel != nil {
-		m.cancel()
+	for sbID, prev := range m.flows {
+		if sbID == sandboxID || prev.owner == owner {
+			if prev.cancel != nil {
+				prev.cancel()
+				prev.cancel = nil
+			}
+			delete(m.flows, sbID)
+		}
 	}
 	m.sessionID++
 	sid := m.sessionID
-	m.cancel = cancel
-	m.flow = status
+	m.flows[sandboxID] = &flowSession{
+		owner:     owner,
+		sessionID: sid,
+		cancel:    cancel,
+		status:    status,
+	}
 	m.mu.Unlock()
 
 	deviceCode := dcResp.DeviceCode
@@ -476,11 +498,11 @@ func (m *Manager) finishSession(sid uint64, sandboxID string, state FlowState, e
 		SandboxID: sandboxID,
 		Error:     errMsg,
 	}
-	if m.sessionID == sid {
-		m.flow = final
-		if m.cancel != nil {
-			m.cancel()
-			m.cancel = nil
+	if sess, ok := m.flows[sandboxID]; ok && sess.sessionID == sid {
+		sess.status = final
+		if sess.cancel != nil {
+			sess.cancel()
+			sess.cancel = nil
 		}
 	}
 	return final

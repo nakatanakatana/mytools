@@ -14,6 +14,7 @@ const MODELS_CONFIG_PATH = (process.env.MODELS_CONFIG_PATH ?? "").trim();
 const AGENTGATEWAY_URL = process.env.AGENTGATEWAY_URL ?? "http://agentgateway.proxy.svc.cluster.local:3000";
 const SANDBOX_CONTROL_URL = process.env.SANDBOX_CONTROL_URL ?? "http://sandbox-control.agent-sandbox-system.svc.cluster.local:8080";
 const RUNNER_AUTH_TOKEN = (process.env.RUNNER_AUTH_TOKEN ?? "").trim();
+const ALLOW_UNAUTHENTICATED_RUNNER = (process.env.ALLOW_UNAUTHENTICATED_RUNNER ?? "").trim().toLowerCase() === "true";
 const SESSION_RETENTION_DAYS = Number(process.env.SESSION_RETENTION_DAYS ?? "30");
 const SKILLS_DIRS = (process.env.SKILLS_DIRS ?? "/opt/superpowers/skills")
   .split(",")
@@ -21,15 +22,30 @@ const SKILLS_DIRS = (process.env.SKILLS_DIRS ?? "/opt/superpowers/skills")
   .filter(Boolean);
 const PRESETS_DIR = (process.env.PRESETS_DIR ?? "").trim();
 
-function authorize(req: http.IncomingMessage): boolean {
-  if (!RUNNER_AUTH_TOKEN) {
-    return true;
+export interface HTTPServerOptions {
+  authToken?: string;
+  allowUnauthenticated?: boolean;
+}
+
+export function authorizeRequest(
+  req: http.IncomingMessage,
+  expectedToken: string = RUNNER_AUTH_TOKEN,
+  allowUnauthenticated: boolean = ALLOW_UNAUTHENTICATED_RUNNER,
+): boolean {
+  if (!expectedToken) {
+    return allowUnauthenticated;
   }
-  const got = String(req.headers["x-runner-token"] ?? "").trim();
-  if (!got || got.length !== RUNNER_AUTH_TOKEN.length) {
+  const rawHeader = req.headers["x-runner-token"];
+  const got = (Array.isArray(rawHeader) ? rawHeader[0] : (rawHeader ?? "")).trim();
+  if (!got) {
     return false;
   }
-  return timingSafeEqual(Buffer.from(got), Buffer.from(RUNNER_AUTH_TOKEN));
+  const gotBuf = Buffer.from(got, "utf8");
+  const expectedBuf = Buffer.from(expectedToken, "utf8");
+  if (gotBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return timingSafeEqual(gotBuf, expectedBuf);
 }
 
 async function readJSON<T>(req: http.IncomingMessage): Promise<T> {
@@ -51,22 +67,24 @@ function sendJSON(res: http.ServerResponse, status: number, body: unknown): void
   res.end(JSON.stringify(body));
 }
 
-export function createHTTPServer(runner: DurableRunner): http.Server {
+export function createHTTPServer(runner: DurableRunner, opts: HTTPServerOptions = {}): http.Server {
+  const authToken = opts.authToken !== undefined ? opts.authToken.trim() : RUNNER_AUTH_TOKEN;
+  const allowUnauthenticated = opts.allowUnauthenticated ?? ALLOW_UNAUTHENTICATED_RUNNER;
+
   return http.createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
-    const method = req.method ?? "GET";
-
-    if (method === "GET" && (url.pathname === "/healthz" || url.pathname === "/readyz")) {
-      sendJSON(res, 200, { status: "ok" });
-      return;
-    }
-
-    if (!authorize(req)) {
-      sendJSON(res, 401, { error: "unauthorized" });
-      return;
-    }
-
     try {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const method = req.method ?? "GET";
+
+      if (method === "GET" && (url.pathname === "/healthz" || url.pathname === "/readyz")) {
+        sendJSON(res, 200, { status: "ok" });
+        return;
+      }
+
+      if (!authorizeRequest(req, authToken, allowUnauthenticated)) {
+        sendJSON(res, 401, { error: "unauthorized" });
+        return;
+      }
       if (method === "POST" && url.pathname === "/v1/runs") {
         const body = await readJSON<StartRunRequest>(req);
         if (!body.run_id || !body.prompt) {
@@ -134,8 +152,14 @@ export function createHTTPServer(runner: DurableRunner): http.Server {
 
       sendJSON(res, 404, { error: "not found" });
     } catch (err) {
+      if (err instanceof URIError) {
+        sendJSON(res, 400, { error: "malformed URL encoding" });
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
-      sendJSON(res, 500, { error: msg });
+      if (!res.headersSent) {
+        sendJSON(res, 500, { error: msg });
+      }
     }
   });
 }

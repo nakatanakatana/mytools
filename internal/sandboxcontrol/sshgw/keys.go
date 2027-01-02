@@ -113,16 +113,22 @@ func (ks *KeyStore) Refresh(ctx context.Context) error {
 		return nil
 	}
 
-	if len(ks.keys) > 0 {
-		ks.opts.Logger.Warn("ssh key refresh yielded no keys; retaining cached keys", "cached", len(ks.keys), "error", errors.Join(errs...))
+	// Retain cached keys ONLY on transient fetch/read errors.
+	// If all sources succeeded with 0 keys, keys were explicitly revoked and must be cleared.
+	if len(errs) > 0 {
+		if len(ks.keys) > 0 {
+			ks.opts.Logger.Warn("ssh key refresh failed; retaining cached keys", "cached", len(ks.keys), "error", errors.Join(errs...))
+		}
 		return errors.Join(errs...)
+	}
+
+	if len(ks.keys) > 0 {
+		ks.opts.Logger.Info("ssh key refresh returned 0 keys with no errors; clearing revoked cached keys", "previous_count", len(ks.keys))
+		ks.keys = nil
 	}
 
 	if ks.opts.InsecureAllowAny {
 		return nil
-	}
-	if len(errs) > 0 {
-		return errors.Join(errs...)
 	}
 	return errors.New("no authorized SSH public keys loaded from any source")
 }
@@ -190,9 +196,6 @@ func (ks *KeyStore) fetchRemoteKeys(ctx context.Context, targetURL string) ([]ss
 		return nil, err
 	}
 	keys := parseAuthorizedKeys(body)
-	if len(keys) == 0 {
-		return nil, fmt.Errorf("no valid SSH public keys found at %s", targetURL)
-	}
 	return keys, nil
 }
 

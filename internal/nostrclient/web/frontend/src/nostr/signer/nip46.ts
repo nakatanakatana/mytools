@@ -57,18 +57,14 @@ export function isValidConnectResponse(
   payload: unknown,
   expectedSecret: string,
 ): boolean {
-  if (!payload || typeof payload !== 'object') return false;
+  if (!expectedSecret || !payload || typeof payload !== 'object') return false;
   const obj = payload as Record<string, unknown>;
   if (typeof obj.result === 'string') {
-    if (obj.result === expectedSecret || obj.result === 'ack') {
-      return true;
-    }
+    return obj.result === expectedSecret;
   }
   if (obj.method === 'connect' && Array.isArray(obj.params)) {
     const remoteSecret = obj.params[1];
-    if (!remoteSecret || remoteSecret === expectedSecret) {
-      return true;
-    }
+    return typeof remoteSecret === 'string' && remoteSecret === expectedSecret;
   }
   return false;
 }

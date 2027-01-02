@@ -173,6 +173,9 @@ func (t *tier0Toolset) getPods(ctx context.Context, raw json.RawMessage) (any, e
 	if err := decodeArgs(raw, &args); err != nil {
 		return nil, err
 	}
+	if err := checkNamespaceAllowed(ctx, args.Namespace); err != nil {
+		return nil, err
+	}
 	if args.Name != "" {
 		if args.Namespace == "" {
 			return nil, fmt.Errorf("%w: namespace is required when name is set", errRequiredArg)
@@ -239,6 +242,9 @@ func (t *tier0Toolset) getWorkloads(ctx context.Context, raw json.RawMessage) (a
 		LabelSelector string `json:"label_selector"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
+		return nil, err
+	}
+	if err := checkNamespaceAllowed(ctx, args.Namespace); err != nil {
 		return nil, err
 	}
 	kind := strings.ToLower(strings.TrimSpace(args.Kind))
@@ -342,6 +348,9 @@ func (t *tier0Toolset) getNodes(ctx context.Context, raw json.RawMessage) (any, 
 	if err := decodeArgs(raw, &args); err != nil {
 		return nil, err
 	}
+	if err := checkNamespaceAllowed(ctx, ""); err != nil {
+		return nil, err
+	}
 	if args.Name != "" {
 		n, err := t.kube.CoreV1().Nodes().Get(ctx, args.Name, metav1.GetOptions{})
 		if err != nil {
@@ -394,6 +403,9 @@ func (t *tier0Toolset) getServices(ctx context.Context, raw json.RawMessage) (an
 	if err := decodeArgs(raw, &args); err != nil {
 		return nil, err
 	}
+	if err := checkNamespaceAllowed(ctx, args.Namespace); err != nil {
+		return nil, err
+	}
 	list, err := t.kube.CoreV1().Services(args.Namespace).List(ctx, metav1.ListOptions{LabelSelector: args.LabelSelector})
 	if err != nil {
 		return nil, err
@@ -429,6 +441,9 @@ func (t *tier0Toolset) getStorage(ctx context.Context, raw json.RawMessage) (any
 	}
 	switch kind {
 	case "pvc", "pvcs", "persistentvolumeclaims":
+		if err := checkNamespaceAllowed(ctx, args.Namespace); err != nil {
+			return nil, err
+		}
 		list, err := t.kube.CoreV1().PersistentVolumeClaims(args.Namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
 			return nil, err
@@ -453,6 +468,9 @@ func (t *tier0Toolset) getStorage(ctx context.Context, raw json.RawMessage) (any
 		}
 		return map[string]any{"kind": "pvc", "count": len(items), "items": items}, nil
 	case "pv", "pvs", "persistentvolumes":
+		if err := checkNamespaceAllowed(ctx, ""); err != nil {
+			return nil, err
+		}
 		list, err := t.kube.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
 		if err != nil {
 			return nil, err
@@ -503,6 +521,15 @@ func (t *tier0Toolset) getCertificates(ctx context.Context, raw json.RawMessage)
 	if !ok {
 		return nil, fmt.Errorf("unsupported cert-manager kind %q", kind)
 	}
+	if target.namespaced {
+		if err := checkNamespaceAllowed(ctx, args.Namespace); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := checkNamespaceAllowed(ctx, ""); err != nil {
+			return nil, err
+		}
+	}
 	return t.listDynamicSummary(ctx, target.gvr, target.namespaced, args.Namespace, args.Name)
 }
 
@@ -527,6 +554,15 @@ func (t *tier0Toolset) getExternalSecrets(ctx context.Context, raw json.RawMessa
 		namespaced = false
 	default:
 		return nil, fmt.Errorf("unsupported external-secrets kind %q", kind)
+	}
+	if namespaced {
+		if err := checkNamespaceAllowed(ctx, args.Namespace); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := checkNamespaceAllowed(ctx, ""); err != nil {
+			return nil, err
+		}
 	}
 	gvr := schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1beta1", Resource: kind}
 	res, err := t.listDynamicSummary(ctx, gvr, namespaced, args.Namespace, args.Name)
@@ -553,6 +589,9 @@ func (t *tier0Toolset) getLogs(ctx context.Context, raw json.RawMessage) (any, e
 	}
 	if args.Namespace == "" || args.Pod == "" {
 		return nil, fmt.Errorf("%w: namespace and pod are required", errRequiredArg)
+	}
+	if err := checkNamespaceAllowed(ctx, args.Namespace); err != nil {
+		return nil, err
 	}
 	tail := args.TailLines
 	if tail <= 0 {
@@ -587,6 +626,9 @@ func (t *tier0Toolset) getEvents(ctx context.Context, raw json.RawMessage) (any,
 		Limit          int    `json:"limit"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
+		return nil, err
+	}
+	if err := checkNamespaceAllowed(ctx, args.Namespace); err != nil {
 		return nil, err
 	}
 	limit := args.Limit
@@ -649,6 +691,9 @@ func (t *tier0Toolset) fluxStatus(ctx context.Context, raw json.RawMessage) (any
 	if err := decodeArgs(raw, &args); err != nil {
 		return nil, err
 	}
+	if err := checkNamespaceAllowed(ctx, args.Namespace); err != nil {
+		return nil, err
+	}
 	kind := strings.ToLower(strings.TrimSpace(args.Kind))
 	if kind == "" {
 		kind = "all"
@@ -691,6 +736,9 @@ func (t *tier0Toolset) cephStatusReadonly(ctx context.Context, raw json.RawMessa
 	ns := strings.TrimSpace(args.Namespace)
 	if ns == "" {
 		ns = "rook-ceph"
+	}
+	if err := checkNamespaceAllowed(ctx, ns); err != nil {
+		return nil, err
 	}
 	if t.dyn == nil {
 		return nil, fmt.Errorf("dynamic kubernetes client is not configured")

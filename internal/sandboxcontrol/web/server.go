@@ -115,17 +115,20 @@ const fallbackIndexHTML = `<!DOCTYPE html><html lang="en"><head><meta charset="u
 
 // Server serves the Web UI (embedded SolidJS SPA), health probes, JSON API, and preview reverse proxy.
 type Server struct {
-	svc           ControlService
-	ghAuth        GitHubAuthService
-	slackAuth     SlackAuthService
-	statusFetcher StatusFetcher
-	pushSvc       PushService
-	automation    AutomationService
-	cronJobs      CronJobManager
-	sandboxProxy  SandboxHTTPProxy
-	preview       *proxy.PreviewHandler
-	distFS        fs.FS
-	mux           *http.ServeMux
+	svc             ControlService
+	ghAuth          GitHubAuthService
+	slackAuth       SlackAuthService
+	statusFetcher   StatusFetcher
+	pushSvc         PushService
+	automation      AutomationService
+	cronJobs        CronJobManager
+	sandboxProxy    SandboxHTTPProxy
+	preview         *proxy.PreviewHandler
+	distFS          fs.FS
+	csrf            *http.CrossOriginProtection
+	mux             *http.ServeMux
+	internalMux     *http.ServeMux
+	separateIntern  bool
 }
 
 // SetStatusFetcher configures optional OSC 7501 status fetching for dashboard badges.
@@ -173,14 +176,28 @@ func NewServer(svc ControlService, ghAuth GitHubAuthService, tokenMinter proxy.S
 	}
 
 	s := &Server{
-		svc:     svc,
-		ghAuth:  ghAuth,
-		preview: previewHandler,
-		distFS:  DistFS(),
-		mux:     http.NewServeMux(),
+		svc:         svc,
+		ghAuth:      ghAuth,
+		preview:     previewHandler,
+		distFS:      DistFS(),
+		csrf:        http.NewCrossOriginProtection(),
+		mux:         http.NewServeMux(),
+		internalMux: http.NewServeMux(),
 	}
 	s.routes()
 	return s, nil
+}
+
+// SetSeparateInternalListener disables /internal/* and /mcp/approval on the
+// primary user-facing ServeHTTP handler so they are served exclusively via InternalHandler().
+func (s *Server) SetSeparateInternalListener(separate bool) {
+	s.separateIntern = separate
+}
+
+// InternalHandler returns an http.Handler serving only cluster-internal endpoints
+// (/healthz, /readyz, /mcp/approval, /internal/*, /hooks/*).
+func (s *Server) InternalHandler() http.Handler {
+	return s.internalMux
 }
 
 func (s *Server) routes() {
@@ -239,9 +256,30 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /_control/preview/clear", s.handleClearPreview)
 	s.mux.Handle("/preview/", s.preview)
 	s.mux.HandleFunc("/", s.preview.ServeFallback)
+
+	s.internalMux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.internalMux.HandleFunc("GET /readyz", s.handleReadyz)
+	s.internalMux.HandleFunc("POST /hooks/{hook_id}", s.handleDynamicHook)
+	s.internalMux.HandleFunc("POST /mcp/approval", s.handleMCPApproval)
+	s.internalMux.HandleFunc("POST /internal/runs/{id}/sandbox/exec", s.handleInternalSandboxProxy("/exec"))
+	s.internalMux.HandleFunc("POST /internal/runs/{id}/sandbox/fs/read", s.handleInternalSandboxProxy("/fs/read"))
+	s.internalMux.HandleFunc("POST /internal/runs/{id}/sandbox/fs/write", s.handleInternalSandboxProxy("/fs/write"))
+	s.internalMux.HandleFunc("POST /internal/runs/{id}/turn-settled", s.handleInternalTurnSettled)
+	s.internalMux.HandleFunc("POST /internal/rules/{rule}/events", s.handleInternalRuleEvent)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	if s.separateIntern && (strings.HasPrefix(p, "/internal/") || p == "/mcp/approval") {
+		http.NotFound(w, r)
+		return
+	}
+	if strings.HasPrefix(p, "/_control") || strings.HasPrefix(p, "/preview/") {
+		if err := s.csrf.Check(r); err != nil {
+			http.Error(w, "forbidden: cross-origin request rejected", http.StatusForbidden)
+			return
+		}
+	}
 	s.mux.ServeHTTP(w, r)
 }
 

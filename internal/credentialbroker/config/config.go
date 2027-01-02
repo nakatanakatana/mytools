@@ -51,6 +51,10 @@ type Config struct {
 	SlackTokenURL     string
 
 	RunnerAuthToken string
+	AdminAuthToken  string
+	TLSCertFile     string
+	TLSKeyFile      string
+	TLSClientCAFile string
 }
 
 // Parse reads environment variables and validates the result.
@@ -87,6 +91,10 @@ func Parse() (Config, error) {
 		SlackClientSecret:       os.Getenv("SLACK_CLIENT_SECRET"),
 		SlackTokenURL:           os.Getenv("SLACK_TOKEN_URL"),
 		RunnerAuthToken:         strings.TrimSpace(os.Getenv("RUNNER_AUTH_TOKEN")),
+		AdminAuthToken:          strings.TrimSpace(os.Getenv("CREDENTIAL_BROKER_ADMIN_AUTH_TOKEN")),
+		TLSCertFile:             strings.TrimSpace(os.Getenv("CREDENTIAL_BROKER_TLS_CERT_FILE")),
+		TLSKeyFile:              strings.TrimSpace(os.Getenv("CREDENTIAL_BROKER_TLS_KEY_FILE")),
+		TLSClientCAFile:         strings.TrimSpace(os.Getenv("CREDENTIAL_BROKER_TLS_CLIENT_CA_FILE")),
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -156,6 +164,19 @@ func (c Config) Validate() error {
 	}
 	if slackParts == 1 {
 		return errors.New("SLACK_CLIENT_ID and SLACK_CLIENT_SECRET must be set together")
+	}
+	tlsParts := 0
+	if strings.TrimSpace(c.TLSCertFile) != "" {
+		tlsParts++
+	}
+	if strings.TrimSpace(c.TLSKeyFile) != "" {
+		tlsParts++
+	}
+	if tlsParts == 1 {
+		return errors.New("CREDENTIAL_BROKER_TLS_CERT_FILE and CREDENTIAL_BROKER_TLS_KEY_FILE must be set together")
+	}
+	if strings.TrimSpace(c.TLSClientCAFile) != "" && tlsParts != 2 {
+		return errors.New("CREDENTIAL_BROKER_TLS_CLIENT_CA_FILE requires CREDENTIAL_BROKER_TLS_CERT_FILE and CREDENTIAL_BROKER_TLS_KEY_FILE")
 	}
 	return nil
 }

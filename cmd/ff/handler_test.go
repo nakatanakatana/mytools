@@ -18,7 +18,7 @@ func TestHandlerInvalidRequest(t *testing.T) {
 
 	filtersMap := CreateFiltersMap([]string{}, []string{})
 	modifiersMap := CreateModifierMap()
-	handler := createHandler(filtersMap, modifiersMap)
+	handler := createHandlerWithClient(filtersMap, modifiersMap, http.DefaultClient)
 
 	testCases := []struct {
 		name             string
@@ -104,7 +104,7 @@ func TestHandlerSuccess(t *testing.T) {
 
 	filtersMap := CreateFiltersMap([]string{}, []string{})
 	modifiersMap := CreateModifierMap()
-	handler := createHandler(filtersMap, modifiersMap)
+	handler := createHandlerWithClient(filtersMap, modifiersMap, http.DefaultClient)
 
 	testCases := []struct {
 		name           string
@@ -168,7 +168,7 @@ func TestHandlerSuccess(t *testing.T) {
 func TestHandlerMethodNotAllowed(t *testing.T) {
 	t.Parallel()
 
-	handler := createHandler(CreateFiltersMap(nil, nil), CreateModifierMap())
+	handler := createHandlerWithClient(CreateFiltersMap(nil, nil), CreateModifierMap(), http.DefaultClient)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/?url=http://example.com", nil)
 	rec := httptest.NewRecorder()
@@ -181,7 +181,7 @@ func TestHandlerMethodNotAllowed(t *testing.T) {
 func TestHandlerHeadRequest(t *testing.T) {
 	t.Parallel()
 
-	handler := createHandler(CreateFiltersMap(nil, nil), CreateModifierMap())
+	handler := createHandlerWithClient(CreateFiltersMap(nil, nil), CreateModifierMap(), http.DefaultClient)
 
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -207,7 +207,7 @@ func TestHandlerHeadRequest(t *testing.T) {
 func TestHandlerWithMultipleQueries(t *testing.T) {
 	t.Parallel()
 
-	handler := createHandler(CreateFiltersMap(nil, nil), CreateModifierMap())
+	handler := createHandlerWithClient(CreateFiltersMap(nil, nil), CreateModifierMap(), http.DefaultClient)
 
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

@@ -75,7 +75,7 @@ func TestCacheMiddleware(t *testing.T) {
 func TestGetCacheKey(t *testing.T) {
 	t.Parallel()
 
-	middleware := &CacheMiddleware{}
+	middleware := &CacheMiddleware{httpClient: http.DefaultClient}
 
 	params1 := url.Values{}
 	params1.Set("url", "https://example.com/feed")
@@ -100,7 +100,7 @@ func TestGetCacheKey(t *testing.T) {
 func TestIsCacheFresh(t *testing.T) {
 	t.Parallel()
 
-	middleware := &CacheMiddleware{}
+	middleware := &CacheMiddleware{httpClient: http.DefaultClient}
 
 	// Set up times for testing (use UTC to avoid timezone issues)
 	now := time.Now().UTC()
@@ -144,6 +144,7 @@ func TestCacheETagStorage(t *testing.T) {
 
 	middleware, err := NewCacheMiddleware(nil)
 	assert.NilError(t, err, "Failed to create cache middleware")
+	middleware.httpClient = http.DefaultClient
 
 	cacheKey := testETagKey
 	testETag := testETagValue
@@ -164,6 +165,7 @@ func TestCacheETagValidation(t *testing.T) {
 
 	middleware, err := NewCacheMiddleware(nil)
 	assert.NilError(t, err, "Failed to create cache middleware")
+	middleware.httpClient = http.DefaultClient
 
 	t.Run("cache_fresh_when_etag_matches", func(t *testing.T) {
 		t.Parallel()
@@ -319,10 +321,11 @@ func TestCacheMiddlewareHeadRequest(t *testing.T) {
 
 	filtersMap := CreateFiltersMap(nil, nil)
 	modifiersMap := CreateModifierMap()
-	handler := createHandler(filtersMap, modifiersMap)
+	handler := createHandlerWithClient(filtersMap, modifiersMap, http.DefaultClient)
 
 	middleware, err := NewCacheMiddleware(handler)
 	assert.NilError(t, err, "Failed to create cache middleware")
+	middleware.httpClient = http.DefaultClient
 
 	var getRequestCount atomic.Int32
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -393,10 +396,11 @@ func TestCacheMiddlewareMethodPassThrough(t *testing.T) {
 
 	filtersMap := CreateFiltersMap(nil, nil)
 	modifiersMap := CreateModifierMap()
-	handler := createHandler(filtersMap, modifiersMap)
+	handler := createHandlerWithClient(filtersMap, modifiersMap, http.DefaultClient)
 
 	middleware, err := NewCacheMiddleware(handler)
 	assert.NilError(t, err, "Failed to create cache middleware")
+	middleware.httpClient = http.DefaultClient
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/?url=http://example.com", nil)
 	w := httptest.NewRecorder()

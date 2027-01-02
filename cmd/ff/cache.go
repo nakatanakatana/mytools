@@ -15,20 +15,22 @@ import (
 )
 
 const (
-	httpMethodHead = "HEAD"
-	requestTimeout = 10 * time.Second
-	filePerms      = 0o600
-	dirPerms       = 0o755
+	httpMethodHead    = "HEAD"
+	requestTimeout    = 10 * time.Second
+	filePerms         = 0o600
+	dirPerms          = 0o755
+	maxCacheBodyBytes = 10 << 20 // 10 MiB
 )
 
 var ErrNoResponseBody = errors.New("no response body to cache")
 
 type CacheMiddleware struct {
-	TmpDir    string
-	next      http.Handler
-	etags     map[string]string
-	etagMutex sync.RWMutex
-	fsys      fs.FS
+	TmpDir     string
+	next       http.Handler
+	etags      map[string]string
+	etagMutex  sync.RWMutex
+	fsys       fs.FS
+	httpClient *http.Client
 }
 
 func NewCacheMiddleware(next http.Handler) (*CacheMiddleware, error) {
@@ -40,11 +42,19 @@ func NewCacheMiddleware(next http.Handler) (*CacheMiddleware, error) {
 	}
 
 	return &CacheMiddleware{
-		TmpDir: cacheDir,
-		next:   next,
-		etags:  make(map[string]string),
-		fsys:   os.DirFS(cacheDir),
+		TmpDir:     cacheDir,
+		next:       next,
+		etags:      make(map[string]string),
+		fsys:       os.DirFS(cacheDir),
+		httpClient: newSafeHTTPClient(requestTimeout),
 	}, nil
+}
+
+func (c *CacheMiddleware) client() *http.Client {
+	if c.httpClient != nil {
+		return c.httpClient
+	}
+	return newSafeHTTPClient(requestTimeout)
 }
 
 func (c *CacheMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +125,11 @@ func (c *CacheMiddleware) generateAndCacheResponse(
 	}
 
 	// Write response to cache file and serve from filesystem
+	if responseRecorder.overflow {
+		http.Error(w, "Upstream feed response too large", http.StatusBadGateway)
+
+		return
+	}
 	if err := responseRecorder.writeToCache(); err != nil {
 		http.Error(w, "Failed to cache response", http.StatusInternalServerError)
 
@@ -148,11 +163,16 @@ type ResponseRecorder struct {
 	cacheKey        string
 	body            []byte
 	statusCode      int
+	overflow        bool
 }
 
 func (c *CacheMiddleware) IsCacheFresh(
 	ctx context.Context, upstreamURL string, cacheKey string, cacheTime time.Time,
 ) bool {
+	if _, err := validateURLScheme(upstreamURL); err != nil {
+		return true
+	}
+
 	req, err := http.NewRequestWithContext(ctx, httpMethodHead, upstreamURL, nil) // #nosec G704
 	if err != nil {
 		return true
@@ -163,11 +183,7 @@ func (c *CacheMiddleware) IsCacheFresh(
 		req.Header.Set("If-None-Match", storedETag)
 	}
 
-	client := &http.Client{
-		Timeout: requestTimeout,
-	}
-
-	resp, err := client.Do(req) // #nosec G704
+	resp, err := c.client().Do(req) // #nosec G704
 	if err != nil {
 		return true
 	}
@@ -221,6 +237,14 @@ func (c *CacheMiddleware) RemoveETag(cacheKey string) {
 }
 
 func (r *ResponseRecorder) Write(data []byte) (int, error) {
+	if r.overflow {
+		return len(data), nil
+	}
+	if len(r.body)+len(data) > maxCacheBodyBytes {
+		r.overflow = true
+		r.body = nil
+		return len(data), nil
+	}
 	r.body = append(r.body, data...)
 
 	return len(data), nil
@@ -243,16 +267,16 @@ func (r *ResponseRecorder) writeToCache() error {
 }
 
 func (r *ResponseRecorder) captureAndStoreETag(ctx context.Context, upstreamURL string) {
+	if _, err := validateURLScheme(upstreamURL); err != nil {
+		return
+	}
+
 	req, err := http.NewRequestWithContext(ctx, httpMethodHead, upstreamURL, nil) // #nosec G704
 	if err != nil {
 		return
 	}
 
-	client := &http.Client{
-		Timeout: requestTimeout,
-	}
-
-	resp, err := client.Do(req) // #nosec G704
+	resp, err := r.cacheMiddleware.client().Do(req) // #nosec G704
 	if err != nil {
 		return
 	}
