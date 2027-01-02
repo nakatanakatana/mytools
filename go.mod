@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	charm.land/ssh v0.4.3
 	charm.land/wish/v2 v2.0.6
-	fiatjaf.com/nostr v0.0.0-20261224050349-8f05cbee13c1
+	fiatjaf.com/nostr v0.0.0-20270102003123-0d0f9fceb15b
 	github.com/arl/gitstatus v0.7.0
 	github.com/awnumar/memguard v0.23.0
 	github.com/benbjohnson/litestream v0.5.22
