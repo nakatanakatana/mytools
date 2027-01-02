@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.21.19](https://github.com/nakatanakatana/mytools/compare/v0.21.18...v0.21.19) - 2027-01-02
+
+### Maintenance & Others
+- fix(security): remediate Critical and High security audit findings by @nakatanakatana in https://github.com/nakatanakatana/mytools/pull/644
+- fix(deps): update fiatjaf.com/nostr digest to 0d0f9fc by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/643
+- fix(deps): update github.com/envoyproxy/go-control-plane/envoy digest to 83eddfa by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/642
+- chore(deps): update dependency k1low/octocov to v0.83.6 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/646
+- chore(deps): update dependency lucide to v1.97.0 by @renovate[bot] in https://github.com/nakatanakatana/mytools/pull/647
+
 ## [v0.21.18](https://github.com/nakatanakatana/mytools/compare/v0.21.17...v0.21.18) - 2027-01-01
 
 ### Maintenance & Others
